@@ -1,0 +1,93 @@
+{
+  "topArtists" : {
+    "numUniqueArtists" : 3974,
+    "topArtists" : [ {
+      "artistUri" : "spotify:artist:7A0awCXkE1FtSU8B0qwOJQ"
+    }, {
+      "artistUri" : "spotify:artist:6qgnBH6iDM91ipVXv28OMu"
+    }, {
+      "artistUri" : "spotify:artist:73A3bLnfnz5BoQjb4gNCga"
+    }, {
+      "artistUri" : "spotify:artist:4Z8W4fKeB5YxbusRsdQVPb"
+    }, {
+      "artistUri" : "spotify:artist:5mIowAJMp7RKNheelruV5z"
+    } ],
+    "topArtistMilliseconds" : 46322038,
+    "topArtistFanPercentage" : 0.00312757
+  },
+  "topPodcasts" : {
+    "topPodcastsUri" : [ "spotify:show:2dt6QUvLNA3B76II80Q0Dv" ],
+    "topPodcastMilliseconds" : 30312211,
+    "topPodcastPercentage" : 0.0,
+    "totalPodcastMilliseconds" : 41345769
+  },
+  "topTracks" : {
+    "topTracks" : [ "spotify:track:6X6kIPok3oQ07fYoEC6rQB", "spotify:track:753tlQQjea9f3s7wbunwc3", "spotify:track:6dOtVTDdiauQNBQEDOtlAB", "spotify:track:1BJJbSX6muJVF2AK7uH1x4", "spotify:track:5J75NvHDMTbJtLqym6CXuI" ],
+    "topTrackPlayCount" : 89,
+    "topTrackFirstPlayedDate" : "2024-03-22",
+    "distinctTracksPlayed" : 5033
+  },
+  "yearlyMetrics" : {
+    "totalMsListened" : 3664104298,
+    "mostListenedDay" : "2024-09-21",
+    "mostListenedDayMinutes" : 613.61914,
+    "percentGreaterThanWorldwideUsers" : 97.14521
+  },
+  "musicEvolution" : {
+    "eras" : [ {
+      "key" : "0",
+      "peakMonth" : 1,
+      "color" : "green",
+      "genre" : "afro house",
+      "mood" : "hacker",
+      "descriptor" : "tulum",
+      "pivotalArtists" : [ "spotify:artist:5mIowAJMp7RKNheelruV5z", "spotify:artist:0fs9otT9TtwXUOcFXZomZY", "spotify:artist:64tzIMKX4Npx37YLcNZZNC" ],
+      "tracks" : [ {
+        "trackName" : "Milkshake 20 - Alex Wann Remix",
+        "trackUri" : "spotify:track:49wEdWGkL2CcOrXEKklXtJ"
+      }, {
+        "trackName" : "Yéyé",
+        "trackUri" : "spotify:track:6DmXPcSjBYmubh6fQcRNyl"
+      }, {
+        "trackName" : "Your Voice - Adam Port Remix",
+        "trackUri" : "spotify:track:1Rv6Lfdcny3Avjmpm4W4YM"
+      } ]
+    }, {
+      "key" : "1",
+      "peakMonth" : 6,
+      "color" : "red",
+      "genre" : "pop",
+      "mood" : "pink pilates princess",
+      "descriptor" : "strut",
+      "pivotalArtists" : [ "spotify:artist:6M2wZ9GZgrQXHCFfjv46we", "spotify:artist:6qqNVTkY8uBg9cP3Jd7DAH", "spotify:artist:7GlBOeep6PqTfFi59PTUUN" ],
+      "tracks" : [ {
+        "trackName" : "BIRDS OF A FEATHER",
+        "trackUri" : "spotify:track:6dOtVTDdiauQNBQEDOtlAB"
+      }, {
+        "trackName" : "Training Season",
+        "trackUri" : "spotify:track:6Qb7YsAqH4wWFUMbGsCpap"
+      }, {
+        "trackName" : "Good Luck, Babe!",
+        "trackUri" : "spotify:track:0WbMK4wrZ1wFSty9F7FCgu"
+      } ]
+    }, {
+      "key" : "2",
+      "peakMonth" : 10,
+      "color" : "red-yellow",
+      "genre" : "house",
+      "mood" : "dance party",
+      "descriptor" : "beats",
+      "pivotalArtists" : [ "spotify:artist:6nS5roXSAGhTGr34W6n7Et", "spotify:artist:2loEsOijJ6XiGzWYFXMIRk", "spotify:artist:4aulLg9UvpHY9dIRqr30Qh" ],
+      "tracks" : [ {
+        "trackName" : "Move",
+        "trackUri" : "spotify:track:1BJJbSX6muJVF2AK7uH1x4"
+      }, {
+        "trackName" : "You & Me - Rivo Remix",
+        "trackUri" : "spotify:track:0xoYZ45fgTfyQYREZPN7Sa"
+      }, {
+        "trackName" : "Aya - THEMBA's Herd Remix",
+        "trackUri" : "spotify:track:3GpHjXjwvoohxCit270wwR"
+      } ]
+    } ]
+  }
+}

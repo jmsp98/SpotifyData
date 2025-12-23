@@ -1,0 +1,363 @@
+{
+  "stats" : [ {
+    "date" : "2025-12-15",
+    "streamCount" : 0,
+    "secondsPlayed" : 0,
+    "topTracks" : [ {
+      "name" : "Does It Make You Feel Good? (Greg Wilson and Ché Wilson Remix)",
+      "streamCount" : 3,
+      "secondsPlayed" : 1119
+    }, {
+      "name" : "Weekend - Penguin Prison Remix",
+      "streamCount" : 2,
+      "secondsPlayed" : 628
+    }, {
+      "name" : "Over And Over - Special 12\" Disco Mix",
+      "streamCount" : 2,
+      "secondsPlayed" : 568
+    }, {
+      "name" : "Wasted Man",
+      "streamCount" : 2,
+      "secondsPlayed" : 415
+    }, {
+      "name" : "Lush Life",
+      "streamCount" : 2,
+      "secondsPlayed" : 400
+    }, {
+      "name" : "I Got The... - 2006 Remaster",
+      "streamCount" : 2,
+      "secondsPlayed" : 394
+    }, {
+      "name" : "Love Is A Battlefield",
+      "streamCount" : 2,
+      "secondsPlayed" : 233
+    }, {
+      "name" : "Uncle ACE",
+      "streamCount" : 2,
+      "secondsPlayed" : 512
+    }, {
+      "name" : "Undisclosed Desires",
+      "streamCount" : 2,
+      "secondsPlayed" : 470
+    }, {
+      "name" : "Rain",
+      "streamCount" : 2,
+      "secondsPlayed" : 444
+    } ],
+    "topArtists" : [ {
+      "name" : "Daft Punk",
+      "streamCount" : 4,
+      "secondsPlayed" : 693
+    }, {
+      "name" : "Confidence Man",
+      "streamCount" : 3,
+      "secondsPlayed" : 1119
+    }, {
+      "name" : "Labi Siffre",
+      "streamCount" : 3,
+      "secondsPlayed" : 731
+    }, {
+      "name" : "Duke Boara",
+      "streamCount" : 3,
+      "secondsPlayed" : 667
+    }, {
+      "name" : "CamelPhat",
+      "streamCount" : 3,
+      "secondsPlayed" : 525
+    }, {
+      "name" : "Maribou State",
+      "streamCount" : 2,
+      "secondsPlayed" : 669
+    }, {
+      "name" : "VÉRITÉ",
+      "streamCount" : 2,
+      "secondsPlayed" : 628
+    }, {
+      "name" : "Baril",
+      "streamCount" : 2,
+      "secondsPlayed" : 573
+    }, {
+      "name" : "Jamie xx",
+      "streamCount" : 2,
+      "secondsPlayed" : 571
+    }, {
+      "name" : "Sylvester",
+      "streamCount" : 2,
+      "secondsPlayed" : 568
+    } ],
+    "topGenres" : [ ]
+  }, {
+    "date" : "2025-12-08",
+    "streamCount" : 0,
+    "secondsPlayed" : 0,
+    "topTracks" : [ {
+      "name" : "Hotel California - 2013 Remaster",
+      "streamCount" : 5,
+      "secondsPlayed" : 1955
+    }, {
+      "name" : "CHASING",
+      "streamCount" : 4,
+      "secondsPlayed" : 580
+    }, {
+      "name" : "So Good - Heat Mix",
+      "streamCount" : 4,
+      "secondsPlayed" : 960
+    }, {
+      "name" : "Instant Crush (feat. Julian Casablancas)",
+      "streamCount" : 4,
+      "secondsPlayed" : 1046
+    }, {
+      "name" : "Rein Me In (with Olivia Dean)",
+      "streamCount" : 4,
+      "secondsPlayed" : 1356
+    }, {
+      "name" : "Does It Make You Feel Good? (Greg Wilson and Ché Wilson Remix)",
+      "streamCount" : 4,
+      "secondsPlayed" : 1884
+    }, {
+      "name" : "Clair De Lune (Crazy P Remix)",
+      "streamCount" : 4,
+      "secondsPlayed" : 1676
+    }, {
+      "name" : "We Can't Fly",
+      "streamCount" : 4,
+      "secondsPlayed" : 818
+    }, {
+      "name" : "She's On My Mind",
+      "streamCount" : 4,
+      "secondsPlayed" : 724
+    }, {
+      "name" : "Turn The Lights Off (feat. Jon)",
+      "streamCount" : 3,
+      "secondsPlayed" : 534
+    } ],
+    "topArtists" : [ {
+      "name" : "BICEP",
+      "streamCount" : 12,
+      "secondsPlayed" : 3104
+    }, {
+      "name" : "Daft Punk",
+      "streamCount" : 11,
+      "secondsPlayed" : 3031
+    }, {
+      "name" : "Romy",
+      "streamCount" : 10,
+      "secondsPlayed" : 2149
+    }, {
+      "name" : "Muse",
+      "streamCount" : 9,
+      "secondsPlayed" : 2610
+    }, {
+      "name" : "Olivia Dean",
+      "streamCount" : 9,
+      "secondsPlayed" : 2176
+    }, {
+      "name" : "Chappell Roan",
+      "streamCount" : 7,
+      "secondsPlayed" : 1562
+    }, {
+      "name" : "Tame Impala",
+      "streamCount" : 7,
+      "secondsPlayed" : 2358
+    }, {
+      "name" : "Parcels",
+      "streamCount" : 7,
+      "secondsPlayed" : 2156
+    }, {
+      "name" : "Confidence Man",
+      "streamCount" : 5,
+      "secondsPlayed" : 2205
+    }, {
+      "name" : "Flight Facilities",
+      "streamCount" : 5,
+      "secondsPlayed" : 2041
+    } ],
+    "topGenres" : [ ]
+  }, {
+    "date" : "2025-12-01",
+    "streamCount" : 0,
+    "secondsPlayed" : 0,
+    "topTracks" : [ {
+      "name" : "Does It Make You Feel Good? (Greg Wilson and Ché Wilson Remix)",
+      "streamCount" : 10,
+      "secondsPlayed" : 3951
+    }, {
+      "name" : "Favourite Game - Mang Dynasty Vocal",
+      "streamCount" : 6,
+      "secondsPlayed" : 3333
+    }, {
+      "name" : "Turn The Lights Off (feat. Jon)",
+      "streamCount" : 4,
+      "secondsPlayed" : 634
+    }, {
+      "name" : "Anagram",
+      "streamCount" : 3,
+      "secondsPlayed" : 853
+    }, {
+      "name" : "Nights Introlude",
+      "streamCount" : 3,
+      "secondsPlayed" : 840
+    }, {
+      "name" : "Rock El Casbah",
+      "streamCount" : 3,
+      "secondsPlayed" : 822
+    }, {
+      "name" : "Place Your Bets",
+      "streamCount" : 3,
+      "secondsPlayed" : 732
+    }, {
+      "name" : "Love Me Not",
+      "streamCount" : 3,
+      "secondsPlayed" : 639
+    }, {
+      "name" : "Icarus Ending",
+      "streamCount" : 3,
+      "secondsPlayed" : 586
+    }, {
+      "name" : "Sit Down",
+      "streamCount" : 3,
+      "secondsPlayed" : 582
+    } ],
+    "topArtists" : [ {
+      "name" : "Confidence Man",
+      "streamCount" : 10,
+      "secondsPlayed" : 3951
+    }, {
+      "name" : "BICEP",
+      "streamCount" : 10,
+      "secondsPlayed" : 2577
+    }, {
+      "name" : "Rae & Christian",
+      "streamCount" : 7,
+      "secondsPlayed" : 3389
+    }, {
+      "name" : "Ché Wilson",
+      "streamCount" : 10,
+      "secondsPlayed" : 3951
+    }, {
+      "name" : "Nightmares On Wax",
+      "streamCount" : 5,
+      "secondsPlayed" : 1600
+    }, {
+      "name" : "Muse",
+      "streamCount" : 5,
+      "secondsPlayed" : 1161
+    }, {
+      "name" : "Chappell Roan",
+      "streamCount" : 5,
+      "secondsPlayed" : 1060
+    }, {
+      "name" : "Kato",
+      "streamCount" : 4,
+      "secondsPlayed" : 634
+    }, {
+      "name" : "Greg Wilson",
+      "streamCount" : 10,
+      "secondsPlayed" : 3951
+    }, {
+      "name" : "Mang Dynasty",
+      "streamCount" : 6,
+      "secondsPlayed" : 3333
+    } ],
+    "topGenres" : [ ]
+  } ],
+  "highlights" : [ {
+    "date" : "2025-12-21",
+    "highlightType" : "STREAKS",
+    "streaksHighlight" : {
+      "entity" : "Does It Make You Feel Good? (Greg Wilson and Ché Wilson Remix)",
+      "dayStreaks" : 3
+    }
+  }, {
+    "date" : "2025-12-14",
+    "highlightType" : "STREAKS",
+    "streaksHighlight" : {
+      "entity" : "Parcels",
+      "dayStreaks" : 5
+    }
+  }, {
+    "date" : "2025-12-07",
+    "highlightType" : "PROPORTION_LISTENING_ENTITY",
+    "proportionListeningHighlight" : {
+      "entity" : "spotify:playlist:37i9dQZEVXcXHWVVT0lfDq",
+      "listeningPercentage" : 55.26099619147189
+    }
+  }, {
+    "date" : "2025-11-30",
+    "highlightType" : "UNLIKE_COMBINATION",
+    "unlikeCombinationHighlight" : {
+      "firstEntity" : "Parallelle",
+      "secondEntity" : "Gaelic Storm"
+    }
+  }, {
+    "date" : "2025-11-23",
+    "highlightType" : "UNLIKE_COMBINATION",
+    "unlikeCombinationHighlight" : {
+      "firstEntity" : "Lil Uzi Vert",
+      "secondEntity" : "Danú"
+    }
+  }, {
+    "date" : "2025-11-16",
+    "highlightType" : "ON_REPEAT",
+    "onRepeatHighlight" : {
+      "entity" : "Uncle ACE",
+      "streamCount" : 11
+    }
+  }, {
+    "date" : "2025-11-09",
+    "highlightType" : "MILESTONE",
+    "multiEntityMilestoneHighlight" : {
+      "entities" : [ "BICEP", "Crazy P", "B.D.B", "Let It Happen - Soulwax Remix", "CHROMA 005 A.L.O.E", "In Yer Face - Bicep Remix", "Clair De Lune (Crazy P Remix)", "Cups", "Epiphany" ],
+      "milestoneListeningSeconds" : 115072
+    }
+  }, {
+    "date" : "2025-11-02",
+    "highlightType" : "STREAKS",
+    "streaksHighlight" : {
+      "entity" : "Cups",
+      "dayStreaks" : 3
+    }
+  }, {
+    "date" : "2025-10-26",
+    "highlightType" : "UNLIKE_COMBINATION",
+    "unlikeCombinationHighlight" : {
+      "firstEntity" : "Mısırlı Ahmet",
+      "secondEntity" : "DRAM"
+    }
+  }, {
+    "date" : "2025-10-19",
+    "highlightType" : "ON_REPEAT",
+    "onRepeatHighlight" : {
+      "entity" : "Best Party Ever - Flight Facilities Remix",
+      "streamCount" : 6
+    }
+  }, {
+    "date" : "2025-10-12",
+    "highlightType" : "STREAKS",
+    "streaksHighlight" : {
+      "entity" : "Flight Facilities",
+      "dayStreaks" : 6
+    }
+  }, {
+    "date" : "2025-10-05",
+    "highlightType" : "UNLIKE_COMBINATION",
+    "unlikeCombinationHighlight" : {
+      "firstEntity" : "Lemon Jelly",
+      "secondEntity" : "Mc Jhey"
+    }
+  }, {
+    "date" : "2025-09-28",
+    "highlightType" : "MILESTONE",
+    "multiEntityMilestoneHighlight" : {
+      "entities" : [ "Mang Dynasty", "Rae & Christian", "Greg Wilson", "Favourite Game - Mang Dynasty Vocal", "Does It Make You Feel Good? (Greg Wilson and Ché Wilson Remix)", "Rein Me In (with Olivia Dean)", "Clair De Lune (Crazy P Remix)", "Place Your Bets", "Twice" ],
+      "milestoneListeningSeconds" : 53351
+    }
+  }, {
+    "date" : "2025-09-21",
+    "highlightType" : "PROPORTION_LISTENING_ENTITY",
+    "proportionListeningHighlight" : {
+      "entity" : "spotify:playlist:37i9dQZF1EIgk0B27XKoXe",
+      "listeningPercentage" : 63.678679934219694
+    }
+  } ]
+}
