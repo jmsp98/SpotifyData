@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 import pandas as pd
 from src.constants import MIN_PLAY_MS, MAX_PLAY_MS
+from src.column_map import COLUMN_MAP
 
 logger = logging.getLogger(__name__)
 
@@ -28,26 +29,21 @@ def load_streaming_history():
     df = pd.DataFrame(all_records)
 
     df = df.rename(
-        columns={
-            "master_metadata_track_name": "trackName",
-            "master_metadata_album_artist_name": "artistName",
-            "ms_played": "msPlayed",
-        }
+        columns=COLUMN_MAP
     )
 
     df = df.dropna(subset=["artistName", "trackName"])
 
-    df["ts"] = pd.to_datetime(df["ts"], utc=True)
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
 
     df = fix_invalid_play_durations(df)
 
     # Normalize timezone for grouping
-    df["ts"] = df["ts"].dt.tz_convert("UTC").dt.tz_localize(None)
+    df["timestamp"] = df["timestamp"].dt.tz_convert("UTC").dt.tz_localize(None)
 
-    df["date"] = df["ts"].dt.date
-    df["month"] = df["ts"].dt.to_period("M")
-    df["year"] = df["ts"].dt.year
-
+    df["date"] = df["timestamp"].dt.date
+    df["month"] = df["timestamp"].dt.to_period("M")
+    df["year"] = df["timestamp"].dt.year
     df_filtered = df[df["msPlayed"] >= MIN_PLAY_MS].copy()
 
     return df, df_filtered
@@ -56,11 +52,11 @@ def load_streaming_history():
 def fix_invalid_play_durations(df):
     logger.info("Checking for invalid play durations")
 
-    df = df.sort_values("ts").reset_index(drop=True)
+    df = df.sort_values("timestamp").reset_index(drop=True)
 
-    df["next_ts"] = df["ts"].shift(-1)
+    df["next_timestamp"] = df["timestamp"].shift(-1)
     df["derived_msPlayed"] = (
-        (df["next_ts"] - df["ts"]).dt.total_seconds() * 1000
+        (df["next_timestamp"] - df["timestamp"]).dt.total_seconds() * 1000
     )
 
     invalid_mask = df["msPlayed"] > MAX_PLAY_MS
@@ -82,4 +78,4 @@ def fix_invalid_play_durations(df):
 
     df["msPlayed"] = df["msPlayed"].clip(upper=MAX_PLAY_MS)
 
-    return df.drop(columns=["next_ts", "derived_msPlayed"])
+    return df.drop(columns=["next_timestamp", "derived_msPlayed"])

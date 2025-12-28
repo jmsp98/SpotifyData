@@ -5,9 +5,11 @@ import sys
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
+from src import remix
 from src.loader import load_streaming_history
 from src.aggregations import *
 from src.outputs import save_csv
+from remix import remix_plays, remix_matches, remix_filtered_out
 
 logging.basicConfig(
     level=logging.INFO,
@@ -35,6 +37,11 @@ def main():
     save_csv(plays_per_artist_year(df_filtered), "plays_per_artist_year.csv")
     logger.info("Saved plays per artist aggregation")
 
+    # Remix analysis
+    save_csv(remix_plays(df_filtered), "remix_plays.csv")
+    save_csv(remix_matches(df_filtered), "remix_track_matches.csv")
+    save_csv(remix_filtered_out(df_filtered), "remix_filtered_out.csv")
+    logger.info("Saved remix analysis outputs")
 
 if __name__ == "__main__":
     main()
