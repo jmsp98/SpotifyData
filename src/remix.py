@@ -192,6 +192,13 @@ def extract_remixer(track_name: Optional[str]) -> Optional[str]:
                 remix_block_orig = paren_match.group(1).strip()
 
         if remix_block_orig is None:
+            # Try square brackets fallback like "Song [Artist Remix]"
+            bracket_match = re.search(r"\[([^\[\]]*?)\]\s*$", track_norm_dashes)
+            if bracket_match and REMIX_KW_RE.search(normalize_track_name(bracket_match.group(1))):
+                remix_block_orig = bracket_match.group(1).strip()
+
+
+        if remix_block_orig is None:
             return None  # no remix block found
     remix_block_norm = normalize_track_name(remix_block_orig)
 
