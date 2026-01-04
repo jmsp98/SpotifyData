@@ -5,6 +5,7 @@ from typing import Optional
 
 import pandas as pd
 
+
 # ============================================================
 # Constants
 # ============================================================
@@ -18,7 +19,6 @@ TRAILING_PHRASES = [
     "cruise",
     "dub",
     "LP",
-    "radio",
     "12\"",
     "12''",
     "12\" dance",
@@ -44,20 +44,17 @@ TRAILING_PHRASES = [
     "single",
     "7\"",
     "7''",
-    "7'' radio",
     "10''",
     "10\"",
     "dance",
     "vox",
-    "extended radio",
-    "original radio",
     "underground",
     "album",
     "main",
     "disco",
     "future rave",
-    "100\\% radio",
-    "disco radio",
+    "100\\%",
+    "disco",
     "3am",
     "jungle",
     "house",
@@ -71,7 +68,7 @@ TRAILING_PHRASES = [
     "rattlesnake",
     "'s heavenly house",
     "'s disco",
-    "'s king radio",
+    "'s king",
     "'s Herd",
     "live",
     "New Stereo",
@@ -82,6 +79,24 @@ TRAILING_PHRASES = [
     "english",
     "shorter",
     "exotic disco",
+    "'s",
+    "'s underground",
+    "'s Drum 'n' Bass",
+    "Steppers",
+    "Coca-Cola Celebration",
+    "Pride",
+    "'s International",
+    "Director's Cut Classic",
+    "'s Let's Get Ravey",
+    "'s Paradise",
+    "'s Circle Motive",
+    "'s Discotronic",
+    "'s High",
+    "Jon's B-side breakdown",
+    "'s Peak Freak",
+    "2 Step",
+    "UK Funky",
+    "sunrise",
 ]
 
 # Remix keywords
@@ -95,6 +110,7 @@ REMIX_KEYWORDS = [
     "flip",
     "refix",
     "mix",
+    "re-",
 ]
 
 # Patterns to extract remixer substring (includes remix keyword)
@@ -106,6 +122,9 @@ REMIX_EXTRACT_PATTERNS = [
     rf"\(([^()]+?\s+(?:{_kw_pattern}))\)",
     rf"-\s*(.+?\s+(?:{_kw_pattern}))\s*$"
 ]
+
+# Compile remix keyword regex for leftmost match
+REMIX_KW_RE = re.compile(rf"\b(?:{_kw_pattern})\b", re.IGNORECASE)
 
 # Combined trailing phrases list, including all combinations of trailing phrases
 # and remix keywords (both `phrase + keyword` and `keyword + phrase`),
@@ -136,6 +155,7 @@ def normalize_track_name(name: Optional[str]) -> str:
     name = name.encode("ascii", "ignore").decode()
     name = name.lower()
     name = re.sub(r"\s+", " ", name).strip()
+    name = name.replace("radio ", "")
     return name
 
 def is_remix(track_name: Optional[str]) -> bool:
@@ -143,38 +163,89 @@ def is_remix(track_name: Optional[str]) -> bool:
     return any(keyword in normalized for keyword in REMIX_KEYWORDS)
 
 def extract_remixer(track_name: Optional[str]) -> Optional[str]:
-    """
-    Extract remixer substring including the remix keyword.
-    Then remove any trailing phrases (like 'Full Vocal Mix', 'Extended Remix', 'Cruise Mix', or remix keywords)
-    """
     if not track_name:
         return None
+    
+    # Normalize dash characters (hyphen, en-dash, em-dash) to ASCII hyphen
+    track_norm_dashes = re.sub(r"[–—−]", "-", track_name)
 
-    normalized = normalize_track_name(track_name)
+    # Prefer a dash that is separated by spaces on both sides (" - ")
+    if " - " in track_norm_dashes:
+        # take the right-most spaced dash as separator
+        idx = track_norm_dashes.rfind(" - ")
+        remix_block_orig = track_norm_dashes[idx + 3 :].strip()
+    else:
+        # Fallback: scan dashes right->left and pick the first candidate
+        # whose normalized text contains a remix keyword.
+        dash_positions = [m.start() for m in re.finditer(r"-", track_norm_dashes)]
+        remix_block_orig = None
+        for pos in reversed(dash_positions):
+            candidate = track_norm_dashes[pos + 1 :].strip()
+            if REMIX_KW_RE.search(normalize_track_name(candidate)):
+                remix_block_orig = candidate
+                break
 
-    for pattern in REMIX_EXTRACT_PATTERNS:
-        match = re.search(pattern, normalized)
-        if match:
-            remixer_norm = match.group(1).strip()
+        if remix_block_orig is None:
+            # Try parentheses fallback like "Song (Artist Remix)"
+            paren_match = re.search(r"\(([^()]*?)\)\s*$", track_norm_dashes)
+            if paren_match and REMIX_KW_RE.search(normalize_track_name(paren_match.group(1))):
+                remix_block_orig = paren_match.group(1).strip()
 
-            # locate substring in original track name to preserve formatting
-            start_idx = track_name.lower().find(remixer_norm.lower())
-            if start_idx == -1:
-                return remixer_norm.title()  # fallback
+        if remix_block_orig is None:
+            return None  # no remix block found
+    remix_block_norm = normalize_track_name(remix_block_orig)
 
-            remixer_orig = track_name[start_idx:start_idx + len(remixer_norm)]
-            trailing_lower = remixer_orig.lower()
+    # 2) Find leftmost remix keyword
+    kw_match = REMIX_KW_RE.search(remix_block_norm)
+    if not kw_match:
+        return None
 
-            # Remove trailing phrases longest → shortest
-            for phrase in TRAILING_REMIX_PHRASES:
-                phrase_lower = phrase.lower()
-                if trailing_lower.endswith(phrase_lower):
-                    remixer_orig = remixer_orig[: -len(phrase)].rstrip()
-                    break  # only remove the first matching trailing phrase
+    # 3) Everything left of the first remix keyword is the remixer
+    remixer_norm = remix_block_norm[:kw_match.start()].strip()
 
-            return remixer_orig.strip()
+    # 3b) Remove trailing parenthetical fragments like that
+    # can appear between the remixer and the keyword.
+    remixer_norm = re.sub(r"\s*\([^)]*\)\s*$", "", remixer_norm).strip()
 
-    return None
+    # 4) Strip trailing separators
+    remixer_norm = re.sub(r"[\s\-–—/]+$", "", remixer_norm).strip()
+
+    # 4b) Remove any trailing remix phrases (like "'s acid journey", "full vocal", "radio", etc.)
+    # Use the TRAILING_REMIX_PHRASES list (longest-first) for robust trimming.
+    rem_norm_temp = remixer_norm
+    for phrase in TRAILING_REMIX_PHRASES:
+        if not phrase:
+            continue
+        ph = phrase.lower().strip()
+        if ph and rem_norm_temp.endswith(ph):
+            rem_norm_temp = rem_norm_temp[: -len(ph)].rstrip()
+            break
+    remixer_norm = rem_norm_temp.strip()
+
+    # 5) Optional: remove leading "feat.", "ft.", "featuring" if present inside remix block
+    remixer_norm = re.sub(
+        r"^(feat\.?|ft\.?|featuring)\s+", "", remixer_norm, flags=re.IGNORECASE
+    ).strip()
+
+    if not remixer_norm:
+        return None
+
+    # 6) Map back to original formatting
+    start_idx = remix_block_orig.lower().find(remixer_norm.lower())
+    if start_idx == -1:
+        return remixer_norm.title()
+
+    remixer_orig = remix_block_orig[start_idx:start_idx + len(remixer_norm)]
+    rem_final = remixer_orig.strip()
+    # If we accidentally captured a trailing opening parenthesis or similar
+    # leftover (e.g. 'DJ Naughty ('), strip it.
+    rem_final = re.sub(r"\s*\($", "", rem_final)
+    if rem_final:
+        return rem_final
+
+    # Fallback: return a title-cased normalized name
+    return remixer_norm.title()
+
 
 def is_generic_remixer(name: str) -> bool:
     # Consider generic if it exactly matches a trailing phrase or remix keyword
