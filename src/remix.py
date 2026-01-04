@@ -11,63 +11,77 @@ import pandas as pd
 
 # Long trailing phrases
 TRAILING_PHRASES = [
-    "full vocal mix",
-    "extended remix",
-    "extended mix",
-    "club remix",
-    "cruise mix",
-    "dub mix",
-    "LP mix",
-    "club mix",
-    "radio edit",
-    "radio mix",
-    "12\" mix",
-    "12'' mix",
-    "12\" remix",
-    "12\" edit",
-    "12\" dance mix",
-    "12\" disco mix",
-    "12\" original mix",
-    "12\" choice mix",
-    "12\" autobahn edit",    
-    "original mix",
-    "Original Extended 12-Inch Mix",
-    "club 12\" mix",
-    "original 12\" mix",
-    "special 12\" mix",
-    "extended dub",
-    "classic vocal remix",
-    "naked edit",
-    "garage remix",
-    "sunday morning remix",
-    "original re edit",
-    "vocal mix",
-    "classic club mix",
-    "short edit",
-    "festival mix",
-    "single edit",
-    "7\" edit",
-    "7'' edit",
-    "7\" mix",
-    "7'' mix",
-    "7\" remix",
-    "10'' mix",
-    "10\" mix",
-    "dance remix",
-    "vox mix",
-    "extended radio edit",
-    "original radio edit",
-    "underground remix",
-    "album mix",
-    "main mix",
-    "disco mix",
-    "future rave remix",
-    "100\\% radio mix",
-    "disco radio edit",
-    "3am remix",
-    "jungle remix",
-    "house mix",
-    "radio remix",
+    "",
+    "full vocal",
+    "extended",
+    "club",
+    "cruise",
+    "dub",
+    "LP",
+    "radio",
+    "12\"",
+    "12''",
+    "12\" dance",
+    "12\" disco",
+    "12\" original",
+    "12\" choice",
+    "12\" autobahn",    
+    "original",
+    "Original Extended 12-Inch",
+    "club 12\"",
+    "original 12\"",
+    "special 12\"",
+    "extended",
+    "classic vocal",
+    "naked",
+    "garage",
+    "sunday morning",
+    "original re",
+    "vocal",
+    "classic club",
+    "short",
+    "festival",
+    "single",
+    "7\"",
+    "7''",
+    "7'' radio",
+    "10''",
+    "10\"",
+    "dance",
+    "vox",
+    "extended radio",
+    "original radio",
+    "underground",
+    "album",
+    "main",
+    "disco",
+    "future rave",
+    "100\\% radio",
+    "disco radio",
+    "3am",
+    "jungle",
+    "house",
+    "original bump",
+    "midnight snack",
+    "rain",
+    "cinematic way",
+    "audiotree live",
+    "'s acid journey",
+    "'s midnight",
+    "rattlesnake",
+    "'s heavenly house",
+    "'s disco",
+    "'s king radio",
+    "'s Herd",
+    "live",
+    "New Stereo",
+    "Stereo",
+    "classic",
+    "uk",
+    "spanish",
+    "english",
+    "shorter",
+    "exotic disco",
 ]
 
 # Remix keywords
@@ -78,19 +92,38 @@ REMIX_KEYWORDS = [
     "vip",
     "bootleg",
     "dub",
-    "version",
     "flip",
+    "refix",
     "mix",
 ]
 
-# Combined trailing phrases list, sorted longest → shortest
-TRAILING_REMIX_PHRASES = sorted(TRAILING_PHRASES + REMIX_KEYWORDS, key=len, reverse=True)
-
 # Patterns to extract remixer substring (includes remix keyword)
+# Build these automatically from REMIX_KEYWORDS so adding new keywords
+# is reflected here without manual edits. Sort keywords longest→shortest to
+_escaped_keywords = [re.escape(k) for k in sorted(REMIX_KEYWORDS, key=len, reverse=True)]
+_kw_pattern = "|".join(_escaped_keywords)
 REMIX_EXTRACT_PATTERNS = [
-    r"\(([^()]+?\s+(?:remix|edit|rework|vip|bootleg|dub|mix))\)",
-    r"-\s*([^()-]+?\s+(?:remix|edit|rework|vip|bootleg|dub|mix))",
+    rf"\(([^()]+?\s+(?:{_kw_pattern}))\)",
+    rf"-\s*(.+?\s+(?:{_kw_pattern}))\s*$"
 ]
+
+# Combined trailing phrases list, including all combinations of trailing phrases
+# and remix keywords (both `phrase + keyword` and `keyword + phrase`),
+# sorted longest → shortest so longer matches are removed first.
+COMBINED_TRAILING = []
+for phrase in TRAILING_PHRASES:
+    for kw in REMIX_KEYWORDS:
+        # phrase followed by keyword, e.g. "extended remix"
+        COMBINED_TRAILING.append(f"{phrase} {kw}")
+        # keyword followed by phrase, e.g. "remix extended"
+        COMBINED_TRAILING.append(f"{kw} {phrase}")
+
+# Use a set to deduplicate and then sort longest → shortest
+TRAILING_REMIX_PHRASES = sorted(
+    set(TRAILING_PHRASES) | set(REMIX_KEYWORDS) | set(COMBINED_TRAILING),
+    key=len,
+    reverse=True,
+)
 
 # ============================================================
 # Helpers
@@ -179,21 +212,66 @@ def get_remixer(track_name: Optional[str]) -> Optional[str]:
 # Public API
 # ============================================================
 
-def remix_plays(df: pd.DataFrame) -> pd.DataFrame:
-    remixer_plays = defaultdict(int)
 
-    for track_name in df["trackName"]:
-        remixer = get_remixer(track_name)
-        if remixer:
-            remixer_plays[remixer] += 1
+def remix_plays(df: pd.DataFrame = None, matches_df: pd.DataFrame = None) -> pd.DataFrame:
+    """Return remix summary per remixer.
 
-    if not remixer_plays:
-        return pd.DataFrame(columns=["remixer", "plays"])
+    Produces columns:
+      - remixer: remixer name
+      - plays: total plays (sum of plays for remixer)
+      - total_remixes: number of distinct remixed tracks attributed to remixer
+      - top1_title, top1_artist, ..., top5_title, top5_artist: top 5 remixes by plays
 
-    remix_df = pd.DataFrame({
-        "remixer": remixer_plays.keys(),
-        "plays": remixer_plays.values()
-    }).sort_values("plays", ascending=False).reset_index(drop=True)
+    Provide either `df` (raw streaming dataframe) or `matches_df` (the output
+    of `remix_matches()`). If both provided, `matches_df` is used.
+    """
+    if matches_df is None:
+        if df is None:
+            return pd.DataFrame(columns=["remixer", "plays", "total_remixes"] + [f"top{i}_{t}" for i in range(1,6) for t in ("title","artist")])
+        matches_df = remix_matches(df)
+
+    if matches_df.empty:
+        return pd.DataFrame(columns=["remixer", "plays", "total_remixes"] + [f"top{i}_{t}" for i in range(1,6) for t in ("title","artist")])
+
+    rows = []
+    # Group by remixer and build top-5 list
+    for remixer, group in matches_df.groupby("remixer"):
+        total_plays = int(group["plays"].sum())
+        total_remixes = int(group[["track_name", "artistName"]].drop_duplicates().shape[0])
+
+        # get top 5 tracks for this remixer by plays
+        top_tracks = (
+            group.groupby(["track_name", "artistName"], as_index=False)["plays"]
+            .sum()
+            .sort_values("plays", ascending=False)
+            .head(5)
+            .reset_index(drop=True)
+        )
+
+        row = {
+            "remixer": remixer,
+            "plays": total_plays,
+            "total_remixes": total_remixes,
+        }
+
+        # Fill top 5 columns
+        for i in range(5):
+            col_title = f"top{i+1}_title"
+            col_artist = f"top{i+1}_artist"
+            if i < len(top_tracks):
+                row[col_title] = top_tracks.loc[i, "track_name"]
+                row[col_artist] = top_tracks.loc[i, "artistName"]
+            else:
+                row[col_title] = None
+                row[col_artist] = None
+
+        rows.append(row)
+
+    remix_df = (
+        pd.DataFrame(rows)
+        .sort_values("plays", ascending=False)
+        .reset_index(drop=True)
+    )
 
     return remix_df
 

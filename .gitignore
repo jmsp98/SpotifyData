@@ -1,6 +1,9 @@
 # Virtual environment
 .venv/
 
+# Debug files
+.vscode/
+
 # Python
 __pycache__/
 *.pyc
