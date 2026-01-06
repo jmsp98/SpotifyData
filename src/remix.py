@@ -5,6 +5,8 @@ from typing import Optional
 
 import pandas as pd
 
+from src.constants import REMIX_COLUMNS
+
 
 # ============================================================
 # Constants
@@ -317,12 +319,12 @@ def remix_plays(df: pd.DataFrame = None, matches_df: pd.DataFrame = None) -> pd.
         total_plays = int(group["plays"].sum())
         total_remixes = int(group[["track_name", "artistName"]].drop_duplicates().shape[0])
 
-        # get top 5 tracks for this remixer by plays
+        # get top tracks for this remixer by plays
         top_tracks = (
             group.groupby(["track_name", "artistName"], as_index=False)["plays"]
             .sum()
             .sort_values("plays", ascending=False)
-            .head(5)
+            .head(REMIX_COLUMNS)
             .reset_index(drop=True)
         )
 
@@ -332,8 +334,8 @@ def remix_plays(df: pd.DataFrame = None, matches_df: pd.DataFrame = None) -> pd.
             "total_remixes": total_remixes,
         }
 
-        # Fill top 5 columns
-        for i in range(5):
+        # Fill columns
+        for i in range(REMIX_COLUMNS):
             col_title = f"top{i+1}_title"
             col_artist = f"top{i+1}_artist"
             if i < len(top_tracks):
