@@ -98,3 +98,48 @@ def plays_per_artist_year(df):
         .reset_index()
         .sort_values(["year", "plays"], ascending=[True, False])
     )
+
+
+class Aggregator:
+    """Stateful aggregator that stores computed DataFrames on `self._*` attributes.
+
+    Usage:
+        agg = Aggregator(df, df_filtered)
+        agg.compute_all()
+        # results available as agg._plays_per_song, etc.
+    """
+
+    def __init__(self, df: pd.DataFrame, df_filtered: pd.DataFrame):
+        self._df = df
+        self._df_filtered = df_filtered
+
+        self._play_summary = None
+        self._plays_per_song = None
+        self._plays_per_day = None
+        self._plays_per_month = None
+        self._plays_per_year = None
+
+        self._plays_per_artist = None
+        self._plays_per_artist_day = None
+        self._plays_per_artist_month = None
+        self._plays_per_artist_year = None
+
+    def compute_all(self):
+        self._play_summary = play_summary(self._df)
+
+        self._plays_per_song = plays_per_song(self._df_filtered)
+        self._plays_per_day = plays_per_day(self._df_filtered)
+        self._plays_per_month = plays_per_month(self._df_filtered)
+        self._plays_per_year = plays_per_year(self._df_filtered)
+
+        self._plays_per_artist = plays_per_artist(self._df_filtered)
+        self._plays_per_artist_day = plays_per_artist_day(self._df_filtered)
+        self._plays_per_artist_month = plays_per_artist_month(self._df_filtered)
+        self._plays_per_artist_year = plays_per_artist_year(self._df_filtered)
+
+        return self
+
+    def compute_plays_per_song(self):
+        self._plays_per_song = plays_per_song(self._df_filtered)
+        return self._plays_per_song
+

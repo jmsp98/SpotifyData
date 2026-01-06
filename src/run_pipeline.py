@@ -11,11 +11,12 @@ from typing import Optional
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
-from src.loader import load_streaming_history
+from src.loader import load_streaming_history, Loader
 from src.aggregations import *
+from src.aggregations import Aggregator
 from src.outputs import save_csv
 from src.constants import MIN_PLAYS
-from remix import remix_plays, remix_matches, remix_filtered_out
+from remix import Remixer
 
 logging.basicConfig(
     level=logging.INFO,
@@ -32,50 +33,52 @@ class RunPipeline:
         self._df = None
         self._df_filtered = None
 
-        # Aggregations (populated after run())
-        self._play_summary = None
-        self._plays_per_song = None
-        self._plays_per_day = None
-        self._plays_per_month = None
-        self._plays_per_year = None
-
-        self._plays_per_artist = None
-        self._plays_per_artist_day = None
-        self._plays_per_artist_month = None
-        self._plays_per_artist_year = None
-
-        # Remix outputs
-        self._remix_plays = None
-        self._remix_matches = None
-        self._remix_filtered_out = None
+        # Aggregator and Remixer instances
+        self._aggregator: Optional[Aggregator] = None
+        self._remixer: Optional[Remixer] = None
 
     def load(self):
         logger.info("Loading streaming history")
-        self._df, self._df_filtered = load_streaming_history()
+        # Use Loader instance that mutates its internal state
+        loader = load_streaming_history()
+        if isinstance(loader, Loader):
+            self._loader = loader
+            self._df = loader._df
+            self._df_filtered = loader._df_filtered
+            self._df_before_fix = loader._df_before_fix
+            self._raw_records = loader._raw_records
+        else:
+            # Backwards compatibility: if load_streaming_history returned a tuple
+            # maintain older behavior
+            self._df, self._df_filtered, self._df_before_fix, self._raw_records = loader
         return self._df
 
     def aggregate(self):
         logger.info("Running aggregations")
-        self._play_summary = play_summary(self._df)
+        aggregator = Aggregator(self._df, self._df_filtered).compute_all()
 
-        self._plays_per_song = plays_per_song(self._df_filtered)
-        self._plays_per_day = plays_per_day(self._df_filtered)
-        self._plays_per_month = plays_per_month(self._df_filtered)
-        self._plays_per_year = plays_per_year(self._df_filtered)
+        # Expose convenience aliases to keep older attribute names working
+        self._play_summary = aggregator._play_summary
+        self._plays_per_song = aggregator._plays_per_song
+        self._plays_per_day = aggregator._plays_per_day
+        self._plays_per_month = aggregator._plays_per_month
+        self._plays_per_year = aggregator._plays_per_year
 
-        self._plays_per_artist = plays_per_artist(self._df_filtered)
-        self._plays_per_artist_day = plays_per_artist_day(self._df_filtered)
-        self._plays_per_artist_month = plays_per_artist_month(self._df_filtered)
-        self._plays_per_artist_year = plays_per_artist_year(self._df_filtered)
+        self._plays_per_artist = aggregator._plays_per_artist
+        self._plays_per_artist_day = aggregator._plays_per_artist_day
+        self._plays_per_artist_month = aggregator._plays_per_artist_month
+        self._plays_per_artist_year = aggregator._plays_per_artist_year
 
-        # Remix outputs
-        self._remix_matches = remix_matches(self._df_filtered)
-        self._remix_filtered_out = remix_filtered_out(self._df_filtered)
+        # Remixer
+        remixer = Remixer()
+        remixer.compute_from_df(self._df_filtered)
+        # Apply MIN_PLAYS threshold when computing plays summary
+        remixer.compute_plays(min_plays=MIN_PLAYS)
 
-        # Only include remix matches that have at least MIN_PLAYS plays
-        self._remix_matches = self._remix_matches[self._remix_matches["plays"] >= MIN_PLAYS]
-
-        self._remix_plays = remix_plays(matches_df=self._remix_matches)
+        # Expose convenience aliases
+        self._remix_matches = remixer._remix_matches
+        self._remix_filtered_out = remixer._remix_filtered_out
+        self._remix_plays = remixer._remix_plays
 
     def save_all(self):
         logger.info("Saving outputs to %s", self._save_dir)
