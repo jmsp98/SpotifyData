@@ -5,115 +5,12 @@ from typing import Optional
 
 import pandas as pd
 
-from src.constants import REMIX_COLUMNS
+from src.constants import REMIX_COLUMNS, REMIX_KEYWORDS, TRAILING_PHRASES
 
 
 # ============================================================
 # Constants
 # ============================================================
-
-# Long trailing phrases
-TRAILING_PHRASES = [
-    "",
-    "full vocal",
-    "extended",
-    "club",
-    "cruise",
-    "dub",
-    "LP",
-    "12\"",
-    "12''",
-    "12\" dance",
-    "12\" disco",
-    "12\" original",
-    "12\" choice",
-    "12\" autobahn",    
-    "original",
-    "Original Extended 12-Inch",
-    "club 12\"",
-    "original 12\"",
-    "special 12\"",
-    "extended",
-    "classic vocal",
-    "naked",
-    "garage",
-    "sunday morning",
-    "original re",
-    "vocal",
-    "classic club",
-    "short",
-    "festival",
-    "single",
-    "7\"",
-    "7''",
-    "10''",
-    "10\"",
-    "dance",
-    "vox",
-    "underground",
-    "album",
-    "main",
-    "disco",
-    "future rave",
-    "100\\%",
-    "disco",
-    "3am",
-    "jungle",
-    "house",
-    "original bump",
-    "midnight snack",
-    "rain",
-    "cinematic way",
-    "audiotree live",
-    "'s acid journey",
-    "'s midnight",
-    "rattlesnake",
-    "'s heavenly house",
-    "'s disco",
-    "'s king",
-    "'s Herd",
-    "live",
-    "New Stereo",
-    "Stereo",
-    "classic",
-    "uk",
-    "spanish",
-    "english",
-    "shorter",
-    "exotic disco",
-    "'s",
-    "'s underground",
-    "'s Drum 'n' Bass",
-    "Steppers",
-    "Coca-Cola Celebration",
-    "Pride",
-    "'s International",
-    "Director's Cut Classic",
-    "'s Let's Get Ravey",
-    "'s Paradise",
-    "'s Circle Motive",
-    "'s Discotronic",
-    "'s High",
-    "Jon's B-side breakdown",
-    "'s Peak Freak",
-    "2 Step",
-    "UK Funky",
-    "sunrise",
-]
-
-# Remix keywords
-REMIX_KEYWORDS = [
-    "remix",
-    "edit",
-    "rework",
-    "vip",
-    "bootleg",
-    "dub",
-    "flip",
-    "refix",
-    "mix",
-    "re-",
-]
 
 # Patterns to extract remixer substring (includes remix keyword)
 # Build these automatically from REMIX_KEYWORDS so adding new keywords
@@ -154,6 +51,22 @@ def normalize_track_name(name: Optional[str]) -> str:
     if not name:
         return ""
     name = unicodedata.normalize("NFKD", name)
+    name = name.replace("\u2019", "'")  # right single quotation mark
+    name = name.replace("\u2018", "'")  # left single quotation mark
+    name = name.replace("\u201B", "'")  # single high-reversed-9 quotation mark
+    name = name.replace("\u201C", '"')  # left double quotation mark
+    name = name.replace("\u201D", '"')  # right double quotation mark
+    name = name.replace("''","\"")
+    special_map = {
+        '\u00D8': 'O',  # Ø
+        '\u00F8': 'o',  # ø
+        '\u00D6': 'Oe', # Ö
+        '\u00F6': 'oe', # ö
+        '\u00C5': 'A',  # Å
+        '\u00E5': 'a',  # å
+    }
+    for k, v in special_map.items():
+        name = name.replace(k, v)
     name = name.encode("ascii", "ignore").decode()
     name = name.lower()
     name = re.sub(r"\s+", " ", name).strip()
