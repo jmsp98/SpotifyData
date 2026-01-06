@@ -1,8 +1,9 @@
 # Minimum play time (milliseconds) to count a track as a "play"
 MIN_PLAY_MS = 30 * 1000  # 30 seconds
 MAX_PLAY_MS = 60 * 60 * 1000  # 1 hour
+
 # Minimum total plays for a song to be included in filtered aggregations
-MIN_PLAYS = 2
+MIN_PLAYS = 1
 # Maximum number of remix matches to include in output
 REMIX_COLUMNS = 5
 
@@ -102,6 +103,47 @@ TRAILING_PHRASES = [
     "beat",
     "the",
     "6:23 dark",
+    "6:23 dark extended",
+    "retail",
+    "tribal",
+    "dark",
+    "'s dark",
+    "'s star trunk funk",
+    "'s star trunk funkin'",
+    "disco bias",
+    "new generation",
+    "sunset",
+    "7 inch",
+    "Day",
+    "'s Special Request",
+    "Ext",
+    "ghetto",
+    "return to the sun",
+    "'s classic deluxe",
+    "big love",
+    "short dirty",
+    "orginal anthem",
+    "just 17",
+    "s Wild, but not Crazy",
+    "for descpacio",
+    "sped up tiktok",
+    "'s Tuff Jam",
+    "franceman",
+    "chill",
+    "'s AFTR:HRS",
+    "red face",
+    "Trident Recording Session & Reduction",
+    "U.K.",
+    "U.S.",
+    "Vocal Video",
+    "Bump 'N' Go",
+    "7 \"",
+    "'s Funky Shizzle",
+    "under pressure",
+    "big room",
+    "dirty",
+    "original dirty",
+    "prinz",
 ]
 
 # Remix keywords
