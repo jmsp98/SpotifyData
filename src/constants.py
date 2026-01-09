@@ -145,6 +145,10 @@ TRAILING_PHRASES = [
     "prinz",
     "dark garage",
     "funhouse",
+    "roller's revival",
+    "mixtape version",
+    "mixtape",
+    "edition",
 ]
 
 # Remix keywords
@@ -159,6 +163,8 @@ REMIX_KEYWORDS = [
     "refix",
     "mix",
     "re-",
+    "mixtape",
+    "edition",
 ]
 
 
@@ -167,6 +173,7 @@ SINGLE_ARTIST_EXCEPTIONS = {
     # compiled regex -> display replacement
     # Example: "Bump & Flex" should not be split into "Bump" and "Flex"
     __import__("re").compile(r"\bbump\s*[&]\s*flex\b", flags=__import__("re").IGNORECASE): "Bump 'N' Flex",
+    __import__("re").compile(r"\bdub[-\s]*a[-\s]*holics\b", flags=__import__("re").IGNORECASE): "Dubaholics",
 }
 
 # Build combined trailing phrases (pairs of trailing phrase + keyword)
