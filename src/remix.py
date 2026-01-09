@@ -43,6 +43,20 @@ TRAILING_REMIX_PHRASES = sorted(
     reverse=True,
 )
 
+# Known single-artist phrases that contain separators and should NOT be split.
+# Map compiled regex -> replacement (preserve casing/accents where appropriate).
+SINGLE_ARTIST_EXCEPTIONS = {
+    re.compile(r"\bbump\s*[&]\s*flex\b", flags=re.IGNORECASE): "Bump 'N' Flex",
+}
+
+def apply_single_artist_exceptions(s: str) -> str:
+    if not s:
+        return s
+    out = s
+    for pat, repl in SINGLE_ARTIST_EXCEPTIONS.items():
+        out = pat.sub(repl, out)
+    return out
+
 # ============================================================
 # Helpers
 # ============================================================
@@ -51,6 +65,7 @@ def normalize_track_name(name: Optional[str]) -> str:
     if not name:
         return ""
     name = unicodedata.normalize("NFKD", name)
+    name = apply_single_artist_exceptions(name)
     name = name.replace("\u2019", "'")  # right single quotation mark
     name = name.replace("\u2018", "'")  # left single quotation mark
     name = name.replace("\u201B", "'")  # single high-reversed-9 quotation mark
@@ -270,6 +285,7 @@ class Remixer:
             self._last_normalized = ""
             return ""
         s = unicodedata.normalize("NFKD", name)
+        s = apply_single_artist_exceptions(s)
         s = s.replace("\u2019", "'")
         s = s.replace("\u2018", "'")
         s = s.replace("\u201B", "'")
@@ -409,13 +425,36 @@ class Remixer:
         for track_name, artist in zip(df["trackName"], df["artistName"]):
             remixer = self.get_remixer(track_name)
             if remixer:
-                key = self.canonicalize_remixer(remixer)
-                occurrences.append({
-                    "track_name": track_name,
-                    "artistName": artist,
-                    "remixer_key": key,
-                    "remixer_orig": remixer,
-                })
+                # If the remixer string contains multiple artists separated by
+                # common separators (e.g. "A & B", "A and B", "A / B"), split
+                # into multiple occurrences so each remixer is attributed separately.
+                parts = re.split(r"\s+(?:&|and|/|vs\.?)\s+", remixer, flags=re.IGNORECASE)
+                if len(parts) > 1:
+                    artist_key = self.canonicalize_remixer(artist)
+                    for p in parts:
+                        p_clean = p.strip()
+                        if not p_clean:
+                            continue
+                        key = self.canonicalize_remixer(p_clean)
+                        # Skip if remixer equals the track's artist (self-remix)
+                        if key == artist_key:
+                            continue
+                        occurrences.append({
+                            "track_name": track_name,
+                            "artistName": artist,
+                            "remixer_key": key,
+                            "remixer_orig": p_clean,
+                        })
+                else:
+                    artist_key = self.canonicalize_remixer(artist)
+                    key = self.canonicalize_remixer(remixer)
+                    if key != artist_key:
+                        occurrences.append({
+                            "track_name": track_name,
+                            "artistName": artist,
+                            "remixer_key": key,
+                            "remixer_orig": remixer,
+                        })
 
         if not occurrences:
             self._occ_df = pd.DataFrame()
@@ -522,11 +561,12 @@ def remix_plays(df: pd.DataFrame = None, matches_df: pd.DataFrame = None) -> pd.
 
         rows.append(row)
 
-    remix_df = (
-        pd.DataFrame(rows)
-        .sort_values("plays", ascending=False)
-        .reset_index(drop=True)
-    )
+    remix_df = pd.DataFrame(rows)
+    # Sort by plays desc, then total_remixes desc, then remixer asc
+    remix_df = remix_df.sort_values(
+        by=["plays", "total_remixes", "remixer"],
+        ascending=[False, False, True],
+    ).reset_index(drop=True)
 
     return remix_df
 

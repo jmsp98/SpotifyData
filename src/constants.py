@@ -26,7 +26,6 @@ TRAILING_PHRASES = [
     "club 12\"",
     "original 12\"",
     "special 12\"",
-    "extended",
     "classic vocal",
     "naked",
     "garage",
@@ -44,7 +43,6 @@ TRAILING_PHRASES = [
     "underground",
     "album",
     "main",
-    "disco",
     "future rave",
     "100\\%",
     "disco",
@@ -138,12 +136,15 @@ TRAILING_PHRASES = [
     "Vocal Video",
     "Bump 'N' Go",
     "7 \"",
+    "7\" Radio",
     "'s Funky Shizzle",
     "under pressure",
     "big room",
     "dirty",
     "original dirty",
     "prinz",
+    "dark garage",
+    "funhouse",
 ]
 
 # Remix keywords
