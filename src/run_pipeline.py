@@ -71,7 +71,9 @@ class RunPipeline:
 
         # Remixer
         remixer = Remixer()
-        remixer.compute_from_df(self._df_filtered)
+        # Compute remix matches and filtered-out remixes from the filtered dataframe
+        remixer.compute_matches(self._df_filtered)
+        remixer.compute_filtered_out(self._df_filtered)
         # Apply MIN_PLAYS threshold when computing plays summary
         remixer.compute_plays(min_plays=MIN_PLAYS)
 

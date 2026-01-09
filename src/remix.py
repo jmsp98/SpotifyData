@@ -5,7 +5,7 @@ from typing import Optional
 
 import pandas as pd
 
-from src.constants import REMIX_COLUMNS, REMIX_KEYWORDS, TRAILING_PHRASES
+from src.constants import REMIX_KEYWORDS, REMIX_COLUMNS, TRAILING_REMIX_PHRASES, SINGLE_ARTIST_EXCEPTIONS
 
 
 # ============================================================
@@ -23,29 +23,6 @@ _kw_pattern = "|".join(_escaped_keywords)
 # Compile remix keyword regex for leftmost match
 REMIX_KW_RE = re.compile(rf"\b(?:{_kw_pattern})\b", re.IGNORECASE)
 
-# Combined trailing phrases list, including all combinations of trailing phrases
-# and remix keywords (both `phrase + keyword` and `keyword + phrase`),
-# sorted longest → shortest so longer matches are removed first.
-COMBINED_TRAILING = []
-for phrase in TRAILING_PHRASES:
-    for kw in REMIX_KEYWORDS:
-        # phrase followed by keyword, e.g. "extended remix"
-        COMBINED_TRAILING.append(f"{phrase} {kw}")
-        # keyword followed by phrase, e.g. "remix extended"
-        COMBINED_TRAILING.append(f"{kw} {phrase}")
-
-# Use a set to deduplicate and then sort longest → shortest
-TRAILING_REMIX_PHRASES = sorted(
-    set(TRAILING_PHRASES) | set(REMIX_KEYWORDS) | set(COMBINED_TRAILING),
-    key=len,
-    reverse=True,
-)
-
-# Known single-artist phrases that contain separators and should NOT be split.
-# Map compiled regex -> replacement (preserve casing/accents where appropriate).
-SINGLE_ARTIST_EXCEPTIONS = {
-    re.compile(r"\bbump\s*[&]\s*flex\b", flags=re.IGNORECASE): "Bump 'N' Flex",
-}
 
 # ============================================================
 # Helpers
@@ -78,34 +55,25 @@ class Remixer:
         self.compute_filtered_out(df)
         return self
 
-    def remix_plays(df: pd.DataFrame = None, matches_df: pd.DataFrame = None) -> pd.DataFrame:
-        """Return remix summary per remixer.
+    def remix_plays(self, matches_df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+        """Return remix summary per remixer from a matches DataFrame.
 
-        Produces columns:
-        - remixer: remixer name
-        - plays: total plays (sum of plays for remixer)
-        - total_remixes: number of distinct remixed tracks attributed to remixer
-        - top1_title, top1_artist, ..., top5_title, top5_artist: top 5 remixes by plays
-
-        Provide either `df` (raw streaming dataframe) or `matches_df` (the output
-        of `remix_matches()`). If both provided, `matches_df` is used.
+        Uses `self._remix_matches` when `matches_df` is None. Produces columns:
+        - `remixer`, `plays`, `total_remixes`, and `top{1..N}_title/artist` where N
+          is `REMIX_COLUMNS` from `src.constants`.
         """
         if matches_df is None:
-            if df is None:
-                return pd.DataFrame(columns=["remixer", "plays", "total_remixes"] + [f"top{i}_{t}" for i in range(1,6) for t in ("title","artist")])
-            matches_df = remix_matches(df)
+            matches_df = self._remix_matches if hasattr(self, "_remix_matches") else None
 
-        if matches_df.empty:
-            return pd.DataFrame(columns=["remixer", "plays", "total_remixes"] + [f"top{i}_{t}" for i in range(1,6) for t in ("title","artist")])
+        cols_base = ["remixer", "plays", "total_remixes"]
+        top_cols = [f"top{i}_{t}" for i in range(1, REMIX_COLUMNS + 1) for t in ("title", "artist")]
+        out_cols = cols_base + top_cols
 
-        rows = []
-        # Group by remixer and build top-5 list
-        for remixer, group in matches_df.groupby("remixer"):
-            total_plays = int(group["plays"].sum())
-            total_remixes = int(group[["track_name", "artistName"]].drop_duplicates().shape[0])
+        if matches_df is None or matches_df.empty:
+            return pd.DataFrame(columns=out_cols)
 
-            # get top tracks for this remixer by plays
-            top_tracks = (
+        def _compute_top_tracks(group: pd.DataFrame) -> pd.DataFrame:
+            return (
                 group.groupby(["track_name", "artistName"], as_index=False)["plays"]
                 .sum()
                 .sort_values("plays", ascending=False)
@@ -113,32 +81,20 @@ class Remixer:
                 .reset_index(drop=True)
             )
 
-            row = {
-                "remixer": remixer,
-                "plays": total_plays,
-                "total_remixes": total_remixes,
-            }
-
-            # Fill columns
+        def _row_for_remixer(remixer: str, group: pd.DataFrame) -> dict:
+            total_plays = int(group["plays"].sum())
+            total_remixes = int(group[["track_name", "artistName"]].drop_duplicates().shape[0])
+            top_tracks = _compute_top_tracks(group)
+            row = {"remixer": remixer, "plays": total_plays, "total_remixes": total_remixes}
             for i in range(REMIX_COLUMNS):
-                col_title = f"top{i+1}_title"
-                col_artist = f"top{i+1}_artist"
-                if i < len(top_tracks):
-                    row[col_title] = top_tracks.loc[i, "track_name"]
-                    row[col_artist] = top_tracks.loc[i, "artistName"]
-                else:
-                    row[col_title] = None
-                    row[col_artist] = None
+                row[f"top{i+1}_title"] = top_tracks.loc[i, "track_name"] if i < len(top_tracks) else None
+                row[f"top{i+1}_artist"] = top_tracks.loc[i, "artistName"] if i < len(top_tracks) else None
+            return row
 
-            rows.append(row)
+        rows = [_row_for_remixer(remixer, group) for remixer, group in matches_df.groupby("remixer")]
 
         remix_df = pd.DataFrame(rows)
-        # Sort by plays desc, then total_remixes desc, then remixer asc
-        remix_df = remix_df.sort_values(
-            by=["plays", "total_remixes", "remixer"],
-            ascending=[False, False, True],
-        ).reset_index(drop=True)
-
+        remix_df = remix_df.sort_values(by=["plays", "total_remixes", "remixer"], ascending=[False, False, True]).reset_index(drop=True)
         return remix_df
 
     def compute_plays(self, min_plays=0):

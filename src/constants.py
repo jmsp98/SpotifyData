@@ -160,3 +160,23 @@ REMIX_KEYWORDS = [
     "mix",
     "re-",
 ]
+
+
+# Known single-artist phrases that contain separators and should NOT be split.
+SINGLE_ARTIST_EXCEPTIONS = {
+    # compiled regex -> display replacement
+    # Example: "Bump & Flex" should not be split into "Bump" and "Flex"
+    __import__("re").compile(r"\bbump\s*[&]\s*flex\b", flags=__import__("re").IGNORECASE): "Bump 'N' Flex",
+}
+
+# Build combined trailing phrases (pairs of trailing phrase + keyword)
+COMBINED_TRAILING = []
+for phrase in TRAILING_PHRASES:
+    for kw in REMIX_KEYWORDS:
+        COMBINED_TRAILING.append(f"{phrase} {kw}")
+        COMBINED_TRAILING.append(f"{kw} {phrase}")
+
+# Use a set to deduplicate and then sort longest → shortest
+TRAILING_REMIX_PHRASES = sorted(
+    set(TRAILING_PHRASES) | set(REMIX_KEYWORDS) | set(COMBINED_TRAILING), key=len, reverse=True
+)
