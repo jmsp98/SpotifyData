@@ -8,17 +8,11 @@ from src.constants import REMIX_KEYWORDS, REMIX_COLUMNS, TRAILING_REMIX_PHRASES,
 from src import text_utils
 from src.text_utils import canonicalize_remixer
 
-# ============================================================
-# Constants
-# ============================================================
-
 # Patterns to extract remixer substring (includes remix keyword)
 # Build these automatically from REMIX_KEYWORDS so adding new keywords
-# is reflected here without manual edits. Sort keywords longest→shortest to
+# is reflected here without manual edits.
 _escaped_keywords = [re.escape(k) for k in sorted(REMIX_KEYWORDS, key=len, reverse=True)]
 _kw_pattern = "|".join(_escaped_keywords)
-# (extraction patterns previously defined here were unused; logic lives
-# inside the Remixer methods)
 
 # Compile remix keyword regex for leftmost match.
 # Use custom boundary: ensure the keyword is not immediately followed by
@@ -26,9 +20,7 @@ _kw_pattern = "|".join(_escaped_keywords)
 REMIX_KW_RE = re.compile(rf"(?<!\w)(?:{_kw_pattern})(?![\w-])", re.IGNORECASE)
 
 
-# ============================================================
 # Helpers
-# ============================================================
 
 
 class Remixer:
@@ -124,105 +116,48 @@ class Remixer:
             return None
         self._last_input = track_name
         track_norm_dashes = re.sub(r"[–—−]", "-", track_name)
-
-        remix_block_orig = self._find_remix_block_orig(track_norm_dashes)
-        if remix_block_orig is None:
-            return None
-
-        # primary extraction from the found remix block
-        out = self._extract_from_block(remix_block_orig)
+        # Try parentheses, then brackets, then dash segments (right-to-left).
+        # If a found match yields nothing (e.g. only 'radio edit'), continue
+        # to the next earlier match of the same type.
+        out = self._match_parens_in(track_name)
         if out:
             return out
-
-        # fallback: if the dash block yields nothing (e.g. only "Radio Edit"),
-        # re-check parentheses/brackets in the full title
-        return self._extract_from_paren_or_bracket_fallback(track_name)
-
-    def _extract_from_block(self, remix_block_orig: str) -> Optional[str]:
-        """Extract remixer from a remix block (dash/paren/bracket segment).
-
-        Returns the mapped original remixer string or None.
-        """
-        # If the remix block contains a parenthetical or bracketed segment,
-        # prefer extracting from inside it (common: "... (Charlmes Remix)").
-        paren_match = re.search(r"\(([^()]*?)\)", remix_block_orig)
-        if paren_match:
-            pm = paren_match.group(1).strip()
-            pm_norm = self.normalize_track_name(pm)
-            m = self._kw_search(pm_norm)
-            if m:
-                left = self._left_before_kw(pm_norm, m)
-                left = self._strip_trailing_from_norm(left)
-                left = re.sub(r"^(feat\.?|ft\.?|featuring)\s+", "", left, flags=re.IGNORECASE).strip()
-                if left:
-                    return self._map_back_original(pm, left)
-
-        bracket_match = re.search(r"\[([^\[\]]*?)\]", remix_block_orig)
-        if bracket_match:
-            bm = bracket_match.group(1).strip()
-            bm_norm = self.normalize_track_name(bm)
-            m2 = self._kw_search(bm_norm)
-            if m2:
-                left = self._left_before_kw(bm_norm, m2)
-                left = self._strip_trailing_from_norm(left)
-                left = re.sub(r"^(feat\.?|ft\.?|featuring)\s+", "", left, flags=re.IGNORECASE).strip()
-                if left:
-                    return self._map_back_original(bm, left)
-
-        # Fallback: operate on the whole block when no inner paren/bracket remix found
-        remix_block_norm = self.normalize_track_name(remix_block_orig)
-        kw_match = self._kw_search(remix_block_norm)
-        if not kw_match:
-            return None
-        remixer_norm = self._left_before_kw(remix_block_norm, kw_match)
-        remixer_norm = self._strip_trailing_from_norm(remixer_norm)
-        remixer_norm = re.sub(r"^(feat\.?|ft\.?|featuring)\s+", "", remixer_norm, flags=re.IGNORECASE).strip()
-        if not remixer_norm:
-            return None
-        return self._map_back_original(remix_block_orig, remixer_norm)
-
-    def _extract_from_paren_or_bracket_fallback(self, track_name: str) -> Optional[str]:
-        """Search parentheses then brackets in the full title for a remixer."""
-        paren_match_full = re.search(r"\(([^()]*?)\)", track_name)
-        if paren_match_full:
-            pm = paren_match_full.group(1).strip()
-            pm_norm = self.normalize_track_name(pm)
-            m2 = self._kw_search(pm_norm)
-            if m2:
-                left = self._left_before_kw(pm_norm, m2)
-                left = self._strip_trailing_from_norm(left)
-                left = re.sub(r"^(feat\.?|ft\.?|featuring)\s+", "", left, flags=re.IGNORECASE).strip()
-                if left:
-                    return self._map_back_original(pm, left)
-
-            bracket_match_full = re.search(r"\[([^\[\]]*?)\]", track_name)
-            if bracket_match_full:
-                bm = bracket_match_full.group(1).strip()
-                bm_norm = self.normalize_track_name(bm)
-                m3 = self._kw_search(bm_norm)
-                if m3:
-                    left = self._left_before_kw(bm_norm, m3)
-                    left = self._strip_trailing_from_norm(left)
-                    left = re.sub(r"^(feat\.?|ft\.?|featuring)\s+", "", left, flags=re.IGNORECASE).strip()
-                    if left:
-                        return self._map_back_original(bm, left)
+        out = self._match_brackets_in(track_name)
+        if out:
+            return out
+        out = self._match_dashes_in(track_norm_dashes)
+        if out:
+            return out
         return None
 
-    def _find_remix_block_orig(self, track_norm_dashes: str) -> Optional[str]:
+    def _match_parens_in(self, track_name: str) -> Optional[str]:
+        matches = list(re.finditer(r"\(([^()]*?)\)", track_name))
+        for m in reversed(matches):
+            seg = m.group(1).strip()
+            out = self._extract_from_inner(seg)
+            if out:
+                return out
+        return None
+
+    def _match_brackets_in(self, track_name: str) -> Optional[str]:
+        matches = list(re.finditer(r"\[([^\[\]]*?)\]", track_name))
+        for m in reversed(matches):
+            seg = m.group(1).strip()
+            out = self._extract_from_inner(seg)
+            if out:
+                return out
+        return None
+
+    def _match_dashes_in(self, track_norm_dashes: str) -> Optional[str]:
         if " - " in track_norm_dashes:
-            idx = track_norm_dashes.rfind(" - ")
-            return track_norm_dashes[idx + 3 :].strip()
-        paren_match = re.search(r"\(([^()]*?)\)\s*$", track_norm_dashes)
-        if paren_match and REMIX_KW_RE.search(self.normalize_track_name(paren_match.group(1))):
-            return paren_match.group(1).strip()
-        bracket_match = re.search(r"\[([^\[\]]*?)\]\s*$", track_norm_dashes)
-        if bracket_match and REMIX_KW_RE.search(self.normalize_track_name(bracket_match.group(1))):
-            return bracket_match.group(1).strip()
-        dash_positions = [m.start() for m in re.finditer(r"-", track_norm_dashes)]
-        for pos in reversed(dash_positions):
-            candidate = track_norm_dashes[pos + 1 :].strip()
-            if REMIX_KW_RE.search(self.normalize_track_name(candidate)):
-                return candidate
+            parts = [p.strip() for p in track_norm_dashes.split(" - ")]
+        else:
+            parts = [p.strip() for p in track_norm_dashes.split("-")]
+        # iterate right-to-left, skip the title (first part on left)
+        for seg in reversed(parts[1:]):
+            out = self._extract_from_inner(seg)
+            if out:
+                return out
         return None
 
     def _left_before_kw(self, remix_block_norm: str, kw_match: re.Match) -> str:
@@ -231,7 +166,7 @@ class Remixer:
         left = re.sub(r"[\s\-–—/]+$", "", left).strip()
         return left
 
-    # --- small helpers extracted to keep methods short ---
+    # small helpers extracted to keep methods short
     def _extract_from_inner(self, segment_orig: str) -> Optional[str]:
         seg = segment_orig.strip()
         seg_norm = self.normalize_track_name(seg)
@@ -396,30 +331,6 @@ class Remixer:
             .reset_index(drop=True)
         )
         return self._remix_matches
-
-    def remix_filtered_out(self, df: pd.DataFrame) -> pd.DataFrame:
-        rows = []
-
-        for track_name, artist in zip(df["trackName"], df["artistName"]):
-            if self.is_remix(track_name) and self.get_remixer(track_name) is None:
-                rows.append({
-                    "track_name": track_name,
-                    "artistName": artist
-                })
-
-        if not rows:
-            return pd.DataFrame(columns=["track_name", "artistName", "plays"])
-
-        filtered_df = (
-            pd.DataFrame(rows)
-            .groupby(["track_name", "artistName"], as_index=False)
-            .size()
-            .rename(columns={"size": "plays"})
-            .sort_values("plays", ascending=False)
-            .reset_index(drop=True)
-        )
-
-        return filtered_df
 
     def compute_filtered_out(self, df: pd.DataFrame) -> pd.DataFrame:
         rows = []
