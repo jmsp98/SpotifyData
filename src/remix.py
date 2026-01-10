@@ -1,6 +1,6 @@
 import re
 
-from typing import Optional
+from typing import Optional, List
 
 import pandas as pd
 
@@ -231,6 +231,64 @@ class Remixer:
         left = re.sub(r"[\s\-–—/]+$", "", left).strip()
         return left
 
+    # --- small helpers extracted to keep methods short ---
+    def _extract_from_inner(self, segment_orig: str) -> Optional[str]:
+        seg = segment_orig.strip()
+        seg_norm = self.normalize_track_name(seg)
+        m = self._kw_search(seg_norm)
+        if not m:
+            return None
+        left = self._left_before_kw(seg_norm, m)
+        left = self._strip_trailing_from_norm(left)
+        left = re.sub(r"^(feat\.?|ft\.?|featuring)\s+", "", left, flags=re.IGNORECASE).strip()
+        return self._map_back_original(seg, left) if left else None
+
+    def _should_split(self, remix_block: str) -> bool:
+        for pat in SINGLE_ARTIST_EXCEPTIONS.keys():
+            try:
+                if pat.search(remix_block or ""):
+                    return False
+            except Exception:
+                continue
+        return True
+
+    def _split_parts(self, remix_block: str, remixer: str) -> List[str]:
+        if self._should_split(remix_block):
+            return re.split(r"\s+(?:&|and|/|vs\.? )\s+", remix_block, flags=re.IGNORECASE)
+        return [remixer]
+
+    def _clean_part(self, p: str) -> Optional[str]:
+        p = p.strip()
+        if not p:
+            return None
+        p_norm = self.normalize_track_name(p)
+        kw = REMIX_KW_RE.search(p_norm)
+        left = p_norm[: kw.start()].strip() if kw else p_norm
+        left = re.sub(r"\s*\([^)]*\)\s*$", "", left).strip()
+        left = re.sub(r"[\s\-–—/]+$", "", left).strip()
+        for phrase in TRAILING_REMIX_PHRASES:
+            if not phrase:
+                continue
+            ph = phrase.lower().strip()
+            if ph and left.endswith(ph):
+                left = left[: -len(ph)].rstrip()
+                break
+        left = re.sub(r"^(feat\.?|ft\.?|featuring)\s+", "", left, flags=re.IGNORECASE).strip()
+        return left or None
+
+    def _occurrence_for_part(self, track_name: str, artist: str, p: str) -> Optional[dict]:
+        p_clean_norm = self._clean_part(p)
+        if not p_clean_norm:
+            return None
+        start_idx = p.lower().find(p_clean_norm.lower())
+        p_clean = p_clean_norm.title() if start_idx == -1 else p[start_idx : start_idx + len(p_clean_norm)].strip()
+        p_clean = re.sub(r"\s*\($", "", p_clean)
+        key = self.canonicalize_remixer(p_clean)
+        artist_key = self.canonicalize_remixer(artist)
+        if key == artist_key:
+            return None
+        return {"track_name": track_name, "artistName": artist, "remixer_key": key, "remixer_orig": p_clean}
+
     def _strip_trailing_from_norm(self, remixer_norm: str) -> str:
         rem_norm_temp = remixer_norm
         for phrase in TRAILING_REMIX_PHRASES:
@@ -240,6 +298,9 @@ class Remixer:
             if ph and rem_norm_temp.endswith(ph):
                 rem_norm_temp = rem_norm_temp[: -len(ph)].rstrip()
                 break
+        # also strip common 'radio' variants that may not be in TRAILING_REMIX_PHRASES
+        rem_norm_temp = re.sub(r"\bradio(?:[\s-]?(?:mix|remix|version|edit))?$", "", rem_norm_temp, flags=re.IGNORECASE).strip()
+        rem_norm_temp = re.sub(r"[\s\-–—/]+$", "", rem_norm_temp).strip()
         return rem_norm_temp.strip()
 
     def _map_back_original(self, remix_block_orig: str, remixer_norm: str) -> str:
@@ -295,70 +356,21 @@ class Remixer:
     def compute_matches(self, df: pd.DataFrame) -> pd.DataFrame:
         occurrences = []
 
-        def _should_split(remix_block: str) -> bool:
-            for pat in SINGLE_ARTIST_EXCEPTIONS.keys():
-                try:
-                    if pat.search(remix_block or ""):
-                        return False
-                except Exception:
-                    continue
-            return True
-
-        def _split_parts(remix_block: str, remixer: str) -> List[str]:
-            if _should_split(remix_block):
-                return re.split(r"\s+(?:&|and|/|vs\.? )\s+", remix_block, flags=re.IGNORECASE)
-            return [remixer]
-
-        def _clean_part(p: str) -> Optional[str]:
-            p = p.strip()
-            if not p:
-                return None
-            p_norm = self.normalize_track_name(p)
-            kw = REMIX_KW_RE.search(p_norm)
-            left = p_norm[: kw.start()].strip() if kw else p_norm
-            left = re.sub(r"\s*\([^)]*\)\s*$", "", left).strip()
-            left = re.sub(r"[\s\-–—/]+$", "", left).strip()
-            for phrase in TRAILING_REMIX_PHRASES:
-                if not phrase:
-                    continue
-                ph = phrase.lower().strip()
-                if ph and left.endswith(ph):
-                    left = left[: -len(ph)].rstrip()
-                    break
-            left = re.sub(r"^(feat\.?|ft\.?|featuring)\s+", "", left, flags=re.IGNORECASE).strip()
-            return left or None
-
-        def _occurrence_for_part(track_name: str, artist: str, p: str) -> Optional[dict]:
-            p_clean_norm = _clean_part(p)
-            if not p_clean_norm:
-                return None
-            start_idx = p.lower().find(p_clean_norm.lower())
-            p_clean = p_clean_norm.title() if start_idx == -1 else p[start_idx : start_idx + len(p_clean_norm)].strip()
-            p_clean = re.sub(r"\s*\($", "", p_clean)
-            key = self.canonicalize_remixer(p_clean)
-            artist_key = self.canonicalize_remixer(artist)
-            if key == artist_key:
-                return None
-            return {
-                "track_name": track_name,
-                "artistName": artist,
-                "remixer_key": key,
-                "remixer_orig": p_clean,
-            }
+        # use class-level helpers: _split_parts, _occurrence_for_part
 
         for track_name, artist in zip(df["trackName"], df["artistName"]):
             remixer = self.get_remixer(track_name)
             if not remixer:
                 continue
             remix_block_for_split = remixer
-            parts = _split_parts(remix_block_for_split, remixer)
+            parts = self._split_parts(remix_block_for_split, remixer)
             if len(parts) > 1:
                 for p in parts:
-                    occ = _occurrence_for_part(track_name, artist, p)
+                    occ = self._occurrence_for_part(track_name, artist, p)
                     if occ:
                         occurrences.append(occ)
             else:
-                occ = _occurrence_for_part(track_name, artist, remixer)
+                occ = self._occurrence_for_part(track_name, artist, remixer)
                 if occ:
                     occurrences.append(occ)
 

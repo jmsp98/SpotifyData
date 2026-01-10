@@ -173,6 +173,7 @@ SINGLE_ARTIST_EXCEPTIONS = {
     # compiled regex -> display replacement
     # Example: "Bump & Flex" should not be split into "Bump" and "Flex"
     __import__("re").compile(r"\bbump\s*[&]\s*flex\b", flags=__import__("re").IGNORECASE): "Bump 'N' Flex",
+    __import__("re").compile(r"\bcoke\s*[&]\s*rum\b", flags=__import__("re").IGNORECASE): "Coke & Rum",
     __import__("re").compile(r"\bdub[-\s]*a[-\s]*holics\b", flags=__import__("re").IGNORECASE): "Dubaholics",
 }
 

@@ -41,16 +41,11 @@ class RunPipeline:
         logger.info("Loading streaming history")
         # Use Loader instance that mutates its internal state
         loader = load_streaming_history()
-        if isinstance(loader, Loader):
-            self._loader = loader
-            self._df = loader._df
-            self._df_filtered = loader._df_filtered
-            self._df_before_fix = loader._df_before_fix
-            self._raw_records = loader._raw_records
-        else:
-            # Backwards compatibility: if load_streaming_history returned a tuple
-            # maintain older behavior
-            self._df, self._df_filtered, self._df_before_fix, self._raw_records = loader
+        self._loader = loader
+        self._df = loader._df
+        self._df_filtered = loader._df_filtered
+        self._df_before_fix = loader._df_before_fix
+        self._raw_records = loader._raw_records
         return self._df
 
     def aggregate(self):

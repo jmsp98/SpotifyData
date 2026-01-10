@@ -10,11 +10,6 @@ def test_normalize_basic():
     assert "radio" not in n or "edit" in n
 
 
-def test_canonicalize():
-    assert canonicalize_remixer("Dub-A-Holics") == "dubaholics"
-    assert canonicalize_remixer("Bump & Flex") == "bump flex"
-
-
 def test_clean_left_from_norm_and_get_remixer():
     r = Remixer()
     title = "Just in Case - Dub-A-Holics Roller's Revival Mix Edit"

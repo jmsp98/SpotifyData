@@ -1,8 +1,6 @@
-import sys
 import pandas as pd
 
-sys.path.insert(0, 'src')
-from remix import Remixer
+from src.remix import Remixer
 
 
 def test_get_remixer_examples():
@@ -56,15 +54,15 @@ def test_damian_lazarus_reshape():
     assert r.get_remixer(title) == "Damian Lazarus"
 
 
-# def test_radio_trailing_variants():
-#     r = Remixer()
-#     examples = [
-#         ("You Got The Love - Now Voyager Radio Mix", "Now Voyager"),
-#         ("I Went Too Far - MK Remix / Radio Version", "MK"),
-#         ("Home (feat. Nico Santos) - Marcapasos Radio Remix", "Marcapasos"),
-#     ]
-#     for title, expected in examples:
-#         assert r.get_remixer(title) == expected
+def test_radio_trailing_variants():
+    r = Remixer()
+    examples = [
+        ("You Got The Love - Now Voyager Radio Mix", "Now Voyager"),
+        ("I Went Too Far - MK Remix / Radio Version", "MK"),
+        ("Home (feat. Nico Santos) - Marcapasos Radio Remix", "Marcapasos"),
+    ]
+    for title, expected in examples:
+        assert r.get_remixer(title) == expected
 
 
 # def test_various_real_world_cases():
