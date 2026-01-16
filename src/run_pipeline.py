@@ -11,12 +11,13 @@ from typing import Optional
 
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
-from src.loader import load_streaming_history, Loader
+from src.time_aggregation import TimeAggregator
+from src.loader import Loader
 from src.aggregations import *
 from src.aggregations import Aggregator
 from src.outputs import save_csv
 from src.constants import MIN_PLAYS
-from remix import Remixer
+from src.remix import Remixer
 
 logging.basicConfig(
     level=logging.INFO,
@@ -40,12 +41,15 @@ class RunPipeline:
     def load(self):
         logger.info("Loading streaming history")
         # Use Loader instance that mutates its internal state
-        loader = load_streaming_history()
+        loader = Loader()
+        loader.load_config()
+        loader.load()
         self._loader = loader
         self._df = loader._df
         self._df_filtered = loader._df_filtered
         self._df_before_fix = loader._df_before_fix
         self._raw_records = loader._raw_records
+        self._config = loader._config
         return self._df
 
     def aggregate(self):
@@ -63,6 +67,15 @@ class RunPipeline:
         self._plays_per_artist_day = aggregator._plays_per_artist_day
         self._plays_per_artist_month = aggregator._plays_per_artist_month
         self._plays_per_artist_year = aggregator._plays_per_artist_year
+
+        # Time Aggregation
+        logger.info("Computing listening distribution")
+        time_aggregator = TimeAggregator(self._df, config=self._config)
+        time_aggregator.compute_listening_distribution()
+        time_aggregator.compute_daily_listening_time()
+        self._time_aggregator = time_aggregator
+        self._listening_distribution = time_aggregator._listening_distribution
+        self._daily_listening_time = time_aggregator._daily_listening_time
 
         # Remixer
         remixer = Remixer()
