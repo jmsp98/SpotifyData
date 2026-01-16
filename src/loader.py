@@ -10,17 +10,7 @@ from src.column_map import COLUMN_MAP
 logger = logging.getLogger(__name__)
 
 DATA_DIR = Path("data/raw/SpotifyExtendedStreamingHistory")
-
-
-def load_streaming_history():
-    # Backwards-compatible wrapper: return a Loader instance that has mutated
-    # internal state on `self` (see Loader class). This keeps callers able to
-    # obtain the loader object while encouraging use of instance methods that
-    # mutate internal state rather than returning tuples.
-    loader = Loader()
-    loader.load()
-    return loader
-
+CONFIG_FILE = Path("inputs/config.csv")
 
 class Loader:
     """Loader that parses Streaming History JSON files and stores
@@ -39,6 +29,23 @@ class Loader:
         self._df = None
         self._df_before_fix = None
         self._df_filtered = None
+        
+        # Config controls
+        self._config = {}
+
+    def load_config(self, config_file: Path = CONFIG_FILE):
+        """Load analysis configuration from CSV file.
+        
+        Reads toggle settings from the config file and stores them in self._config
+        as a dictionary mapping toggle_name -> value.
+        """
+        if not config_file.exists():
+            logger.warning(f"Config file not found: {config_file}. Using defaults.")
+            return self
+        
+        config_df = pd.read_csv(config_file)
+        self._config = dict(zip(config_df["toggle_name"], config_df["value"]))
+        return self
 
     def load(self):
         start_time = time.time()
@@ -109,6 +116,6 @@ def fix_invalid_play_durations(df):
         "derived_msPlayed",
     ]
 
-    df["msPlayed"] = df["msPlayed"].clip(upper=MAX_PLAY_MS)
+    df["msPlayed"] = df["msPlayed"].clip(upper=5*60000)
 
     return df.drop(columns=["next_timestamp", "derived_msPlayed"])
