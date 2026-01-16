@@ -84,9 +84,9 @@ class RunPipeline:
         self._plays_per_song_min = self._plays_per_song[self._plays_per_song["play_count"] >= MIN_PLAYS]
         save_csv(self._plays_per_song_min,"plays_per_song.csv")
         
-        save_csv(self._plays_per_day,"plays_per_day.csv")
-        save_csv(self._plays_per_month,"plays_per_month.csv")
-        save_csv(self._plays_per_year,"plays_per_year.csv")
+        save_csv(self._plays_per_day,"plays_per_song_day.csv")
+        save_csv(self._plays_per_month,"plays_per_song_month.csv")
+        save_csv(self._plays_per_year,"plays_per_song_year.csv")
         
         # For plays per artist, compute aggregated totals from the filtered songs
         self._plays_per_artist_min = (
@@ -101,9 +101,10 @@ class RunPipeline:
         save_csv(self._plays_per_artist_month,"plays_per_artist_month.csv")
         save_csv(self._plays_per_artist_year,"plays_per_artist_year.csv")
 
+        save_csv(self._listening_distribution,"listening_distribution.csv")
+        save_csv(self._daily_listening_time,"daily_listening_time.csv")
+
         save_csv(self._remix_plays,"remix_plays.csv")
-        
-        save_csv(self._remix_matches,"remix_track_matches.csv")
         save_csv(self._remix_filtered_out,"remix_filtered_out.csv")
 
     def run(self, save: bool = True):
