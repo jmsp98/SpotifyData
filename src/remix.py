@@ -6,30 +6,17 @@ import pandas as pd
 
 from src.constants import REMIX_KEYWORDS, REMIX_COLUMNS, TRAILING_REMIX_PHRASES, SINGLE_ARTIST_EXCEPTIONS
 from src import text_utils
-from src.text_utils import canonicalize_remixer
+from src.text_utils import canonicalize_remixer, normalize_track_name
 
 # Patterns to extract remixer substring (includes remix keyword)
-# Build these automatically from REMIX_KEYWORDS so adding new keywords
-# is reflected here without manual edits.
 _escaped_keywords = [re.escape(k) for k in sorted(REMIX_KEYWORDS, key=len, reverse=True)]
 _kw_pattern = "|".join(_escaped_keywords)
 
 # Compile remix keyword regex for leftmost match.
-# Use custom boundary: ensure the keyword is not immediately followed by
-# a word character or hyphen (so we don't match 'dub' inside 'dub-a-holics').
 REMIX_KW_RE = re.compile(rf"(?<!\w)(?:{_kw_pattern})(?![\w-])", re.IGNORECASE)
-
-
-# Helpers
-
 
 class Remixer:
     """Stateful remixer helper that stores matches and summaries on `self._*`.
-
-    Usage:
-        r = Remixer()
-        r.compute_from_df(df)
-        # access r._remix_matches, r._remix_plays, r._remix_filtered_out
     """
 
     def __init__(self):
@@ -42,26 +29,14 @@ class Remixer:
 
     def normalize_track_name(self, name: Optional[str]) -> str:
         """Delegate to src.text_utils.normalize_track_name and preserve debug state."""
-        self._last_input = name
-        s = text_utils.normalize_track_name(name)
-        self._last_normalized = s
-        return s
+        return normalize_track_name(name)
     
     def canonicalize_remixer(self, name: str) -> str:
         """Delegate to src.text_utils.canonicalize_remixer."""
         return canonicalize_remixer(name)
 
-    def compute_from_df(self, df):
-        self.compute_matches(df)
-        self.compute_filtered_out(df)
-        return self
-
     def remix_plays(self, matches_df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
         """Return remix summary per remixer from a matches DataFrame.
-
-        Uses `self._remix_matches` when `matches_df` is None. Produces columns:
-        - `remixer`, `plays`, `total_remixes`, and `top{1..N}_title/artist` where N
-          is `REMIX_COLUMNS` from `src.constants`.
         """
         if matches_df is None:
             matches_df = self._remix_matches if hasattr(self, "_remix_matches") else None
@@ -80,8 +55,6 @@ class Remixer:
         return remix_df
 
     def compute_plays(self, min_plays=0):
-        if self._remix_matches is None:
-            raise RuntimeError("Call compute_from_df() first")
         matches = self._remix_matches
         if min_plays:
             matches = matches[matches["plays"] >= min_plays]
@@ -105,6 +78,7 @@ class Remixer:
         for i in range(REMIX_COLUMNS):
             row[f"top{i+1}_title"] = top_tracks.loc[i, "track_name"] if i < len(top_tracks) else None
             row[f"top{i+1}_artist"] = top_tracks.loc[i, "artistName"] if i < len(top_tracks) else None
+            row[f"top{i+1}_plays"] = int(top_tracks.loc[i, "plays"]) if i < len(top_tracks) else None
         return row
 
     def is_remix(self, track_name: Optional[str]) -> bool:
@@ -114,7 +88,6 @@ class Remixer:
     def extract_remixer(self, track_name: Optional[str]) -> Optional[str]:
         if not track_name:
             return None
-        self._last_input = track_name
         track_norm_dashes = re.sub(r"[–—−]", "-", track_name)
         # Try parentheses, then brackets, then dash segments (right-to-left).
         # If a found match yields nothing (e.g. only 'radio edit'), continue
@@ -289,10 +262,17 @@ class Remixer:
         return remixer
     
     def compute_matches(self, df: pd.DataFrame) -> pd.DataFrame:
+        occurrences = self._gather_occurrences(df)
+        if not occurrences:
+            self._occ_df = pd.DataFrame()
+            self._remix_matches = pd.DataFrame(columns=["track_name", "artistName", "remixer", "plays"])
+            return self._remix_matches
+
+        self._finalize_matches_from_occurrences(occurrences)
+        return self._remix_matches
+
+    def _gather_occurrences(self, df: pd.DataFrame) -> List[dict]:
         occurrences = []
-
-        # use class-level helpers: _split_parts, _occurrence_for_part
-
         for track_name, artist in zip(df["trackName"], df["artistName"]):
             remixer = self.get_remixer(track_name)
             if not remixer:
@@ -308,12 +288,9 @@ class Remixer:
                 occ = self._occurrence_for_part(track_name, artist, remixer)
                 if occ:
                     occurrences.append(occ)
+        return occurrences
 
-        if not occurrences:
-            self._occ_df = pd.DataFrame()
-            self._remix_matches = pd.DataFrame(columns=["track_name", "artistName", "remixer", "plays"])
-            return self._remix_matches
-
+    def _finalize_matches_from_occurrences(self, occurrences: List[dict]) -> None:
         occ_df = pd.DataFrame(occurrences)
         self._occ_df = occ_df
 
@@ -330,13 +307,9 @@ class Remixer:
             .sort_values("plays", ascending=False)
             .reset_index(drop=True)
         )
-        return self._remix_matches
 
     def compute_filtered_out(self, df: pd.DataFrame) -> pd.DataFrame:
-        rows = []
-        for track_name, artist in zip(df["trackName"], df["artistName"]):
-            if self.is_remix(track_name) and self.get_remixer(track_name) is None:
-                rows.append({"track_name": track_name, "artistName": artist})
+        rows = self._gather_filtered_rows(df)
         if not rows:
             self._remix_filtered_out = pd.DataFrame(columns=["track_name", "artistName", "plays"])
             return self._remix_filtered_out
@@ -351,3 +324,9 @@ class Remixer:
         self._remix_filtered_out = filtered_df
         return filtered_df
 
+    def _gather_filtered_rows(self, df: pd.DataFrame) -> List[dict]:
+        rows = []
+        for track_name, artist in zip(df["trackName"], df["artistName"]):
+            if self.is_remix(track_name) and self.get_remixer(track_name) is None:
+                rows.append({"track_name": track_name, "artistName": artist})
+        return rows
