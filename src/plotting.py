@@ -451,3 +451,204 @@ class BarchartPlotter:
         
         plt.tight_layout()
         plt.show()
+
+
+class HeatmapPlotter:
+    """Plot top N songs or artists as a heatmap showing daily listening intensity over time."""
+    
+    DEFAULT_ARTIST_DATA_PATH = Path("data/processed/plays_per_artist_day.csv")
+    DEFAULT_SONG_DATA_PATH = Path("data/processed/plays_per_day.csv")
+    
+    def __init__(self, metric: str, top_n: int, start_date: str, end_date: str,
+                 mode: int = 3, rolling_days: int = 30, data_path: Path = None):
+        """
+        Initialize the HeatmapPlotter.
+        
+        Args:
+            metric: Either "song" or "artist"
+            top_n: Number of top items to display
+            start_date: Start date for filtering window (YYYY-MM-DD)
+            end_date: End date for filtering window (YYYY-MM-DD)
+            mode: 1 = No filtering, 2 = Fully date-restricted, 3 = Filter by window, show from START_DATE onwards
+            rolling_days: Number of days for rolling average (0 or 1 = no smoothing)
+            data_path: Optional custom data path (uses defaults based on metric if not provided)
+        """
+        if metric not in ["song", "artist"]:
+            raise ValueError("metric must be 'song' or 'artist'")
+        if mode not in [1, 2, 3]:
+            raise ValueError("mode must be 1, 2, or 3")
+        
+        self.metric = metric
+        self.top_n = top_n
+        self.start_date = pd.Timestamp(start_date)
+        self.end_date = pd.Timestamp(end_date)
+        self.mode = mode
+        self.rolling_days = rolling_days
+        
+        if data_path is None:
+            self.data_path = self.DEFAULT_ARTIST_DATA_PATH if metric == "artist" else self.DEFAULT_SONG_DATA_PATH
+        else:
+            self.data_path = data_path
+        
+        self.df = None
+        self.df_plot = None
+        self.heatmap_data = None
+        self.heatmap_plot_data = None
+        self.top_items = None
+        
+    def _find_target(self, target: Path):
+        """Find target file in workspace."""
+        if target.exists():
+            return target
+        for d in [Path.cwd()] + list(Path.cwd().parents):
+            cand = d / target
+            if cand.exists():
+                return cand
+        matches = list(Path.cwd().glob("**/" + target.name))
+        return matches[0] if matches else None
+    
+    def _load_data(self):
+        """Load and prepare data."""
+        self.df = pd.read_csv(self._find_target(self.data_path))
+        self.df["date"] = pd.to_datetime(self.df["date"])
+        
+        # Setup metric-specific columns
+        if self.metric == "artist":
+            self.df["label"] = self.df["artistName"]
+        else:  # song
+            self.df["label"] = self.df["trackName"] + "\n" + self.df["artistName"]
+    
+    def _apply_mode_logic(self):
+        """Apply mode logic to determine selection and display ranges."""
+        global_min = self.df["date"].min()
+        global_max = self.df["date"].max()
+        
+        if self.mode == 1:
+            # Select: all data, Display: all data
+            df_select = self.df
+            date_min, date_max = global_min, global_max
+            
+        elif self.mode == 2:
+            # Select: window only, Display: window only
+            df_select = self.df[(self.df["date"] >= self.start_date) & (self.df["date"] <= self.end_date)]
+            date_min, date_max = self.start_date, self.end_date
+            
+        elif self.mode == 3:
+            # Select: window only, Display: START_DATE → end
+            df_select = self.df[(self.df["date"] >= self.start_date) & (self.df["date"] <= self.end_date)]
+            date_min, date_max = self.start_date, global_max
+        
+        # Get top items from selected data
+        self.top_items = (
+            df_select.groupby("label")["plays"]
+            .sum()
+            .nlargest(self.top_n)
+            .index
+        )
+        
+        # Filter for heatmap display
+        self.df_plot = self.df[
+            (self.df["label"].isin(self.top_items)) &
+            (self.df["date"] >= date_min) &
+            (self.df["date"] <= date_max)
+        ]
+        
+        self.date_min = date_min
+        self.date_max = date_max
+    
+    def _create_heatmap_data(self):
+        """Create and process heatmap data."""
+        full_dates = pd.date_range(self.date_min, self.date_max, freq="D")
+        
+        # Create pivot table
+        self.heatmap_data = self.df_plot.pivot_table(
+            index="label",
+            columns="date",
+            values="plays",
+            aggfunc="sum",
+            fill_value=0
+        ).reindex(columns=full_dates, fill_value=0).loc[self.top_items]
+        
+        # Apply rolling average if requested
+        if self.rolling_days and self.rolling_days > 1:
+            self.heatmap_data = self.heatmap_data.T.rolling(
+                self.rolling_days, min_periods=1
+            ).mean().T
+        
+        # Normalize by row maximum
+        self.heatmap_plot_data = self.heatmap_data.div(
+            self.heatmap_data.max(axis=1).replace(0, 1),
+            axis=0
+        )
+    
+    def plot(self, figsize=None):
+        """Create the heatmap visualization."""
+        self._load_data()
+        self._apply_mode_logic()
+        self._create_heatmap_data()
+        
+        # Prepare data for plotting (reverse order for display)
+        from matplotlib.colors import LinearSegmentedColormap
+        
+        labels = self.top_items.tolist()
+        heatmap_plot = self.heatmap_plot_data.loc[labels[::-1]]
+        
+        n_items, n_time = heatmap_plot.shape
+        
+        if figsize is None:
+            figsize = (18, 0.45 * n_items + 2)
+        
+        fig, ax = plt.subplots(figsize=figsize)
+        
+        # Create colormap
+        cmap = LinearSegmentedColormap.from_list(
+            "white_blue", ["#ffffff", "#1f77b4"]
+        )
+        
+        # Plot heatmap
+        ax.pcolormesh(
+            np.arange(n_time + 1),
+            np.arange(n_items + 1),
+            heatmap_plot.values,
+            cmap=cmap,
+            vmin=0,
+            vmax=1,
+            shading="auto"
+        )
+        
+        # Y labels
+        ax.set_yticks(np.arange(0.5, n_items + 0.5))
+        ax.set_yticklabels(
+            [f"{n_items-i}) {name}" for i, name in enumerate(labels[::-1])]
+        )
+        
+        # Horizontal grid lines
+        for i in range(n_items + 1):
+            ax.axhline(i, color="gray", linewidth=0.5, alpha=0.7)
+        
+        # X axis (year and month ticks)
+        time_idx = heatmap_plot.columns
+        year_mask = (time_idx.day == 1) & (time_idx.month == 1)
+        year_indices = np.where(year_mask)[0]
+        
+        month_mask = (time_idx.day == 1) & (time_idx.month != 1)
+        month_indices = np.where(month_mask)[0]
+        
+        ax.set_xticks(year_indices + 0.5)
+        ax.set_xticklabels(time_idx[year_indices].year)
+        
+        # Vertical grid lines
+        for idx in year_indices:
+            ax.axvline(idx, color="gray", linewidth=1.5)
+        
+        for idx in month_indices:
+            ax.axvline(idx, color="gray", linewidth=0.5, alpha=0.5)
+        
+        # Title
+        metric_label = "Artists" if self.metric == "artist" else "Songs"
+        ax.set_title(
+            f"Top {self.top_n} {metric_label} - Daily Listening Intensity"
+        )
+        
+        plt.tight_layout()
+        plt.show()
