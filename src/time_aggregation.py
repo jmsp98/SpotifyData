@@ -20,8 +20,8 @@ class TimeAggregator:
 		self._config = config or {}
 		
 		# Single output aggregation
-		self._listening_distribution = None
-		self._daily_listening_time = None
+		self._listeningpattern_hourly = None
+		self._listeningpattern_daily = None
 
 	def _get_main_timezone_for_country(self, code: Optional[str]) -> Optional[str]:
 		"""Return a representative timezone for a given ISO Alpha-2 country code.
@@ -43,7 +43,7 @@ class TimeAggregator:
 		tz_list = pytz.country_timezones.get(code.lower(), [])
 		return tz_list[0] if tz_list else None
 
-	def compute_listening_distribution(self):
+	def compute_listeningpattern_hourly(self):
 		"""Compute average daily listening minutes per hour for each month.
 		
 		For each play:
@@ -174,9 +174,9 @@ class TimeAggregator:
 			["month", "time_of_day"]
 		).reset_index(drop=True)
 		
-		self._listening_distribution = final_distribution
+		self._listeningpattern_hourly = final_distribution
 		return self
-	def compute_daily_listening_time(self):
+	def compute_listeningpattern_daily(self):
 		"""Compute total hours listened for each day.
 		
 		For each play:
@@ -245,5 +245,5 @@ class TimeAggregator:
 		# Sort by date
 		complete_daily = complete_daily.sort_values("date").reset_index(drop=True)
 		
-		self._daily_listening_time = complete_daily
+		self._listeningpattern_daily = complete_daily
 		return self

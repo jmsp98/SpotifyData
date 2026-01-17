@@ -71,11 +71,11 @@ class RunPipeline:
         # Time Aggregation
         logger.info("Computing listening distribution")
         time_aggregator = TimeAggregator(self._df, config=self._config)
-        time_aggregator.compute_listening_distribution()
-        time_aggregator.compute_daily_listening_time()
+        time_aggregator.compute_listeningpattern_hourly()
+        time_aggregator.compute_listeningpattern_daily()
         self._time_aggregator = time_aggregator
-        self._listening_distribution = time_aggregator._listening_distribution
-        self._daily_listening_time = time_aggregator._daily_listening_time
+        self._listeningpattern_hourly = time_aggregator._listeningpattern_hourly
+        self._listeningpattern_daily = time_aggregator._listeningpattern_daily
 
         # Remixer
         remixer = Remixer()
@@ -114,8 +114,8 @@ class RunPipeline:
         save_csv(self._plays_per_artist_month,"plays_per_artist_month.csv")
         save_csv(self._plays_per_artist_year,"plays_per_artist_year.csv")
 
-        save_csv(self._listening_distribution,"listening_distribution.csv")
-        save_csv(self._daily_listening_time,"daily_listening_time.csv")
+        save_csv(self._listeningpattern_hourly,"listeningpattern_hourly.csv")
+        save_csv(self._listeningpattern_daily,"listeningpattern_daily.csv")
 
         save_csv(self._remix_plays,"remix_plays.csv")
         save_csv(self._remix_filtered_out,"remix_filtered_out.csv")
