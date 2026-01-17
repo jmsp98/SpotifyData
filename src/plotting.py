@@ -253,3 +253,201 @@ class WeeklyPatternPlotter(ListeningPatternPlotter):
     
     def _get_ylabel_unnormalized(self):
         return 'Average Hours Listened Each Day'
+
+
+class BarchartPlotter:
+    """Plot top N songs or artists with stacked bar charts showing yearly distribution."""
+    
+    DEFAULT_SONG_DATA_PATH = Path("data/processed/plays_per_song_year.csv")
+    DEFAULT_ARTIST_DATA_PATH = Path("data/processed/plays_per_artist_year.csv")
+    
+    def __init__(self, metric: str, top_n: int, start_year: int, end_year: int, 
+                 mode: int = 3, data_path: Path = None):
+        """
+        Initialize the BarchartPlotter.
+        
+        Args:
+            metric: Either "song" or "artist"
+            top_n: Number of top items to display
+            start_year: Start year for filtering window
+            end_year: End year for filtering window
+            mode: 1 = No filtering, 2 = Fully date-restricted, 3 = Filter by window, show from START_YEAR onwards
+            data_path: Optional custom data path (uses defaults based on metric if not provided)
+        """
+        if metric not in ["song", "artist"]:
+            raise ValueError("metric must be 'song' or 'artist'")
+        if mode not in [1, 2, 3]:
+            raise ValueError("mode must be 1, 2, or 3")
+        
+        self.metric = metric
+        self.top_n = top_n
+        self.start_year = start_year
+        self.end_year = end_year
+        self.mode = mode
+        
+        if data_path is None:
+            self.data_path = self.DEFAULT_SONG_DATA_PATH if metric == "song" else self.DEFAULT_ARTIST_DATA_PATH
+        else:
+            self.data_path = data_path
+        
+        self.df = None
+        self.df_plot = None
+        self.pivot_data = None
+        self.pivot_norm = None
+        self.year_colors = None
+        self.top_items = None
+        
+    def _find_target(self, target: Path):
+        """Find target file in workspace."""
+        if target.exists():
+            return target
+        for d in [Path.cwd()] + list(Path.cwd().parents):
+            cand = d / target
+            if cand.exists():
+                return cand
+        matches = list(Path.cwd().glob("**/" + target.name))
+        return matches[0] if matches else None
+    
+    def _load_data(self):
+        """Load and prepare data."""
+        self.df = pd.read_csv(self._find_target(self.data_path))
+        
+        # Setup metric-specific columns
+        if self.metric == "song":
+            required_cols = ["trackName", "artistName", "year", "plays"]
+            self.df["label"] = self.df["trackName"] + "\n" + self.df["artistName"]
+        else:  # artist
+            required_cols = ["artistName", "year", "plays"]
+            self.df["label"] = self.df["artistName"]
+        
+        assert all(c in self.df.columns for c in required_cols), f"Missing required columns: {required_cols}"
+        
+    def _setup_colors(self):
+        """Create color map for years."""
+        all_years = sorted(self.df["year"].unique())
+        cmap = plt.get_cmap("tab20")
+        
+        self.year_colors = {
+            year: cmap(i / max(len(all_years) - 1, 1))
+            for i, year in enumerate(all_years)
+        }
+    
+    def _filter_and_select_top(self):
+        """Apply mode logic and select top N items."""
+        df_window = self.df[(self.df["year"] >= self.start_year) & (self.df["year"] <= self.end_year)]
+        
+        if self.mode == 1:
+            # No filtering at all
+            self.top_items = (
+                self.df.groupby("label")["plays"]
+                .sum()
+                .nlargest(self.top_n)
+                .index
+            )
+            self.df_plot = self.df[self.df["label"].isin(self.top_items)]
+            
+        elif self.mode == 2:
+            # Fully date-restricted
+            self.top_items = (
+                df_window.groupby("label")["plays"]
+                .sum()
+                .nlargest(self.top_n)
+                .index
+            )
+            self.df_plot = df_window[df_window["label"].isin(self.top_items)]
+            
+        elif self.mode == 3:
+            # Filter by window, show from START_YEAR onwards
+            self.top_items = (
+                df_window.groupby("label")["plays"]
+                .sum()
+                .nlargest(self.top_n)
+                .index
+            )
+            self.df_plot = self.df[
+                (self.df["label"].isin(self.top_items)) &
+                (self.df["year"] >= self.start_year)
+            ]
+    
+    def _create_pivot_tables(self):
+        """Create pivot table and normalized version."""
+        self.pivot_data = self.df_plot.pivot_table(
+            index="label",
+            columns="year",
+            values="plays",
+            aggfunc="sum",
+            fill_value=0
+        ).reindex(index=self.top_items, fill_value=0)
+        
+        # Normalize
+        self.pivot_norm = self.pivot_data.div(
+            self.pivot_data.sum(axis=1).replace(0, 1),
+            axis=0
+        )
+    
+    def plot(self, figsize=(14, 8)):
+        """Create the stacked bar chart visualization."""
+        self._load_data()
+        self._setup_colors()
+        self._filter_and_select_top()
+        self._create_pivot_tables()
+        
+        years = sorted(self.pivot_data.columns)
+        
+        fig, axs = plt.subplots(
+            2, 1,
+            figsize=figsize,
+            gridspec_kw={"height_ratios": [1, 3]}
+        )
+        
+        x = np.arange(len(self.pivot_data))
+        
+        # ---- RAW ----
+        bottom = np.zeros(len(self.pivot_data))
+        for year in years:
+            axs[0].bar(x, self.pivot_data[year], bottom=bottom, color=self.year_colors[year])
+            bottom += self.pivot_data[year].values
+        
+        # Add black line at END_YEAR height for MODE 3
+        if self.mode == 3 and self.end_year in self.pivot_data.columns:
+            end_year_cols = [col for col in self.pivot_data.columns if col <= self.end_year]
+            end_year_heights = self.pivot_data[end_year_cols].sum(axis=1).values
+            for i, height in enumerate(end_year_heights):
+                axs[0].plot([i - 0.4, i + 0.4], [height, height], color='black', linewidth=2.5, linestyle=':')
+        
+        axs[0].set_xticks(x)
+        axs[0].set_xticklabels([])
+        axs[0].set_ylabel("Plays")
+        
+        # ---- NORMALIZED ----
+        bottom = np.zeros(len(self.pivot_norm))
+        for year in years:
+            axs[1].bar(x, self.pivot_norm[year], bottom=bottom, color=self.year_colors[year])
+            bottom += self.pivot_norm[year].values
+        
+        axs[1].set_ylim(0, 1)
+        axs[1].set_xticks(x)
+        axs[1].set_xticklabels(
+            self.pivot_data.index,
+            rotation=90,
+            ha="center",
+            multialignment="right"
+        )
+        axs[1].set_yticks([])
+        axs[1].set_ylabel("Normalized Plays")
+        
+        # ================== LEGEND ==================
+        handles = [
+            plt.Rectangle((0, 0), 1, 1, color=self.year_colors[y])
+            for y in years
+        ]
+        
+        axs[1].legend(
+            handles[::-1],
+            years[::-1],
+            bbox_to_anchor=(1.02, 1),
+            loc="upper left"
+        )
+        
+        plt.tight_layout()
+        plt.show()
