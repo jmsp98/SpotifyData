@@ -5,7 +5,22 @@ import numpy as np
 from datetime import datetime
 
 
-class ListeningPatternPlotter:
+class GenericPlotter:
+    """Base class with common utility methods for all plotters."""
+    
+    def _find_target(self, target: Path):
+        """Find target file in workspace."""
+        if target.exists():
+            return target
+        for d in [Path.cwd()] + list(Path.cwd().parents):
+            cand = d / target
+            if cand.exists():
+                return cand
+        matches = list(Path.cwd().glob("**/" + target.name))
+        return matches[0] if matches else None
+
+
+class ListeningPatternPlotter(GenericPlotter):
     """Base class for plotting listening pattern comparisons with dual subplots."""
     
     DEFAULT_DATA_PATH = None  # Override in subclasses
@@ -25,17 +40,6 @@ class ListeningPatternPlotter:
         self.delta = None
         self.comparison_type = None
         
-    def _find_target(self, target: Path):
-        """Find target file in workspace."""
-        if target.exists():
-            return target
-        for d in [Path.cwd()] + list(Path.cwd().parents):
-            cand = d / target
-            if cand.exists():
-                return cand
-        matches = list(Path.cwd().glob("**/" + target.name))
-        return matches[0] if matches else None
-    
     def _parse_period(self, period: str):
         """Parse period string to determine if it's a year or month."""
         if isinstance(period, int) or (isinstance(period, str) and period.isdigit() and len(period) == 4):
@@ -255,7 +259,7 @@ class WeeklyPatternPlotter(ListeningPatternPlotter):
         return 'Average Hours Listened Each Day'
 
 
-class BarchartPlotter:
+class BarchartPlotter(GenericPlotter):
     """Plot top N songs or artists with stacked bar charts showing yearly distribution."""
     
     DEFAULT_SONG_DATA_PATH = Path("data/processed/plays_per_song_year.csv")
@@ -297,17 +301,6 @@ class BarchartPlotter:
         self.year_colors = None
         self.top_items = None
         
-    def _find_target(self, target: Path):
-        """Find target file in workspace."""
-        if target.exists():
-            return target
-        for d in [Path.cwd()] + list(Path.cwd().parents):
-            cand = d / target
-            if cand.exists():
-                return cand
-        matches = list(Path.cwd().glob("**/" + target.name))
-        return matches[0] if matches else None
-    
     def _load_data(self):
         """Load and prepare data."""
         self.df = pd.read_csv(self._find_target(self.data_path))
@@ -453,14 +446,14 @@ class BarchartPlotter:
         plt.show()
 
 
-class HeatmapPlotter:
+class HeatmapPlotter(GenericPlotter):
     """Plot top N songs or artists as a heatmap showing daily listening intensity over time."""
     
     DEFAULT_ARTIST_DATA_PATH = Path("data/processed/plays_per_artist_day.csv")
     DEFAULT_SONG_DATA_PATH = Path("data/processed/plays_per_day.csv")
     
     def __init__(self, metric: str, top_n: int, start_date: str, end_date: str,
-                 mode: int = 3, rolling_days: int = 30, data_path: Path = None):
+                 mode: int = 1, rolling_days: int = 30, data_path: Path = None):
         """
         Initialize the HeatmapPlotter.
         
@@ -496,17 +489,6 @@ class HeatmapPlotter:
         self.heatmap_plot_data = None
         self.top_items = None
         
-    def _find_target(self, target: Path):
-        """Find target file in workspace."""
-        if target.exists():
-            return target
-        for d in [Path.cwd()] + list(Path.cwd().parents):
-            cand = d / target
-            if cand.exists():
-                return cand
-        matches = list(Path.cwd().glob("**/" + target.name))
-        return matches[0] if matches else None
-    
     def _load_data(self):
         """Load and prepare data."""
         self.df = pd.read_csv(self._find_target(self.data_path))
