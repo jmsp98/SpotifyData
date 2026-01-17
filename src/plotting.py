@@ -534,9 +534,9 @@ class HeatmapPlotter:
             date_min, date_max = self.start_date, self.end_date
             
         elif self.mode == 3:
-            # Select: window only, Display: START_DATE → end
+            # Select: window only, Display: all time
             df_select = self.df[(self.df["date"] >= self.start_date) & (self.df["date"] <= self.end_date)]
-            date_min, date_max = self.start_date, global_max
+            date_min, date_max = global_min, global_max
         
         # Get top items from selected data
         self.top_items = (
@@ -628,27 +628,70 @@ class HeatmapPlotter:
         
         # X axis (year and month ticks)
         time_idx = heatmap_plot.columns
-        year_mask = (time_idx.day == 1) & (time_idx.month == 1)
-        year_indices = np.where(year_mask)[0]
+        date_range_days = (self.date_max - self.date_min).days
         
-        month_mask = (time_idx.day == 1) & (time_idx.month != 1)
-        month_indices = np.where(month_mask)[0]
-        
-        ax.set_xticks(year_indices + 0.5)
-        ax.set_xticklabels(time_idx[year_indices].year)
-        
-        # Vertical grid lines
-        for idx in year_indices:
-            ax.axvline(idx, color="gray", linewidth=1.5)
-        
-        for idx in month_indices:
-            ax.axvline(idx, color="gray", linewidth=0.5, alpha=0.5)
+        # For mode 2 with less than 2 years, show monthly ticks
+        if self.mode == 2 and date_range_days < 730:
+            # Show all first-of-month dates
+            month_mask = (time_idx.day == 1)
+            month_indices = np.where(month_mask)[0]
+            
+            # Create labels: "Jan 2021" for January, "Feb" for other months in same year
+            labels = []
+            prev_year = None
+            for idx in month_indices:
+                date = time_idx[idx]
+                if date.year != prev_year:
+                    labels.append(date.strftime("%b %Y"))
+                    prev_year = date.year
+                else:
+                    labels.append(date.strftime("%b"))
+            
+            ax.set_xticks(month_indices + 0.5)
+            ax.set_xticklabels(labels)
+            
+            # Vertical grid lines at each month
+            for idx in month_indices:
+                ax.axvline(idx, color="gray", linewidth=0.5, alpha=0.5)
+        else:
+            # Standard year ticks
+            year_mask = (time_idx.day == 1) & (time_idx.month == 1)
+            year_indices = np.where(year_mask)[0]
+            
+            month_mask = (time_idx.day == 1) & (time_idx.month != 1)
+            month_indices = np.where(month_mask)[0]
+            
+            ax.set_xticks(year_indices + 0.5)
+            ax.set_xticklabels(time_idx[year_indices].year)
+            
+            # Vertical grid lines
+            for idx in year_indices:
+                ax.axvline(idx, color="gray", linewidth=1.5)
+            
+            for idx in month_indices:
+                ax.axvline(idx, color="gray", linewidth=0.5, alpha=0.5)
         
         # Title
-        metric_label = "Artists" if self.metric == "artist" else "Songs"
-        ax.set_title(
-            f"Top {self.top_n} {metric_label} - Daily Listening Intensity"
-        )
+        metric_label = "artists" if self.metric == "artist" else "songs"
+        
+        rolling_text = f"{self.rolling_days}-day rolling average" if self.rolling_days and self.rolling_days > 1 else "No smoothing"
+        
+        # Format dates nicely
+        def format_date(date):
+            day = date.day
+            suffix = "th" if 11 <= day <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+            return date.strftime(f"%B {day}{suffix}, %Y")
+        
+        if self.mode == 1:
+            title = f"Most played {metric_label} of all time. {rolling_text}."
+        elif self.mode == 2:
+            title = f"Most played {metric_label} between {format_date(self.start_date)} and {format_date(self.end_date)}. {rolling_text}."
+        elif self.mode == 3:
+            title = f"All-time listening for most played {metric_label} between {format_date(self.start_date)} and {format_date(self.end_date)}. {rolling_text}."
+        else:
+            title = f"Mode {self.mode}"
+        
+        ax.set_title(title, fontsize=12, pad=15)
         
         plt.tight_layout()
         plt.show()
