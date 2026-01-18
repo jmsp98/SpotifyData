@@ -104,6 +104,7 @@ def fix_invalid_play_durations(df):
         f"Found {invalid_mask.sum()} plays over {MAX_PLAY_MS / 60000:.0f} minutes"
     )
 
+    # Replace invalid plays with derived time if available
     df.loc[
         invalid_mask
         & df["derived_msPlayed"].notna()
@@ -116,6 +117,8 @@ def fix_invalid_play_durations(df):
         "derived_msPlayed",
     ]
 
-    df["msPlayed"] = df["msPlayed"].clip(upper=5*60000)
+    # Clip only the remaining invalid plays (those that couldn't be fixed with derived time)
+    still_invalid_mask = df["msPlayed"] > MAX_PLAY_MS
+    df.loc[still_invalid_mask, "msPlayed"] = df.loc[still_invalid_mask, "msPlayed"].clip(upper=5*60000)
 
     return df.drop(columns=["next_timestamp", "derived_msPlayed"])

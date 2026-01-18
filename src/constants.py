@@ -4,6 +4,16 @@ MAX_PLAY_MS = 60 * 60 * 1000  # 1 hour
 
 # Minimum total plays for a song to be included in filtered aggregations
 MIN_PLAYS = 1
+
+# Minimum listens for song listening pattern analysis
+MIN_LISTENS_FOR_PATTERN = 20
+
+# Minimum occurrences of a specific duration to determine song length
+MIN_DURATION_OCCURRENCES = 5
+
+# Minimum valid plays to use percentile instead of max for song length
+MIN_PLAYS_FOR_PERCENTILE = 10
+
 # Maximum number of remix matches to include in output
 REMIX_COLUMNS = 5
 

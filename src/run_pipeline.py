@@ -18,6 +18,7 @@ from src.aggregations import Aggregator
 from src.outputs import save_csv
 from src.constants import MIN_PLAYS
 from src.remix import Remixer
+from src.listeningpattern_song import compute_song_listening_patterns
 
 logging.basicConfig(
     level=logging.INFO,
@@ -78,6 +79,7 @@ class RunPipeline:
         self._listeningpattern_daily = time_aggregator._listeningpattern_daily
 
         # Remixer
+        logger.info("Computing remix aggregations")
         remixer = Remixer()
         # Compute remix matches and filtered-out remixes from the filtered dataframe
         remixer.compute_matches(self._df_filtered)
@@ -89,6 +91,14 @@ class RunPipeline:
         self._remix_matches = remixer._remix_matches
         self._remix_filtered_out = remixer._remix_filtered_out
         self._remix_plays = remixer._remix_plays
+        
+        # Song listening patterns
+        logger.info("Computing song listening patterns")
+        (
+            self._song_listening_per_song,
+            self._song_listening_overall,
+            self._song_listening_length
+        ) = compute_song_listening_patterns(self._df)
 
     def save_all(self):
         logger.info("Saving outputs to %s", self._save_dir)
@@ -119,6 +129,10 @@ class RunPipeline:
 
         save_csv(self._remix_plays,"remix_plays.csv")
         save_csv(self._remix_filtered_out,"remix_filtered_out.csv")
+        
+        save_csv(self._song_listening_per_song,"song_listening_per_song.csv")
+        save_csv(self._song_listening_overall,"song_listening_overall.csv")
+        save_csv(self._song_listening_length,"song_listening_length.csv")
 
     def run(self, save: bool = True):
         logger.info("Starting pipeline run")
