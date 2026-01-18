@@ -1,11 +1,9 @@
 import re
-
-from typing import Optional, List
+from typing import Optional
 
 import pandas as pd
 
 from src.constants import REMIX_KEYWORDS, REMIX_COLUMNS, TRAILING_REMIX_PHRASES, SINGLE_ARTIST_EXCEPTIONS
-from src import text_utils
 from src.text_utils import canonicalize_remixer, normalize_track_name
 
 # Patterns to extract remixer substring (includes remix keyword)
@@ -16,10 +14,27 @@ _kw_pattern = "|".join(_escaped_keywords)
 REMIX_KW_RE = re.compile(rf"(?<!\w)(?:{_kw_pattern})(?![\w-])", re.IGNORECASE)
 
 class Remixer:
-    """Stateful remixer helper that stores matches and summaries on `self._*`.
+    """Identifies and analyzes remixed tracks from Spotify streaming data.
+    
+    Extracts remixer names from track titles, aggregates remix statistics,
+    and identifies tracks that appear to be remixes but don't contain
+    identifiable remixer information. Stores intermediate results on instance
+    attributes.
+    
+    Attributes after calling compute_matches():
+      - _remix_matches: DataFrame of identified remixes with play counts
+      - _occ_df: Intermediate occurrences DataFrame
+      - _remixer_map: Dictionary mapping canonical remixer keys to display names
+      
+    Attributes after calling compute_plays():
+      - _remix_plays: Summary statistics per remixer
+      
+    Attributes after calling compute_filtered_out():
+      - _remix_filtered_out: Remixes without identifiable remixers
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
+        """Initialize remixer analyzer with empty state."""
         self._remix_matches = None
         self._remix_plays = None
         self._remix_filtered_out = None
@@ -28,305 +43,726 @@ class Remixer:
         self._remixer_map = None
 
     def normalize_track_name(self, name: Optional[str]) -> str:
-        """Delegate to src.text_utils.normalize_track_name and preserve debug state."""
+        """Normalize track name to lowercase without punctuation.
+        
+        :param name: Track name to normalize
+        :return: Normalized track name
+        """
         return normalize_track_name(name)
     
     def canonicalize_remixer(self, name: str) -> str:
-        """Delegate to src.text_utils.canonicalize_remixer."""
+        """Canonicalize remixer name for consistent grouping.
+        
+        :param name: Remixer name to canonicalize
+        :return: Canonical remixer key
+        """
         return canonicalize_remixer(name)
 
     def remix_plays(self, matches_df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
-        """Return remix summary per remixer from a matches DataFrame.
+        """Calculate remix summary statistics per remixer.
+        
+        :param matches_df: DataFrame with remix matches, uses _remix_matches if None
+        :return: DataFrame with remixer stats and top tracks
+        """
+        matches_df = self._resolve_matches_dataframe(matches_df)
+        
+        output_columns = self._build_output_columns()
+        
+        if matches_df is None or matches_df.empty:
+            return pd.DataFrame(columns=output_columns)
+
+        rows = self._build_remixer_rows(matches_df)
+        remix_df = self._sort_remix_summary(rows)
+        
+        return remix_df
+    
+    def _resolve_matches_dataframe(self, matches_df: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+        """Get matches DataFrame from parameter or instance attribute.
+        
+        :param matches_df: Provided matches DataFrame or None
+        :return: Resolved matches DataFrame
         """
         if matches_df is None:
             matches_df = self._remix_matches if hasattr(self, "_remix_matches") else None
-
+        return matches_df
+    
+    def _build_output_columns(self) -> list[str]:
+        """Build list of output column names for remix summary.
+        
+        :return: List of column names
+        """
         cols_base = ["remixer", "plays", "total_remixes"]
         top_cols = [f"top{i}_{t}" for i in range(1, REMIX_COLUMNS + 1) for t in ("title", "artist")]
-        out_cols = cols_base + top_cols
-
-        if matches_df is None or matches_df.empty:
-            return pd.DataFrame(columns=out_cols)
-
+        output_columns = cols_base + top_cols
+        return output_columns
+    
+    def _build_remixer_rows(self, matches_df: pd.DataFrame) -> list[dict]:
+        """Build summary row for each remixer.
+        
+        :param matches_df: DataFrame with remix matches
+        :return: List of remixer summary dictionaries
+        """
         rows = [self._row_for_remixer(remixer, group) for remixer, group in matches_df.groupby("remixer")]
-
+        return rows
+    
+    def _sort_remix_summary(self, rows: list[dict]) -> pd.DataFrame:
+        """Sort remix summary by plays, total remixes, and name.
+        
+        :param rows: List of remixer summary dictionaries
+        :return: Sorted DataFrame
+        """
         remix_df = pd.DataFrame(rows)
-        remix_df = remix_df.sort_values(by=["plays", "total_remixes", "remixer"], ascending=[False, False, True]).reset_index(drop=True)
-        return remix_df
+        sort_columns = ["plays", "total_remixes", "remixer"]
+        sort_ascending = [False, False, True]
+        sorted_df = remix_df.sort_values(by=sort_columns, ascending=sort_ascending).reset_index(drop=True)
+        return sorted_df
 
-    def compute_plays(self, min_plays=0):
+    def compute_plays(self, min_plays: int = 0) -> pd.DataFrame:
+        """Calculate and store remix play statistics.
+        
+        :param min_plays: Minimum play count to include
+        :return: DataFrame with remix play statistics
+        """
+        matches = self._filter_matches_by_min_plays(min_plays)
+        self._remix_plays = self.remix_plays(matches_df=matches)
+        return self._remix_plays
+    
+    def _filter_matches_by_min_plays(self, min_plays: int) -> pd.DataFrame:
+        """Filter remix matches to those meeting minimum play threshold.
+        
+        :param min_plays: Minimum play count required
+        :return: Filtered matches DataFrame
+        """
         matches = self._remix_matches
         if min_plays:
             matches = matches[matches["plays"] >= min_plays]
-        self._remix_plays = self.remix_plays(matches_df=matches)
-        return self._remix_plays
+        return matches
 
     def _compute_top_tracks(self, group: pd.DataFrame) -> pd.DataFrame:
-        return (
-            group.groupby(["track_name", "artistName"], as_index=False)["plays"]
-            .sum()
-            .sort_values("plays", ascending=False)
-            .head(REMIX_COLUMNS)
-            .reset_index(drop=True)
-        )
+        """Calculate top tracks for a remixer group.
+        
+        :param group: DataFrame of tracks by one remixer
+        :return: Top N tracks sorted by play count
+        """
+        grouped = group.groupby(["track_name", "artistName"], as_index=False)["plays"].sum()
+        sorted_tracks = grouped.sort_values("plays", ascending=False)
+        top_tracks = sorted_tracks.head(REMIX_COLUMNS).reset_index(drop=True)
+        return top_tracks
 
     def _row_for_remixer(self, remixer: str, group: pd.DataFrame) -> dict:
+        """Build summary row for single remixer.
+        
+        :param remixer: Remixer name
+        :param group: DataFrame of all tracks by this remixer
+        :return: Dictionary with remixer statistics
+        """
         total_plays = int(group["plays"].sum())
-        total_remixes = int(group[["track_name", "artistName"]].drop_duplicates().shape[0])
+        total_remixes = self._count_unique_remixes(group)
         top_tracks = self._compute_top_tracks(group)
+        
         row = {"remixer": remixer, "plays": total_plays, "total_remixes": total_remixes}
-        for i in range(REMIX_COLUMNS):
-            row[f"top{i+1}_title"] = top_tracks.loc[i, "track_name"] if i < len(top_tracks) else None
-            row[f"top{i+1}_artist"] = top_tracks.loc[i, "artistName"] if i < len(top_tracks) else None
-            row[f"top{i+1}_plays"] = int(top_tracks.loc[i, "plays"]) if i < len(top_tracks) else None
+        self._add_top_track_columns(row, top_tracks)
+        
         return row
+    
+    def _count_unique_remixes(self, group: pd.DataFrame) -> int:
+        """Count unique track/artist combinations in group.
+        
+        :param group: DataFrame of tracks
+        :return: Number of unique remixes
+        """
+        unique_tracks = group[["track_name", "artistName"]].drop_duplicates()
+        count = int(unique_tracks.shape[0])
+        return count
+    
+    def _add_top_track_columns(self, row: dict, top_tracks: pd.DataFrame) -> None:
+        """Add top track columns to summary row.
+        
+        :param row: Dictionary to add columns to
+        :param top_tracks: DataFrame of top tracks
+        """
+        for i in range(REMIX_COLUMNS):
+            if i < len(top_tracks):
+                row[f"top{i+1}_title"] = top_tracks.loc[i, "track_name"]
+                row[f"top{i+1}_artist"] = top_tracks.loc[i, "artistName"]
+                row[f"top{i+1}_plays"] = int(top_tracks.loc[i, "plays"])
+            else:
+                row[f"top{i+1}_title"] = None
+                row[f"top{i+1}_artist"] = None
+                row[f"top{i+1}_plays"] = None
 
     def is_remix(self, track_name: Optional[str]) -> bool:
+        """Check if track name contains remix keyword.
+        
+        :param track_name: Track name to check
+        :return: True if track appears to be a remix
+        """
         norm = self.normalize_track_name(track_name)
-        return self._kw_search(norm) is not None
+        keyword_match = self._kw_search(norm)
+        return keyword_match is not None
 
     def extract_remixer(self, track_name: Optional[str]) -> Optional[str]:
+        """Extract remixer name from track title.
+        
+        Tries parentheses, then brackets, then dash-separated segments
+        in right-to-left order to find remixer information.
+        
+        :param track_name: Track name to extract from
+        :return: Remixer name or None if not found
+        """
         if not track_name:
             return None
-        track_norm_dashes = re.sub(r"[–—−]", "-", track_name)
+        
+        track_norm_dashes = self._normalize_dashes(track_name)
+        
         # Try parentheses, then brackets, then dash segments (right-to-left).
         # If a found match yields nothing (e.g. only 'radio edit'), continue
         # to the next earlier match of the same type.
-        out = self._match_parens_in(track_name)
-        if out:
-            return out
-        out = self._match_brackets_in(track_name)
-        if out:
-            return out
-        out = self._match_dashes_in(track_norm_dashes)
-        if out:
-            return out
+        remixer = self._match_parens_in(track_name)
+        if remixer:
+            return remixer
+        
+        remixer = self._match_brackets_in(track_name)
+        if remixer:
+            return remixer
+        
+        remixer = self._match_dashes_in(track_norm_dashes)
+        if remixer:
+            return remixer
+        
         return None
+    
+    def _normalize_dashes(self, track_name: str) -> str:
+        """Normalize various dash characters to standard hyphen.
+        
+        :param track_name: Track name with potential dash variants
+        :return: Track name with normalized dashes
+        """
+        normalized = re.sub(r"[–—−]", "-", track_name)
+        return normalized
 
     def _match_parens_in(self, track_name: str) -> Optional[str]:
+        """Search parenthesized segments for remixer name.
+        
+        :param track_name: Track name to search
+        :return: Remixer name or None
+        """
         matches = list(re.finditer(r"\(([^()]*?)\)", track_name))
         for m in reversed(matches):
-            seg = m.group(1).strip()
-            out = self._extract_from_inner(seg)
-            if out:
-                return out
+            segment = m.group(1).strip()
+            remixer = self._extract_from_inner(segment)
+            if remixer:
+                return remixer
         return None
 
     def _match_brackets_in(self, track_name: str) -> Optional[str]:
+        """Search bracketed segments for remixer name.
+        
+        :param track_name: Track name to search
+        :return: Remixer name or None
+        """
         matches = list(re.finditer(r"\[([^\[\]]*?)\]", track_name))
         for m in reversed(matches):
-            seg = m.group(1).strip()
-            out = self._extract_from_inner(seg)
-            if out:
-                return out
+            segment = m.group(1).strip()
+            remixer = self._extract_from_inner(segment)
+            if remixer:
+                return remixer
         return None
 
     def _match_dashes_in(self, track_norm_dashes: str) -> Optional[str]:
-        if " - " in track_norm_dashes:
-            parts = [p.strip() for p in track_norm_dashes.split(" - ")]
-        else:
-            parts = [p.strip() for p in track_norm_dashes.split("-")]
+        """Search dash-separated segments for remixer name.
+        
+        :param track_norm_dashes: Track name with normalized dashes
+        :return: Remixer name or None
+        """
+        parts = self._split_by_dashes(track_norm_dashes)
+        
         # iterate right-to-left, skip the title (first part on left)
-        for seg in reversed(parts[1:]):
-            out = self._extract_from_inner(seg)
-            if out:
-                return out
+        for segment in reversed(parts[1:]):
+            remixer = self._extract_from_inner(segment)
+            if remixer:
+                return remixer
         return None
+    
+    def _split_by_dashes(self, track_name: str) -> list[str]:
+        """Split track name by dashes with or without spaces.
+        
+        :param track_name: Track name to split
+        :return: List of track name parts
+        """
+        if " - " in track_name:
+            parts = [p.strip() for p in track_name.split(" - ")]
+        else:
+            parts = [p.strip() for p in track_name.split("-")]
+        return parts
 
     def _left_before_kw(self, remix_block_norm: str, kw_match: re.Match) -> str:
+        """Extract text before remix keyword and clean it.
+        
+        :param remix_block_norm: Normalized remix block text
+        :param kw_match: Regex match object for keyword
+        :return: Cleaned text before keyword
+        """
         left = remix_block_norm[: kw_match.start()].strip()
-        left = re.sub(r"\s*\([^)]*\)\s*$", "", left).strip()
-        left = re.sub(r"[\s\-–—/]+$", "", left).strip()
+        left = self._remove_trailing_parens(left)
+        left = self._remove_trailing_punctuation(left)
         return left
+    
+    def _remove_trailing_parens(self, text: str) -> str:
+        """Remove trailing parentheses and contents.
+        
+        :param text: Text to clean
+        :return: Text without trailing parentheses
+        """
+        cleaned = re.sub(r"\s*\([^)]*\)\s*$", "", text).strip()
+        return cleaned
+    
+    def _remove_trailing_punctuation(self, text: str) -> str:
+        """Remove trailing dashes, spaces, and slashes.
+        
+        :param text: Text to clean
+        :return: Text without trailing punctuation
+        """
+        cleaned = re.sub(r"[\s\-–—/]+$", "", text).strip()
+        return cleaned
 
-    # small helpers extracted to keep methods short
     def _extract_from_inner(self, segment_orig: str) -> Optional[str]:
-        seg = segment_orig.strip()
-        seg_norm = self.normalize_track_name(seg)
-        m = self._kw_search(seg_norm)
-        if not m:
+        """Extract remixer name from segment containing remix keyword.
+        
+        :param segment_orig: Original segment text
+        :return: Extracted remixer name or None
+        """
+        segment = segment_orig.strip()
+        segment_normalized = self.normalize_track_name(segment)
+        
+        keyword_match = self._kw_search(segment_normalized)
+        if not keyword_match:
             return None
-        left = self._left_before_kw(seg_norm, m)
-        left = self._strip_trailing_from_norm(left)
-        left = re.sub(r"^(feat\.?|ft\.?|featuring)\s+", "", left, flags=re.IGNORECASE).strip()
-        return self._map_back_original(seg, left) if left else None
+        
+        left_part = self._left_before_kw(segment_normalized, keyword_match)
+        left_part = self._strip_trailing_from_norm(left_part)
+        left_part = self._remove_featuring_prefix(left_part)
+        
+        if not left_part:
+            return None
+        
+        remixer = self._map_back_original(segment, left_part)
+        return remixer
+    
+    def _remove_featuring_prefix(self, text: str) -> str:
+        """Remove featuring/feat/ft prefix from text.
+        
+        :param text: Text to clean
+        :return: Text without featuring prefix
+        """
+        cleaned = re.sub(r"^(feat\.?|ft\.?|featuring)\s+", "", text, flags=re.IGNORECASE).strip()
+        return cleaned
 
     def _should_split(self, remix_block: str) -> bool:
-        for pat in SINGLE_ARTIST_EXCEPTIONS.keys():
+        """Check if remixer block should be split on delimiters.
+        
+        :param remix_block: Remixer text to check
+        :return: True if should split on &/and/etc
+        """
+        for pattern in SINGLE_ARTIST_EXCEPTIONS.keys():
             try:
-                if pat.search(remix_block or ""):
+                if pattern.search(remix_block or ""):
                     return False
             except Exception:
                 continue
         return True
 
-    def _split_parts(self, remix_block: str, remixer: str) -> List[str]:
+    def _split_parts(self, remix_block: str, remixer: str) -> list[str]:
+        """Split remixer block on delimiters if appropriate.
+        
+        :param remix_block: Remixer text to split
+        :param remixer: Original remixer name
+        :return: List of remixer parts
+        """
         if self._should_split(remix_block):
-            return re.split(r"\s+(?:&|and|/|vs\.? )\s+", remix_block, flags=re.IGNORECASE)
+            parts = re.split(r"\s+(?:&|and|/|vs\.? )\s+", remix_block, flags=re.IGNORECASE)
+            return parts
         return [remixer]
 
-    def _clean_part(self, p: str) -> Optional[str]:
-        p = p.strip()
-        if not p:
+    def _clean_part(self, part: str) -> Optional[str]:
+        """Clean and normalize single remixer part.
+        
+        :param part: Remixer part to clean
+        :return: Cleaned remixer name or None
+        """
+        part = part.strip()
+        if not part:
             return None
-        p_norm = self.normalize_track_name(p)
-        kw = REMIX_KW_RE.search(p_norm)
-        left = p_norm[: kw.start()].strip() if kw else p_norm
-        left = re.sub(r"\s*\([^)]*\)\s*$", "", left).strip()
-        left = re.sub(r"[\s\-–—/]+$", "", left).strip()
+        
+        part_normalized = self.normalize_track_name(part)
+        keyword_match = REMIX_KW_RE.search(part_normalized)
+        
+        left_part = self._extract_left_of_keyword(part_normalized, keyword_match)
+        left_part = self._remove_trailing_parens(left_part)
+        left_part = self._remove_trailing_punctuation(left_part)
+        left_part = self._strip_trailing_remix_phrases(left_part)
+        left_part = self._remove_featuring_prefix(left_part)
+        
+        return left_part or None
+    
+    def _extract_left_of_keyword(self, text: str, keyword_match: Optional[re.Match]) -> str:
+        """Extract text before keyword or return full text.
+        
+        :param text: Text to extract from
+        :param keyword_match: Keyword match object or None
+        :return: Text before keyword or full text
+        """
+        if keyword_match:
+            left_part = text[: keyword_match.start()].strip()
+        else:
+            left_part = text
+        return left_part
+    
+    def _strip_trailing_remix_phrases(self, text: str) -> str:
+        """Remove trailing remix-related phrases.
+        
+        :param text: Text to clean
+        :return: Text without trailing remix phrases
+        """
         for phrase in TRAILING_REMIX_PHRASES:
             if not phrase:
                 continue
-            ph = phrase.lower().strip()
-            if ph and left.endswith(ph):
-                left = left[: -len(ph)].rstrip()
+            phrase_lower = phrase.lower().strip()
+            if phrase_lower and text.endswith(phrase_lower):
+                text = text[: -len(phrase_lower)].rstrip()
                 break
-        left = re.sub(r"^(feat\.?|ft\.?|featuring)\s+", "", left, flags=re.IGNORECASE).strip()
-        return left or None
+        return text
 
-    def _occurrence_for_part(self, track_name: str, artist: str, p: str) -> Optional[dict]:
-        p_clean_norm = self._clean_part(p)
-        if not p_clean_norm:
+    def _occurrence_for_part(self, track_name: str, artist: str, part: str) -> Optional[dict]:
+        """Create occurrence record for remixer part if valid.
+        
+        :param track_name: Track name
+        :param artist: Artist name
+        :param part: Remixer part to process
+        :return: Occurrence dictionary or None
+        """
+        part_clean_normalized = self._clean_part(part)
+        if not part_clean_normalized:
             return None
-        start_idx = p.lower().find(p_clean_norm.lower())
-        p_clean = p_clean_norm.title() if start_idx == -1 else p[start_idx : start_idx + len(p_clean_norm)].strip()
-        p_clean = re.sub(r"\s*\($", "", p_clean)
-        key = self.canonicalize_remixer(p_clean)
+        
+        part_clean = self._preserve_original_case(part, part_clean_normalized)
+        part_clean = re.sub(r"\s*\($", "", part_clean)
+        
+        remixer_key = self.canonicalize_remixer(part_clean)
         artist_key = self.canonicalize_remixer(artist)
-        if key == artist_key:
+        
+        if remixer_key == artist_key:
             return None
-        return {"track_name": track_name, "artistName": artist, "remixer_key": key, "remixer_orig": p_clean}
+        
+        occurrence = {
+            "track_name": track_name,
+            "artistName": artist,
+            "remixer_key": remixer_key,
+            "remixer_orig": part_clean
+        }
+        return occurrence
+    
+    def _preserve_original_case(self, original: str, normalized: str) -> str:
+        """Map normalized text back to original case.
+        
+        :param original: Original text with case
+        :param normalized: Normalized lowercase text
+        :return: Text with original case preserved
+        """
+        start_index = original.lower().find(normalized.lower())
+        if start_index == -1:
+            return normalized.title()
+        
+        preserved = original[start_index : start_index + len(normalized)].strip()
+        return preserved
 
     def _strip_trailing_from_norm(self, remixer_norm: str) -> str:
-        rem_norm_temp = remixer_norm
-        for phrase in TRAILING_REMIX_PHRASES:
-            if not phrase:
-                continue
-            ph = phrase.lower().strip()
-            if ph and rem_norm_temp.endswith(ph):
-                rem_norm_temp = rem_norm_temp[: -len(ph)].rstrip()
-                break
-        # also strip common 'radio' variants that may not be in TRAILING_REMIX_PHRASES
-        rem_norm_temp = re.sub(r"\bradio(?:[\s-]?(?:mix|remix|version|edit))?$", "", rem_norm_temp, flags=re.IGNORECASE).strip()
-        rem_norm_temp = re.sub(r"[\s\-–—/]+$", "", rem_norm_temp).strip()
-        return rem_norm_temp.strip()
+        """Remove trailing remix phrases and radio variants.
+        
+        :param remixer_norm: Normalized remixer text
+        :return: Cleaned remixer text
+        """
+        cleaned = self._strip_trailing_remix_phrases(remixer_norm)
+        cleaned = self._strip_radio_variants(cleaned)
+        cleaned = self._remove_trailing_punctuation(cleaned)
+        cleaned = cleaned.strip()
+        return cleaned
+    
+    def _strip_radio_variants(self, text: str) -> str:
+        """Remove radio mix/edit/version variants.
+        
+        :param text: Text to clean
+        :return: Text without radio variants
+        """
+        cleaned = re.sub(r"\bradio(?:[\s-]?(?:mix|remix|version|edit))?$", "", text, flags=re.IGNORECASE).strip()
+        return cleaned
 
     def _map_back_original(self, remix_block_orig: str, remixer_norm: str) -> str:
-        start_idx = remix_block_orig.lower().find(remixer_norm.lower())
-        if start_idx == -1:
+        """Map normalized remixer back to original case from source text.
+        
+        :param remix_block_orig: Original remix block text
+        :param remixer_norm: Normalized remixer name
+        :return: Remixer name with original case
+        """
+        start_index = remix_block_orig.lower().find(remixer_norm.lower())
+        if start_index == -1:
             return remixer_norm.title()
-        p = remix_block_orig[start_idx : start_idx + len(remixer_norm)]
-        p = p.strip()
-        p = re.sub(r"\s*\($", "", p)
-        return p
+        
+        original_case = remix_block_orig[start_index : start_index + len(remixer_norm)]
+        original_case = original_case.strip()
+        original_case = re.sub(r"\s*\($", "", original_case)
+        return original_case
 
     def _kw_search(self, text: str) -> Optional[re.Match]:
-        """Search for remix keyword in normalized text, including 're-' variants.
-
+        """Search for remix keyword in normalized text.
+        
         Falls back to detecting 're-' prefixes like 're-shape' or 'reshape'.
+        
+        :param text: Normalized text to search
+        :return: Match object or None
         """
         if not text:
             return None
-        m = REMIX_KW_RE.search(text)
-        if m:
-            return m
+        
+        keyword_match = REMIX_KW_RE.search(text)
+        if keyword_match:
+            return keyword_match
+        
         # catch 're-shape' or 'reshape' variants where REMIX_KW_RE intentionally
         # avoids matching a keyword followed by word/hyphen; accept 're-' here
-        return re.search(r"\bre[-\s]?[a-z0-9]+", text)
+        re_prefix_match = re.search(r"\bre[-\s]?[a-z0-9]+", text)
+        return re_prefix_match
 
     def is_generic_remixer(self, name: str) -> bool:
+        """Check if remixer name is a generic remix phrase.
+        
+        :param name: Remixer name to check
+        :return: True if name is generic phrase like 'remix' or 'mix'
+        """
         if not name:
             return False
-        return name.lower() in [p.lower() for p in TRAILING_REMIX_PHRASES]
+        
+        lowercase_phrases = [phrase.lower() for phrase in TRAILING_REMIX_PHRASES]
+        is_generic = name.lower() in lowercase_phrases
+        return is_generic
 
     def is_year_remixer(self, name: str) -> bool:
+        """Check if remixer name is just a year.
+        
+        :param name: Remixer name to check
+        :return: True if name is a year between 1900-2200
+        """
         if not name:
             return False
         try:
             year = int(name)
-            return 1900 <= year <= 2200
+            is_valid_year = 1900 <= year <= 2200
+            return is_valid_year
         except ValueError:
             return False
 
     def get_remixer(self, track_name: Optional[str]) -> Optional[str]:
+        """Extract valid remixer name from track title.
+        
+        Returns None if track is not a remix, remixer cannot be extracted,
+        or remixer is generic/radio/year.
+        
+        :param track_name: Track name to extract from
+        :return: Valid remixer name or None
+        """
         if not self.is_remix(track_name):
             return None
+        
         remixer = self.extract_remixer(track_name)
+        
         if not remixer or self.is_generic_remixer(remixer):
             return None
-        # Treat radio mix/edit/version as generic (not a remixer)
-        if re.match(r"^\s*radio(?:[\s-]?(?:mix|edit|version))?\s*$", remixer, flags=re.IGNORECASE):
+        
+        if self._is_radio_variant(remixer):
             return None
+        
         if self.is_year_remixer(remixer):
             return None
+        
         return remixer
     
+    def _is_radio_variant(self, remixer: str) -> bool:
+        """Check if remixer is a radio mix/edit/version variant.
+        
+        :param remixer: Remixer name to check
+        :return: True if remixer is radio variant
+        """
+        is_radio = re.match(r"^\s*radio(?:[\s-]?(?:mix|edit|version))?\s*$", remixer, flags=re.IGNORECASE)
+        return is_radio is not None
+    
     def compute_matches(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Identify and aggregate all remix occurrences.
+        
+        :param df: DataFrame with trackName and artistName columns
+        :return: DataFrame with remix matches and play counts
+        """
         occurrences = self._gather_occurrences(df)
+        
         if not occurrences:
-            self._occ_df = pd.DataFrame()
-            self._remix_matches = pd.DataFrame(columns=["track_name", "artistName", "remixer", "plays"])
+            self._initialize_empty_matches()
             return self._remix_matches
 
         self._finalize_matches_from_occurrences(occurrences)
         return self._remix_matches
+    
+    def _initialize_empty_matches(self) -> None:
+        """Initialize empty match DataFrames when no occurrences found."""
+        self._occ_df = pd.DataFrame()
+        match_columns = ["track_name", "artistName", "remixer", "plays"]
+        self._remix_matches = pd.DataFrame(columns=match_columns)
 
-    def _gather_occurrences(self, df: pd.DataFrame) -> List[dict]:
+    def _gather_occurrences(self, df: pd.DataFrame) -> list[dict]:
+        """Gather all remixer occurrences from DataFrame tracks.
+        
+        :param df: DataFrame with trackName and artistName columns
+        :return: List of occurrence dictionaries
+        """
         occurrences = []
+        
         for track_name, artist in zip(df["trackName"], df["artistName"]):
-            remixer = self.get_remixer(track_name)
-            if not remixer:
-                continue
-            remix_block_for_split = remixer
-            parts = self._split_parts(remix_block_for_split, remixer)
-            if len(parts) > 1:
-                for p in parts:
-                    occ = self._occurrence_for_part(track_name, artist, p)
-                    if occ:
-                        occurrences.append(occ)
-            else:
-                occ = self._occurrence_for_part(track_name, artist, remixer)
-                if occ:
-                    occurrences.append(occ)
+            track_occurrences = self._extract_track_occurrences(track_name, artist)
+            occurrences.extend(track_occurrences)
+        
         return occurrences
+    
+    def _extract_track_occurrences(self, track_name: str, artist: str) -> list[dict]:
+        """Extract all remixer occurrences from single track.
+        
+        :param track_name: Track name to extract from
+        :param artist: Artist name
+        :return: List of occurrences for this track
+        """
+        remixer = self.get_remixer(track_name)
+        if not remixer:
+            return []
+        
+        parts = self._split_parts(remixer, remixer)
+        
+        if len(parts) > 1:
+            occurrences = self._process_multiple_parts(track_name, artist, parts)
+        else:
+            occurrences = self._process_single_part(track_name, artist, remixer)
+        
+        return occurrences
+    
+    def _process_multiple_parts(self, track_name: str, artist: str, parts: list[str]) -> list[dict]:
+        """Process multiple remixer parts from split.
+        
+        :param track_name: Track name
+        :param artist: Artist name
+        :param parts: List of remixer parts
+        :return: List of valid occurrences
+        """
+        occurrences = []
+        for part in parts:
+            occurrence = self._occurrence_for_part(track_name, artist, part)
+            if occurrence:
+                occurrences.append(occurrence)
+        return occurrences
+    
+    def _process_single_part(self, track_name: str, artist: str, remixer: str) -> list[dict]:
+        """Process single remixer part.
+        
+        :param track_name: Track name
+        :param artist: Artist name
+        :param remixer: Remixer name
+        :return: List with single occurrence or empty list
+        """
+        occurrence = self._occurrence_for_part(track_name, artist, remixer)
+        if occurrence:
+            return [occurrence]
+        return []
 
-    def _finalize_matches_from_occurrences(self, occurrences: List[dict]) -> None:
+    def _finalize_matches_from_occurrences(self, occurrences: list[dict]) -> None:
+        """Convert occurrences to final matches DataFrame.
+        
+        :param occurrences: List of occurrence dictionaries
+        """
         occ_df = pd.DataFrame(occurrences)
         self._occ_df = occ_df
 
-        remixer_map = (
-            occ_df.groupby("remixer_key")["remixer_orig"].agg(lambda s: s.value_counts().index[0]).to_dict()
-        )
+        remixer_map = self._build_remixer_map(occ_df)
         self._remixer_map = remixer_map
+        
         occ_df["remixer"] = occ_df["remixer_key"].map(remixer_map)
-
-        self._remix_matches = (
-            occ_df.groupby(["track_name", "artistName", "remixer"], as_index=False)
-            .size()
-            .rename(columns={"size": "plays"})
-            .sort_values("plays", ascending=False)
-            .reset_index(drop=True)
-        )
+        
+        matches_df = self._aggregate_matches(occ_df)
+        self._remix_matches = matches_df
+    
+    def _build_remixer_map(self, occ_df: pd.DataFrame) -> dict[str, str]:
+        """Build mapping from remixer keys to most common display name.
+        
+        :param occ_df: Occurrences DataFrame
+        :return: Dictionary mapping keys to display names
+        """
+        grouped = occ_df.groupby("remixer_key")["remixer_orig"]
+        remixer_map = grouped.agg(lambda s: s.value_counts().index[0]).to_dict()
+        return remixer_map
+    
+    def _aggregate_matches(self, occ_df: pd.DataFrame) -> pd.DataFrame:
+        """Aggregate occurrences into match counts.
+        
+        :param occ_df: Occurrences DataFrame with remixer names
+        :return: Aggregated matches DataFrame
+        """
+        group_columns = ["track_name", "artistName", "remixer"]
+        grouped = occ_df.groupby(group_columns, as_index=False).size()
+        renamed = grouped.rename(columns={"size": "plays"})
+        sorted_matches = renamed.sort_values("plays", ascending=False).reset_index(drop=True)
+        return sorted_matches
 
     def compute_filtered_out(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Identify remixes without valid remixer names.
+        
+        :param df: DataFrame with trackName and artistName columns
+        :return: DataFrame of filtered-out remixes with play counts
+        """
         rows = self._gather_filtered_rows(df)
+        
         if not rows:
-            self._remix_filtered_out = pd.DataFrame(columns=["track_name", "artistName", "plays"])
+            filter_columns = ["track_name", "artistName", "plays"]
+            self._remix_filtered_out = pd.DataFrame(columns=filter_columns)
             return self._remix_filtered_out
-        filtered_df = (
-            pd.DataFrame(rows)
-            .groupby(["track_name", "artistName"], as_index=False)
-            .size()
-            .rename(columns={"size": "plays"})
-            .sort_values("plays", ascending=False)
-            .reset_index(drop=True)
-        )
+        
+        filtered_df = self._aggregate_filtered_rows(rows)
         self._remix_filtered_out = filtered_df
         return filtered_df
+    
+    def _aggregate_filtered_rows(self, rows: list[dict]) -> pd.DataFrame:
+        """Aggregate filtered rows into play counts.
+        
+        :param rows: List of filtered row dictionaries
+        :return: Aggregated DataFrame sorted by plays
+        """
+        df = pd.DataFrame(rows)
+        grouped = df.groupby(["track_name", "artistName"], as_index=False).size()
+        renamed = grouped.rename(columns={"size": "plays"})
+        sorted_df = renamed.sort_values("plays", ascending=False).reset_index(drop=True)
+        return sorted_df
 
-    def _gather_filtered_rows(self, df: pd.DataFrame) -> List[dict]:
+    def _gather_filtered_rows(self, df: pd.DataFrame) -> list[dict]:
+        """Gather tracks that are remixes but have no valid remixer.
+        
+        :param df: DataFrame with trackName and artistName columns
+        :return: List of filtered row dictionaries
+        """
         rows = []
         for track_name, artist in zip(df["trackName"], df["artistName"]):
-            if self.is_remix(track_name) and self.get_remixer(track_name) is None:
+            if self._is_remix_without_remixer(track_name):
                 rows.append({"track_name": track_name, "artistName": artist})
         return rows
+    
+    def _is_remix_without_remixer(self, track_name: str) -> bool:
+        """Check if track is remix but lacks identifiable remixer.
+        
+        :param track_name: Track name to check
+        :return: True if remix without valid remixer
+        """
+        is_remix = self.is_remix(track_name)
+        has_remixer = self.get_remixer(track_name) is not None
+        return is_remix and not has_remixer
