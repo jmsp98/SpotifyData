@@ -13,9 +13,18 @@ class TimeAggregator:
 	
 	Calculates how many minutes per day on average are spent listening during each
 	hour of the day, broken down by month.
+	
+	Attributes after calling compute methods:
+	  - _listeningpattern_hourly: DataFrame with hourly listening patterns
+	  - _listeningpattern_daily: DataFrame with daily listening totals
 	"""
 
-	def __init__(self, df: pd.DataFrame, config: dict = None):
+	def __init__(self, df: pd.DataFrame, config: dict = None) -> None:
+		"""Initialize time aggregator with listening data.
+		
+		:param df: DataFrame with timestamp, msPlayed, and country columns
+		:param config: Configuration dictionary with optional adjust_timezone flag
+		"""
 		self.df = df.copy()
 		self._config = config or {}
 		
@@ -24,11 +33,14 @@ class TimeAggregator:
 		self._listeningpattern_daily = None
 
 	def _get_main_timezone_for_country(self, code: Optional[str]) -> Optional[str]:
-		"""Return a representative timezone for a given ISO Alpha-2 country code.
+		"""Return representative timezone for given ISO Alpha-2 country code.
 
 		- Handles Spotify special cases: "ZZ", "Unknown", None → None
 		- Falls back to None if country is not found or has no timezones.
 		- For multi-timezone countries, returns the first timezone from pytz.
+		
+		:param code: ISO Alpha-2 country code or None
+		:return: Timezone string or None
 		"""
 		if code in ("ZZ", "Unknown", None):
 			return None
@@ -43,7 +55,7 @@ class TimeAggregator:
 		tz_list = pytz.country_timezones.get(code.lower(), [])
 		return tz_list[0] if tz_list else None
 
-	def compute_listeningpattern_hourly(self):
+	def compute_listeningpattern_hourly(self) -> 'TimeAggregator':
 		"""Compute average daily listening minutes per hour for each month.
 		
 		For each play:
@@ -52,80 +64,117 @@ class TimeAggregator:
 		3. Aggregate by (month, date, hour) to get daily totals
 		4. Average across all days in each month
 		
-		Returns DataFrame with columns: month, time_of_day, avg_minutes_listened
+		:return: Self for method chaining
 		"""
 		df = self.df.copy()
 		
-		# Check if timezone adjustment is enabled
+		df = self._prepare_local_timestamps(df)
+		listening_records = self._build_hourly_listening_records(df)
+		listening_df = pd.DataFrame(listening_records)
+		
+		complete_grid = self._create_hourly_complete_grid(df)
+		distribution = self._aggregate_and_average_hourly(listening_df, complete_grid)
+		
+		self._listeningpattern_hourly = distribution
+		return self
+	
+	def _prepare_local_timestamps(self, df: pd.DataFrame) -> pd.DataFrame:
+		"""Prepare timestamps with optional timezone conversion.
+		
+		:param df: DataFrame with timestamp and country columns
+		:return: DataFrame with local_timestamp column
+		"""
 		adjust_timezone = self._config.get("adjust_timezone", 0)
 		
-		# Localize timestamps to UTC
 		ts_utc = df["timestamp"].dt.tz_localize("UTC")
 		
 		if adjust_timezone == 1:
-			# Map country code → representative timezone
 			df["country_tz"] = df["country"].map(self._get_main_timezone_for_country)
-			
-			# Convert to local time based on country timezone
-			local_times = []
-			for ts, tz in zip(ts_utc, df["country_tz"]):
-				try:
-					if pd.isna(tz):
-						local_dt = ts
-					else:
-						local_dt = ts.tz_convert(tz)
-				except Exception:
-					local_dt = ts
-				local_times.append(local_dt)
-			
+			local_times = self._convert_to_local_times(ts_utc, df["country_tz"])
 			df["local_timestamp"] = pd.Series(local_times, index=df.index)
 		else:
-			# Use UTC time directly without timezone conversion
 			df["local_timestamp"] = ts_utc
 		
-		# Build records of (month, date, hour, minutes_listened)
+		return df
+	
+	def _convert_to_local_times(self, ts_utc: pd.Series, country_tz: pd.Series) -> list:
+		"""Convert UTC timestamps to local times based on country timezones.
+		
+		:param ts_utc: Series of UTC timestamps
+		:param country_tz: Series of timezone strings
+		:return: List of localized timestamps
+		"""
+		local_times = []
+		for ts, tz in zip(ts_utc, country_tz):
+			try:
+				if pd.isna(tz):
+					local_dt = ts
+				else:
+					local_dt = ts.tz_convert(tz)
+			except Exception:
+				local_dt = ts
+			local_times.append(local_dt)
+		return local_times
+	
+	def _build_hourly_listening_records(self, df: pd.DataFrame) -> list[dict]:
+		"""Build records of minutes listened per hour.
+		
+		:param df: DataFrame with local_timestamp and msPlayed columns
+		:return: List of listening record dictionaries
+		"""
 		listening_records = []
 		
 		for idx, row in df.iterrows():
 			start_time = row["local_timestamp"]
-			duration_ms = row["msPlayed"]
-			duration_minutes = duration_ms / 60000  # Keep as float for accuracy
+			duration_minutes = row["msPlayed"] / 60000
 			
-			start_hour = start_time.hour
-			start_minute = start_time.minute
-			month_str = f"{start_time.year:04d}-{start_time.month:02d}"
-			date = start_time.date()
-			
-			# Calculate how many minutes fall into each hour
-			remaining_minutes = duration_minutes
-			current_hour = start_hour
-			minutes_into_hour = start_minute
-			
-			while remaining_minutes > 0:
-				# Minutes left in current hour
-				minutes_left_in_hour = 60 - minutes_into_hour
-				minutes_in_this_hour = min(remaining_minutes, minutes_left_in_hour)
-				
-				listening_records.append({
-					"month": month_str,
-					"date": date,
-					"hour": current_hour,
-					"minutes_listened": minutes_in_this_hour
-				})
-				
-				remaining_minutes -= minutes_in_this_hour
-				current_hour = (current_hour + 1) % 24
-				minutes_into_hour = 0
+			records = self._split_play_across_hours(start_time, duration_minutes)
+			listening_records.extend(records)
 		
-		# Create DataFrame from records
-		listening_df = pd.DataFrame(listening_records)
+		return listening_records
+	
+	def _split_play_across_hours(self, start_time, duration_minutes: float) -> list[dict]:
+		"""Split single play across hour boundaries.
 		
-		# Get all unique months in the dataset
+		:param start_time: Start timestamp of play
+		:param duration_minutes: Duration in minutes
+		:return: List of records for each hour segment
+		"""
+		records = []
+		month_str = f"{start_time.year:04d}-{start_time.month:02d}"
+		date = start_time.date()
+		
+		remaining_minutes = duration_minutes
+		current_hour = start_time.hour
+		minutes_into_hour = start_time.minute
+		
+		while remaining_minutes > 0:
+			minutes_left_in_hour = 60 - minutes_into_hour
+			minutes_in_this_hour = min(remaining_minutes, minutes_left_in_hour)
+			
+			records.append({
+				"month": month_str,
+				"date": date,
+				"hour": current_hour,
+				"minutes_listened": minutes_in_this_hour
+			})
+			
+			remaining_minutes -= minutes_in_this_hour
+			current_hour = (current_hour + 1) % 24
+			minutes_into_hour = 0
+		
+		return records
+	
+	def _create_hourly_complete_grid(self, df: pd.DataFrame) -> pd.DataFrame:
+		"""Create complete grid of all months and hours.
+		
+		:param df: DataFrame with local_timestamp column
+		:return: DataFrame with month, hour, time_of_day columns
+		"""
 		all_months = sorted(df["local_timestamp"].apply(
 			lambda ts: f"{ts.year:04d}-{ts.month:02d}"
 		).unique())
 		
-		# Create complete grid: all months × all 24 hours
 		complete_grid = []
 		for month in all_months:
 			for hour in range(24):
@@ -134,49 +183,94 @@ class TimeAggregator:
 					"hour": hour,
 					"time_of_day": f"{hour:02d}:00"
 				})
-		complete_df = pd.DataFrame(complete_grid)
 		
-		# Sum by (month, date, hour) to get daily totals
+		complete_df = pd.DataFrame(complete_grid)
+		return complete_df
+	
+	def _aggregate_and_average_hourly(self, listening_df: pd.DataFrame, complete_grid: pd.DataFrame) -> pd.DataFrame:
+		"""Aggregate listening records and calculate averages.
+		
+		:param listening_df: DataFrame with listening records
+		:param complete_grid: DataFrame with complete month/hour grid
+		:return: DataFrame with averaged listening patterns
+		"""
+		daily_totals = self._sum_daily_totals(listening_df)
+		days_per_month = self._count_days_per_month(daily_totals)
+		distribution = self._average_by_month_and_hour(daily_totals, days_per_month)
+		complete_distribution = self._merge_with_complete_grid(distribution, complete_grid)
+		final_distribution = self._format_hourly_output(complete_distribution)
+		
+		return final_distribution
+	
+	def _sum_daily_totals(self, listening_df: pd.DataFrame) -> pd.DataFrame:
+		"""Sum listening minutes by month, date, and hour.
+		
+		:param listening_df: DataFrame with listening records
+		:return: DataFrame with daily totals
+		"""
 		daily_totals = (
 			listening_df.groupby(["month", "date", "hour"])["minutes_listened"]
 			.sum()
 			.reset_index()
 		)
+		return daily_totals
+	
+	def _count_days_per_month(self, daily_totals: pd.DataFrame) -> dict[str, int]:
+		"""Count number of unique days in each month.
 		
-		# Count days per month for averaging
+		:param daily_totals: DataFrame with month and date columns
+		:return: Dictionary mapping month to day count
+		"""
 		days_per_month = daily_totals.groupby("month")["date"].nunique().to_dict()
+		return days_per_month
+	
+	def _average_by_month_and_hour(self, daily_totals: pd.DataFrame, days_per_month: dict[str, int]) -> pd.DataFrame:
+		"""Calculate average minutes per day for each month and hour.
 		
-		# Average by (month, hour)
+		:param daily_totals: DataFrame with daily totals
+		:param days_per_month: Dictionary of day counts per month
+		:return: DataFrame with averaged values
+		"""
 		distribution = (
 			daily_totals.groupby(["month", "hour"])["minutes_listened"]
 			.sum()
 			.reset_index()
 		)
 		
-		# Calculate average by dividing by number of days in month
 		distribution["avg_minutes_listened"] = distribution.apply(
 			lambda row: row["minutes_listened"] / days_per_month[row["month"]], 
 			axis=1
 		)
 		
-		# Merge with complete grid to fill in missing hours with 0
-		complete_distribution = complete_df.merge(
+		return distribution
+	
+	def _merge_with_complete_grid(self, distribution: pd.DataFrame, complete_grid: pd.DataFrame) -> pd.DataFrame:
+		"""Merge distribution with complete grid and fill missing values.
+		
+		:param distribution: DataFrame with calculated averages
+		:param complete_grid: DataFrame with all months and hours
+		:return: Complete DataFrame with zeros for missing values
+		"""
+		complete_distribution = complete_grid.merge(
 			distribution[["month", "hour", "avg_minutes_listened"]],
 			on=["month", "hour"],
 			how="left"
 		)
 		
-		# Fill missing values with 0
 		complete_distribution["avg_minutes_listened"] = complete_distribution["avg_minutes_listened"].fillna(0)
 		
-		# Keep only needed columns and sort
-		final_distribution = complete_distribution[["month", "time_of_day", "avg_minutes_listened"]].sort_values(
-			["month", "time_of_day"]
-		).reset_index(drop=True)
+		return complete_distribution
+	
+	def _format_hourly_output(self, complete_distribution: pd.DataFrame) -> pd.DataFrame:
+		"""Format and sort final hourly output.
 		
-		self._listeningpattern_hourly = final_distribution
-		return self
-	def compute_listeningpattern_daily(self):
+		:param complete_distribution: Complete distribution DataFrame
+		:return: Formatted and sorted DataFrame
+		"""
+		final_distribution = complete_distribution[["month", "time_of_day", "avg_minutes_listened"]]
+		sorted_distribution = final_distribution.sort_values(["month", "time_of_day"]).reset_index(drop=True)
+		return sorted_distribution
+	def compute_listeningpattern_daily(self) -> 'TimeAggregator':
 		"""Compute total hours listened for each day.
 		
 		For each play:
@@ -184,66 +278,91 @@ class TimeAggregator:
 		2. Calculate total time listened on each date
 		3. Fill in missing dates with 0
 		
-		Returns DataFrame with columns: date, hours_listened
+		:return: Self for method chaining
 		"""
 		df = self.df.copy()
 		
-		# Check if timezone adjustment is enabled
+		df = self._prepare_local_timestamps_for_daily(df)
+		daily_totals = self._calculate_daily_totals(df)
+		complete_daily = self._fill_missing_dates(daily_totals)
+		
+		self._listeningpattern_daily = complete_daily
+		return self
+	
+	def _prepare_local_timestamps_for_daily(self, df: pd.DataFrame) -> pd.DataFrame:
+		"""Prepare timestamps for daily aggregation with timezone conversion.
+		
+		:param df: DataFrame with timestamp and country columns
+		:return: DataFrame with local_timestamp column (timezone-naive)
+		"""
 		adjust_timezone = self._config.get("adjust_timezone", 0)
 		
-		# Localize timestamps to UTC
 		ts_utc = df["timestamp"].dt.tz_localize("UTC")
 		
 		if adjust_timezone == 1:
-			# Map country code → representative timezone
 			df["country_tz"] = df["country"].map(self._get_main_timezone_for_country)
-			
-			# Convert to local time based on country timezone and remove timezone info
-			local_times = []
-			for ts, tz in zip(ts_utc, df["country_tz"]):
-				try:
-					if pd.isna(tz):
-						local_dt = ts.tz_localize(None)
-					else:
-						local_dt = ts.tz_convert(tz).tz_localize(None)
-				except Exception:
-					local_dt = ts.tz_localize(None) if hasattr(ts, 'tz_localize') else ts
-				local_times.append(local_dt)
-			
+			local_times = self._convert_to_naive_local_times(ts_utc, df["country_tz"])
 			df["local_timestamp"] = pd.DatetimeIndex(local_times)
 		else:
-			# Use UTC time directly without timezone conversion
 			df["local_timestamp"] = ts_utc.tz_localize(None)
 		
-		# Extract date and convert milliseconds to hours
+		return df
+	
+	def _convert_to_naive_local_times(self, ts_utc: pd.Series, country_tz: pd.Series) -> list:
+		"""Convert UTC timestamps to timezone-naive local times.
+		
+		:param ts_utc: Series of UTC timestamps
+		:param country_tz: Series of timezone strings
+		:return: List of timezone-naive local timestamps
+		"""
+		local_times = []
+		for ts, tz in zip(ts_utc, country_tz):
+			try:
+				if pd.isna(tz):
+					local_dt = ts.tz_localize(None)
+				else:
+					local_dt = ts.tz_convert(tz).tz_localize(None)
+			except Exception:
+				local_dt = ts.tz_localize(None) if hasattr(ts, 'tz_localize') else ts
+			local_times.append(local_dt)
+		return local_times
+	
+	def _calculate_daily_totals(self, df: pd.DataFrame) -> pd.DataFrame:
+		"""Calculate total hours listened for each date.
+		
+		:param df: DataFrame with local_timestamp and msPlayed columns
+		:return: DataFrame with date and hours_listened columns
+		"""
 		df["date"] = df["local_timestamp"].dt.date
 		df["hours_listened"] = df["msPlayed"] / (1000 * 60 * 60)
 		
-		# Aggregate by date
 		daily_totals = (
 			df.groupby("date")["hours_listened"]
 			.sum()
 			.reset_index()
 		)
 		
-		# Create complete date range
+		return daily_totals
+	
+	def _fill_missing_dates(self, daily_totals: pd.DataFrame) -> pd.DataFrame:
+		"""Fill in missing dates with zero hours listened.
+		
+		:param daily_totals: DataFrame with date and hours_listened columns
+		:return: Complete DataFrame with all dates filled
+		"""
 		min_date = daily_totals["date"].min()
 		max_date = daily_totals["date"].max()
+		
 		all_dates = pd.date_range(start=min_date, end=max_date, freq='D').date
 		complete_dates = pd.DataFrame({"date": all_dates})
 		
-		# Merge with complete date range to fill in missing dates
 		complete_daily = complete_dates.merge(
 			daily_totals,
 			on="date",
 			how="left"
 		)
 		
-		# Fill missing values with 0
 		complete_daily["hours_listened"] = complete_daily["hours_listened"].fillna(0)
-		
-		# Sort by date
 		complete_daily = complete_daily.sort_values("date").reset_index(drop=True)
 		
-		self._listeningpattern_daily = complete_daily
-		return self
+		return complete_daily
