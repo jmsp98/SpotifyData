@@ -21,7 +21,6 @@ class Loader:
     Attributes after calling load():
       - _raw_records: List of raw JSON records
       - _df: Final DataFrame after fixes and timezone normalization
-      - _df_before_fix: DataFrame before fixing invalid play durations
       - _df_filtered: DataFrame filtered by MIN_PLAY_MS
     """
 
@@ -33,7 +32,6 @@ class Loader:
         self._data_dir = data_dir
         self._raw_records = None
         self._df = None
-        self._df_before_fix = None
         self._df_filtered = None
         self._config = {}
 
@@ -68,7 +66,6 @@ class Loader:
         df = self._normalize_columns(df)
         df = self._parse_timestamps(df)
         
-        df_before_fix = df.copy()
         df = self._fix_invalid_durations(df)
         
         df = self._normalize_timezone(df)
@@ -76,7 +73,6 @@ class Loader:
         df_filtered = self._filter_by_minimum_duration(df)
 
         self._raw_records = all_records
-        self._df_before_fix = df_before_fix
         self._df = df
         self._df_filtered = df_filtered
 
