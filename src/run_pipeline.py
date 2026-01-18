@@ -48,7 +48,6 @@ class RunPipeline:
         self._loader = loader
         self._df = loader._df
         self._df_filtered = loader._df_filtered
-        self._df_before_fix = loader._df_before_fix
         self._raw_records = loader._raw_records
         self._config = loader._config
         return self._df
