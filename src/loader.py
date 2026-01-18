@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 from src.constants import MIN_PLAY_MS, MAX_PLAY_MS
 from src.column_map import COLUMN_MAP
+from src.text_utils import normalize_remix_delimiters
 
 logger = logging.getLogger(__name__)
 
@@ -16,12 +17,14 @@ class Loader:
     """Loads and processes Spotify streaming history from JSON files.
 
     Reads JSON files from specified directory, normalizes column names, fixes invalid
-    play durations, and prepares filtered datasets. Artifacts stored on instance attributes.
+    play durations, normalizes track names for grouping, and prepares filtered datasets.
+    Artifacts stored on instance attributes.
     
     Attributes after calling load():
       - _raw_records: List of raw JSON records
-      - _df: Final DataFrame after fixes and timezone normalization
+      - _df: Final DataFrame after fixes, normalization, and timezone handling
       - _df_filtered: DataFrame filtered by MIN_PLAY_MS
+      - _normalization_changes: Sorted list of unique track names that were normalized
     """
 
     def __init__(self, data_dir: Path = DATA_DIR) -> None:
@@ -34,6 +37,7 @@ class Loader:
         self._df = None
         self._df_filtered = None
         self._config = {}
+        self._normalization_changes = None
 
     def load_config(self, config_file: Path = CONFIG_FILE) -> 'Loader':
         """Load analysis configuration from CSV file.
@@ -65,6 +69,7 @@ class Loader:
         df = pd.DataFrame(all_records)
         df = self._normalize_columns(df)
         df = self._parse_timestamps(df)
+        df = self._normalize_track_names(df)
         
         df = self._fix_invalid_durations(df)
         
@@ -110,6 +115,21 @@ class Loader:
         :return: DataFrame with parsed timestamps
         """
         df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+        return df
+    
+    def _normalize_track_names(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Normalize remix delimiter formats in trackName column.
+        
+        :param df: DataFrame with trackName column
+        :return: DataFrame with normalized trackName values
+        """
+        original_names = df['trackName'].copy()
+        df['trackName'] = df['trackName'].apply(normalize_remix_delimiters)
+        
+        changed_mask = original_names != df['trackName']
+        changed_tracks = original_names[changed_mask].unique().tolist()
+        self._normalization_changes = sorted(changed_tracks) if changed_tracks else []
+        
         return df
     
     def _fix_invalid_durations(self, df: pd.DataFrame) -> pd.DataFrame:

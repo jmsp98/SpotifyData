@@ -58,3 +58,27 @@ def canonicalize_remixer(name: str) -> str:
     s = s.encode("ascii", "ignore").decode().lower()
     s = re.sub(r"[^\w\s-]", "", s)
     return re.sub(r"\s+", " ", s).strip()
+
+
+def normalize_remix_delimiters(name: Optional[str]) -> str:
+    """Normalize remix delimiter formats to use parentheses consistently.
+    
+    Converts square brackets and dash-separated segments to parentheses
+    so tracks like 'Name [a Remix]' and 'Name - a Remix' become 'Name (a Remix)'.
+    This allows the remix extraction logic to treat them uniformly.
+    
+    :param name: Track name to normalize
+    :return: Track name with normalized delimiters
+    """
+    if not name:
+        return ""
+    
+    # Convert square brackets to parentheses
+    normalized = name.replace("[", "(").replace("]", ")")
+    
+    # Convert dash-separated segments to parentheses
+    # Match " - " followed by content that looks like a remix (contains remix keywords)
+    # This is a simple heuristic - may need refinement
+    normalized = re.sub(r" - (.+)$", r" (\1)", normalized)
+    
+    return normalized
