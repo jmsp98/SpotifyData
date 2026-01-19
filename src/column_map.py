@@ -1,6 +1,6 @@
 # ========================================
 # Column map for Spotify JSON fields
-# Maps raw JSON keys to standardized column names
+# Maps raw JSON keys to standardised column names
 # ========================================
 
 COLUMN_MAP = {

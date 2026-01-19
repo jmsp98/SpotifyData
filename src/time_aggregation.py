@@ -20,7 +20,7 @@ class TimeAggregator:
 	"""
 
 	def __init__(self, df: pd.DataFrame, config: dict = None) -> None:
-		"""Initialize time aggregator with listening data.
+		"""Initialise time aggregator with listening data.
 		
 		:param df: DataFrame with timestamp, msPlayed, and country columns
 		:param config: Configuration dictionary with optional adjust_timezone flag
@@ -102,7 +102,7 @@ class TimeAggregator:
 		
 		:param ts_utc: Series of UTC timestamps
 		:param country_tz: Series of timezone strings
-		:return: List of localized timestamps
+		:return: List of localised timestamps
 		"""
 		local_times = []
 		for ts, tz in zip(ts_utc, country_tz):

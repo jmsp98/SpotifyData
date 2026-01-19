@@ -21,7 +21,7 @@ class Aggregator:
     """
 
     def __init__(self, df: pd.DataFrame, df_filtered: pd.DataFrame) -> None:
-        """Initialize aggregator with full and filtered datasets.
+        """Initialise aggregator with full and filtered datasets.
         
         :param df: Full DataFrame for summary statistics
         :param df_filtered: Filtered DataFrame for detailed aggregations

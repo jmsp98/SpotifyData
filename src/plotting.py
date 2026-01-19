@@ -25,13 +25,13 @@ class ListeningPatternPlotter(GenericPlotter):
     
     DEFAULT_DATA_PATH = None  # Override in subclasses
     
-    def __init__(self, period_1: str, period_2: str, normalize: bool = False, data_path: Path = None):
+    def __init__(self, period_1: str, period_2: str, normalise: bool = False, data_path: Path = None):
         self.data_path = data_path or self.DEFAULT_DATA_PATH
         if self.data_path is None:
             raise ValueError("data_path must be provided or DEFAULT_DATA_PATH must be set in subclass")
         self.period_1 = period_1
         self.period_2 = period_2
-        self.normalize = normalize
+        self.normalise = normalise
         self.df = None
         self.data_1 = None
         self.data_2 = None
@@ -102,8 +102,8 @@ class ListeningPatternPlotter(GenericPlotter):
             self.label_2 = self.period_2
         
     def _prepare_data(self):
-        """Normalize and calculate delta."""
-        if self.normalize:
+        """Normalise and calculate delta."""
+        if self.normalise:
             total_1 = self.data_1[self._get_value_column()].sum()
             total_2 = self.data_2[self._get_value_column()].sum()
             if total_1 > 0:
@@ -131,14 +131,14 @@ class ListeningPatternPlotter(GenericPlotter):
     
     def _get_ylabel(self):
         """Get y-axis label for main plot."""
-        return 'Normalized Density' if self.normalize else self._get_ylabel_unnormalized()
+        return 'Normalised Density' if self.normalise else self._get_ylabel_unnormalised()
     
-    def _get_ylabel_unnormalized(self):
-        """Get unnormalized y-axis label - implemented by subclasses."""
+    def _get_ylabel_unnormalised(self):
+        """Get unnormalised y-axis label - implemented by subclasses."""
         raise NotImplementedError
         
     def plot(self, figsize=(16, 10)):
-        """Create the dual subplot visualization."""
+        """Create the dual subplot visualisation."""
         self._determine_comparison_type()
         self._load_data()
         self._select_period_data()
@@ -220,7 +220,7 @@ class DailyPatternPlotter(ListeningPatternPlotter):
     def _get_title(self):
         return f'Daily Listening Pattern: {self.label_1} vs {self.label_2}'
     
-    def _get_ylabel_unnormalized(self):
+    def _get_ylabel_unnormalised(self):
         return 'Average Minutes Listened Each Hour'
 
 
@@ -255,7 +255,7 @@ class WeeklyPatternPlotter(ListeningPatternPlotter):
     def _get_title(self):
         return f'Weekly Listening Pattern: {self.label_1} vs {self.label_2}'
     
-    def _get_ylabel_unnormalized(self):
+    def _get_ylabel_unnormalised(self):
         return 'Average Hours Listened Each Day'
 
 
@@ -268,7 +268,7 @@ class BarchartPlotter(GenericPlotter):
     def __init__(self, metric: str, top_n: int, start_year: int, end_year: int, 
                  mode: int = 3, data_path: Path = None):
         """
-        Initialize the BarchartPlotter.
+        Initialise the BarchartPlotter.
         
         Args:
             metric: Either "song" or "artist"
@@ -363,7 +363,7 @@ class BarchartPlotter(GenericPlotter):
             ]
     
     def _create_pivot_tables(self):
-        """Create pivot table and normalized version."""
+        """Create pivot table and normalised version."""
         self.pivot_data = self.df_plot.pivot_table(
             index="label",
             columns="year",
@@ -372,14 +372,14 @@ class BarchartPlotter(GenericPlotter):
             fill_value=0
         ).reindex(index=self.top_items, fill_value=0)
         
-        # Normalize
+        # Normalise
         self.pivot_norm = self.pivot_data.div(
             self.pivot_data.sum(axis=1).replace(0, 1),
             axis=0
         )
     
     def plot(self, figsize=(14, 8)):
-        """Create the stacked bar chart visualization."""
+        """Create the stacked bar chart visualisation."""
         self._load_data()
         self._setup_colors()
         self._filter_and_select_top()
@@ -412,7 +412,7 @@ class BarchartPlotter(GenericPlotter):
         axs[0].set_xticklabels([])
         axs[0].set_ylabel("Plays")
         
-        # ---- NORMALIZED ----
+        # ---- NORMALISED ----
         bottom = np.zeros(len(self.pivot_norm))
         for year in years:
             axs[1].bar(x, self.pivot_norm[year], bottom=bottom, color=self.year_colors[year])
@@ -427,7 +427,7 @@ class BarchartPlotter(GenericPlotter):
             multialignment="right"
         )
         axs[1].set_yticks([])
-        axs[1].set_ylabel("Normalized Plays")
+        axs[1].set_ylabel("Normalised Plays")
         
         # ================== LEGEND ==================
         handles = [
@@ -455,7 +455,7 @@ class HeatmapPlotter(GenericPlotter):
     def __init__(self, metric: str, top_n: int, start_date: str, end_date: str,
                  mode: int = 1, rolling_days: int = 30, data_path: Path = None):
         """
-        Initialize the HeatmapPlotter.
+        Initialise the HeatmapPlotter.
         
         Args:
             metric: Either "song" or "artist"
@@ -557,14 +557,14 @@ class HeatmapPlotter(GenericPlotter):
                 self.rolling_days, min_periods=1
             ).mean().T
         
-        # Normalize by row maximum
+        # Normalise by row maximum
         self.heatmap_plot_data = self.heatmap_data.div(
             self.heatmap_data.max(axis=1).replace(0, 1),
             axis=0
         )
     
     def plot(self, figsize=None):
-        """Create the heatmap visualization."""
+        """Create the heatmap visualisation."""
         self._load_data()
         self._apply_mode_logic()
         self._create_heatmap_data()

@@ -4,7 +4,7 @@ from typing import Optional
 import pandas as pd
 
 from src.constants import REMIX_KEYWORDS, REMIX_COLUMNS, TRAILING_REMIX_PHRASES, SINGLE_ARTIST_EXCEPTIONS
-from src.text_utils import canonicalize_remixer, normalize_track_name
+from src.text_utils import canonicalise_remixer, normalise_track_name
 
 # Patterns to extract remixer substring (includes remix keyword)
 _escaped_keywords = [re.escape(k) for k in sorted(REMIX_KEYWORDS, key=len, reverse=True)]
@@ -14,7 +14,7 @@ _kw_pattern = "|".join(_escaped_keywords)
 REMIX_KW_RE = re.compile(rf"(?<!\w)(?:{_kw_pattern})(?![\w-])", re.IGNORECASE)
 
 class Remixer:
-    """Identifies and analyzes remixed tracks from Spotify streaming data.
+    """Identifies and analyses remixed tracks from Spotify streaming data.
     
     Extracts remixer names from track titles, aggregates remix statistics,
     and identifies tracks that appear to be remixes but don't contain
@@ -34,7 +34,7 @@ class Remixer:
     """
 
     def __init__(self) -> None:
-        """Initialize remixer analyzer with empty state."""
+        """Initialise remixer analyser with empty state."""
         self._remix_matches = None
         self._remix_plays = None
         self._remix_filtered_out = None
@@ -42,21 +42,21 @@ class Remixer:
         self._occ_df = None
         self._remixer_map = None
 
-    def normalize_track_name(self, name: Optional[str]) -> str:
-        """Normalize track name to lowercase without punctuation.
+    def normalise_track_name(self, name: Optional[str]) -> str:
+        """Normalise track name to lowercase without punctuation.
         
-        :param name: Track name to normalize
-        :return: Normalized track name
+        :param name: Track name to normalise
+        :return: Normalised track name
         """
-        return normalize_track_name(name)
+        return normalise_track_name(name)
     
-    def canonicalize_remixer(self, name: str) -> str:
-        """Canonicalize remixer name for consistent grouping.
+    def canonicalise_remixer(self, name: str) -> str:
+        """Canonicalise remixer name for consistent grouping.
         
-        :param name: Remixer name to canonicalize
-        :return: Canonical remixer key
+        :param name: Remixer name to canonicalise
+        :return: Canonical remixer name
         """
-        return canonicalize_remixer(name)
+        return canonicalise_remixer(name)
 
     def remix_plays(self, matches_df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
         """Calculate remix summary statistics per remixer.
@@ -197,7 +197,7 @@ class Remixer:
         :param track_name: Track name to check
         :return: True if track appears to be a remix
         """
-        norm = self.normalize_track_name(track_name)
+        norm = self.normalise_track_name(track_name)
         keyword_match = self._kw_search(norm)
         return keyword_match is not None
 
@@ -213,7 +213,7 @@ class Remixer:
         if not track_name:
             return None
         
-        track_norm_dashes = self._normalize_dashes(track_name)
+        track_norm_dashes = self._normalise_dashes(track_name)
         
         # Try parentheses, then brackets, then dash segments (right-to-left).
         # If a found match yields nothing (e.g. only 'radio edit'), continue
@@ -232,17 +232,17 @@ class Remixer:
         
         return None
     
-    def _normalize_dashes(self, track_name: str) -> str:
-        """Normalize various dash characters to standard hyphen.
+    def _normalise_dashes(self, track_name: str) -> str:
+        """Normalise various dash characters to standard hyphen.
         
-        :param track_name: Track name with potential dash variants
-        :return: Track name with normalized dashes
+        :param track_name: Track name to process
+        :return: Track name with normalised dashes
         """
-        normalized = re.sub(r"[–—−]", "-", track_name)
-        return normalized
+        normalised = re.sub(r"[–—−]", "-", track_name)
+        return normalised
 
     def _match_parens_in(self, track_name: str) -> Optional[str]:
-        """Search parenthesized segments for remixer name.
+        """Search parenthesised segments for remixer name.
         
         :param track_name: Track name to search
         :return: Remixer name or None
@@ -272,7 +272,7 @@ class Remixer:
     def _match_dashes_in(self, track_norm_dashes: str) -> Optional[str]:
         """Search dash-separated segments for remixer name.
         
-        :param track_norm_dashes: Track name with normalized dashes
+        :param track_norm_dashes: Track name with normalised dashes
         :return: Remixer name or None
         """
         parts = self._split_by_dashes(track_norm_dashes)
@@ -299,7 +299,7 @@ class Remixer:
     def _left_before_kw(self, remix_block_norm: str, kw_match: re.Match) -> str:
         """Extract text before remix keyword and clean it.
         
-        :param remix_block_norm: Normalized remix block text
+        :param remix_block_norm: Normalised remix block text
         :param kw_match: Regex match object for keyword
         :return: Cleaned text before keyword
         """
@@ -333,13 +333,13 @@ class Remixer:
         :return: Extracted remixer name or None
         """
         segment = segment_orig.strip()
-        segment_normalized = self.normalize_track_name(segment)
+        segment_normalised = self.normalise_track_name(segment)
         
-        keyword_match = self._kw_search(segment_normalized)
+        keyword_match = self._kw_search(segment_normalised)
         if not keyword_match:
             return None
         
-        left_part = self._left_before_kw(segment_normalized, keyword_match)
+        left_part = self._left_before_kw(segment_normalised, keyword_match)
         left_part = self._strip_trailing_from_norm(left_part)
         left_part = self._remove_featuring_prefix(left_part)
         
@@ -385,7 +385,7 @@ class Remixer:
         return [remixer]
 
     def _clean_part(self, part: str) -> Optional[str]:
-        """Clean and normalize single remixer part.
+        """Clean and normalise single remixer part.
         
         :param part: Remixer part to clean
         :return: Cleaned remixer name or None
@@ -394,10 +394,10 @@ class Remixer:
         if not part:
             return None
         
-        part_normalized = self.normalize_track_name(part)
-        keyword_match = REMIX_KW_RE.search(part_normalized)
+        part_normalised = self.normalise_track_name(part)
+        keyword_match = REMIX_KW_RE.search(part_normalised)
         
-        left_part = self._extract_left_of_keyword(part_normalized, keyword_match)
+        left_part = self._extract_left_of_keyword(part_normalised, keyword_match)
         left_part = self._remove_trailing_parens(left_part)
         left_part = self._remove_trailing_punctuation(left_part)
         left_part = self._strip_trailing_remix_phrases(left_part)
@@ -441,15 +441,15 @@ class Remixer:
         :param part: Remixer part to process
         :return: Occurrence dictionary or None
         """
-        part_clean_normalized = self._clean_part(part)
-        if not part_clean_normalized:
+        part_clean_normalised = self._clean_part(part)
+        if not part_clean_normalised:
             return None
         
-        part_clean = self._preserve_original_case(part, part_clean_normalized)
+        part_clean = self._preserve_original_case(part, part_clean_normalised)
         part_clean = re.sub(r"\s*\($", "", part_clean)
         
-        remixer_key = self.canonicalize_remixer(part_clean)
-        artist_key = self.canonicalize_remixer(artist)
+        remixer_key = self.canonicalise_remixer(part_clean)
+        artist_key = self.canonicalise_remixer(artist)
         
         if remixer_key == artist_key:
             return None
@@ -462,24 +462,24 @@ class Remixer:
         }
         return occurrence
     
-    def _preserve_original_case(self, original: str, normalized: str) -> str:
-        """Map normalized text back to original case.
+    def _preserve_original_case(self, original: str, normalised: str) -> str:
+        """Map normalised text back to original case.
         
-        :param original: Original text with case
-        :param normalized: Normalized lowercase text
-        :return: Text with original case preserved
+        :param original: Original text with mixed case
+        :param normalised: Normalised lowercase text
+        :return: Text with preserved original case
         """
-        start_index = original.lower().find(normalized.lower())
+        start_index = original.lower().find(normalised.lower())
         if start_index == -1:
-            return normalized.title()
+            return normalised.title()
         
-        preserved = original[start_index : start_index + len(normalized)].strip()
+        preserved = original[start_index : start_index + len(normalised)].strip()
         return preserved
 
     def _strip_trailing_from_norm(self, remixer_norm: str) -> str:
         """Remove trailing remix phrases and radio variants.
         
-        :param remixer_norm: Normalized remixer text
+        :param remixer_norm: Normalised remixer text
         :return: Cleaned remixer text
         """
         cleaned = self._strip_trailing_remix_phrases(remixer_norm)
@@ -498,10 +498,10 @@ class Remixer:
         return cleaned
 
     def _map_back_original(self, remix_block_orig: str, remixer_norm: str) -> str:
-        """Map normalized remixer back to original case from source text.
+        """Map normalised remixer back to original case from source text.
         
         :param remix_block_orig: Original remix block text
-        :param remixer_norm: Normalized remixer name
+        :param remixer_norm: Normalised remixer name
         :return: Remixer name with original case
         """
         start_index = remix_block_orig.lower().find(remixer_norm.lower())
@@ -514,11 +514,11 @@ class Remixer:
         return original_case
 
     def _kw_search(self, text: str) -> Optional[re.Match]:
-        """Search for remix keyword in normalized text.
+        """Search for remix keyword in normalised text.
         
         Falls back to detecting 're-' prefixes like 're-shape' or 'reshape'.
         
-        :param text: Normalized text to search
+        :param text: Normalised text to search
         :return: Match object or None
         """
         if not text:
@@ -604,14 +604,14 @@ class Remixer:
         occurrences = self._gather_occurrences(df)
         
         if not occurrences:
-            self._initialize_empty_matches()
+            self._initialise_empty_matches()
             return self._remix_matches
 
-        self._finalize_matches_from_occurrences(occurrences)
+        self._finalise_matches_from_occurrences(occurrences)
         return self._remix_matches
     
-    def _initialize_empty_matches(self) -> None:
-        """Initialize empty match DataFrames when no occurrences found."""
+    def _initialise_empty_matches(self) -> None:
+        """Initialise empty match DataFrames when no occurrences found."""
         self._occ_df = pd.DataFrame()
         match_columns = ["track_name", "artistName", "remixer", "plays"]
         self._remix_matches = pd.DataFrame(columns=match_columns)
@@ -678,7 +678,7 @@ class Remixer:
             return [occurrence]
         return []
 
-    def _finalize_matches_from_occurrences(self, occurrences: list[dict]) -> None:
+    def _finalise_matches_from_occurrences(self, occurrences: list[dict]) -> None:
         """Convert occurrences to final matches DataFrame.
         
         :param occurrences: List of occurrence dictionaries

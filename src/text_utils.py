@@ -4,21 +4,21 @@ from typing import Optional
 from src.constants import SINGLE_ARTIST_EXCEPTIONS
 
 def unicode_map(text: str) -> str:
-    """Normalize unicode characters to standard forms.
+    """Normalise unicode characters to standard forms.
         
-    :param text: Text to normalize
-    :return: Text with normalized unicode characters
+    :param text: Text to normalise
+    :return: Text with normalised unicode characters
     """
-    normalized = unicodedata.normalize("NFKD", text)
-    normalized = _replace_quote_variants(normalized)
-    normalized = _replace_double_quotes(normalized)
-    return normalized
+    normalised = unicodedata.normalize("NFKD", text)
+    normalised = _replace_quote_variants(normalised)
+    normalised = _replace_double_quotes(normalised)
+    return normalised
 
 def _replace_quote_variants(text: str) -> str:
     """Replace various single and double quote unicode variants.
     
     :param text: Text with potential quote variants
-    :return: Text with normalized quotes
+    :return: Text with normalised quotes
     """
     text = text.replace("\u2019", "'").replace("\u2018", "'")
     text = text.replace("\u201B", "'")
@@ -29,7 +29,7 @@ def _replace_double_quotes(text: str) -> str:
     """Replace double single quotes with double quotes.
     
     :param text: Text with potential double single quotes
-    :return: Text with normalized double quotes
+    :return: Text with normalised double quotes
     """
     text = text.replace("''", '"')
     return text
@@ -74,23 +74,23 @@ def apply_single_artist_exceptions(text: str) -> str:
         result = pattern.sub(replacement, result)
     return result
 
-def normalize_track_name(name: Optional[str]) -> str:
-    """Normalize track or remix fragment to simple ASCII lowercased form.
+def normalise_track_name(name: Optional[str]) -> str:
+    """Normalise track or remix fragment to simple ASCII lowercased form.
 
-    :param name: Track name to normalize
-    :return: Normalized track name
+    :param name: Track name to normalise
+    :return: Normalised track name
     """
     if not name:
         return ""
 
-    normalized = unicode_map(name)
-    normalized = apply_single_artist_exceptions(normalized)
-    normalized = apply_special_map(normalized)
-    normalized = _convert_to_ascii_lowercase(normalized)
-    normalized = _collapse_whitespace(normalized)
-    normalized = _normalize_radio_edit_variants(normalized)
+    normalised = unicode_map(name)
+    normalised = apply_single_artist_exceptions(normalised)
+    normalised = apply_special_map(normalised)
+    normalised = _convert_to_ascii_lowercase(normalised)
+    normalised = _collapse_whitespace(normalised)
+    normalised = _normalise_radio_edit_variants(normalised)
     
-    return normalized
+    return normalised
 
 def _convert_to_ascii_lowercase(text: str) -> str:
     """Convert text to ASCII and lowercase.
@@ -106,27 +106,27 @@ def _collapse_whitespace(text: str) -> str:
     """Collapse multiple whitespace characters to single space.
     
     :param text: Text with potential multiple spaces
-    :return: Text with normalized whitespace
+    :return: Text with normalised whitespace
     """
     collapsed = re.sub(r"\s+", " ", text).strip()
     return collapsed
 
-def _normalize_radio_edit_variants(text: str) -> str:
+def _normalise_radio_edit_variants(text: str) -> str:
     """Collapse radio edit and radio-edit variants to just edit.
     
     :param text: Text with potential radio edit variants
-    :return: Text with normalized radio edits
+    :return: Text with normalised radio edits
     """
-    normalized = re.sub(r"\bradio[\s-]?edit\b", "edit", text, flags=re.IGNORECASE)
-    return normalized
+    normalised = re.sub(r"\bradio[\s-]?edit\b", "edit", text, flags=re.IGNORECASE)
+    return normalised
 
 
-def canonicalize_remixer(name: str) -> str:
+def canonicalise_remixer(name: str) -> str:
     """Produce canonical key for grouping remixer names.
 
     Removes diacritics, punctuation and lowercases the string.
     
-    :param name: Remixer name to canonicalize
+    :param name: Remixer name to canonicalise
     :return: Canonical remixer key
     """
     if not name:
@@ -150,19 +150,19 @@ def _remove_non_word_characters(text: str) -> str:
     return cleaned
 
 
-def normalize_remix_delimiters(name: Optional[str]) -> str:
-    """Normalize remix delimiter formats to use parentheses consistently.
+def normalise_remix_delimiters(name: Optional[str]) -> str:
+    """Normalise remix delimiter formats to use parentheses consistently.
     
-    :param name: Track name to normalize
-    :return: Track name with normalized delimiters
+    :param name: Track name to normalise
+    :return: Track name with normalised delimiters
     """
     if not name:
         return ""
     
-    normalized = _convert_brackets_to_parens(name)
-    normalized = _convert_dash_segments_to_parens(normalized)
+    normalised = _convert_brackets_to_parens(name)
+    normalised = _convert_dash_segments_to_parens(normalised)
     
-    return normalized
+    return normalised
 
 def _convert_brackets_to_parens(text: str) -> str:
     """Convert square brackets to parentheses.

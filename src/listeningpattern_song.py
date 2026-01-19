@@ -4,8 +4,8 @@ import numpy as np
 from src.constants import MIN_LISTENS_FOR_PATTERN, MIN_PLAY_MS, MIN_DURATION_OCCURRENCES, MIN_PLAYS_FOR_PERCENTILE
 
 
-class SongListeningPatternAnalyzer:
-    """Analyzes how much of each song is listened to on average.
+class SongListeningPatternAnalyser:
+    """Analyses how much of each song is listened to on average.
     
     For songs with at least MIN_LISTENS_FOR_PATTERN valid listens, calculates what
     percentage of the song was played in each listen. Song length is determined using
@@ -13,7 +13,7 @@ class SongListeningPatternAnalyzer:
     """
     
     def __init__(self, df: pd.DataFrame) -> None:
-        """Initialize analyzer with raw listening data.
+        """Initialise analyser with raw listening data.
         
         :param df: DataFrame with columns artistName, trackName, msPlayed
         """
@@ -23,7 +23,7 @@ class SongListeningPatternAnalyzer:
         self.overall_distribution = None
         self.length_distribution = None
         
-    def analyze(self) -> 'SongListeningPatternAnalyzer':
+    def analyse(self) -> 'SongListeningPatternAnalyser':
         """Calculate all song listening pattern distributions.
         
         :return: Self for method chaining
@@ -491,19 +491,19 @@ class SongListeningPatternAnalyzer:
 def compute_song_listening_patterns(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """Calculate all song listening pattern distributions from raw listening data.
     
-    Analyzes listening patterns for songs with sufficient data (20+ valid plays).
+    Analyses listening patterns for songs with sufficient data (20+ valid plays).
     Creates three output distributions: per-song (5% bins), overall by groups (1% bins),
     and song length by groups and years (10s bins).
     
     :param df: Raw listening DataFrame with columns artistName, trackName, msPlayed, year
     :return: Tuple of (per_song_distribution, overall_distribution, length_distribution)
     """
-    analyzer = SongListeningPatternAnalyzer(df)
-    analyzer.analyze()
+    analyser = SongListeningPatternAnalyser(df)
+    analyser.analyse()
     
     result = (
-        analyzer.per_song_distribution,
-        analyzer.overall_distribution,
-        analyzer.length_distribution
+        analyser.per_song_distribution,
+        analyser.overall_distribution,
+        analyser.length_distribution
     )
     return result

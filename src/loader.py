@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 from src.constants import MIN_PLAY_MS, MAX_PLAY_MS
 from src.column_map import COLUMN_MAP
-from src.text_utils import normalize_remix_delimiters
+from src.text_utils import normalise_remix_delimiters
 
 logger = logging.getLogger(__name__)
 
@@ -16,19 +16,19 @@ CONFIG_FILE = Path("inputs/config.csv")
 class Loader:
     """Loads and processes Spotify streaming history from JSON files.
 
-    Reads JSON files from specified directory, normalizes column names, fixes invalid
-    play durations, normalizes track names for grouping, and prepares filtered datasets.
+    Reads JSON files from specified directory, normalises column names, fixes invalid
+    play durations, normalises track names for grouping, and prepares filtered datasets.
     Artifacts stored on instance attributes.
     
     Attributes after calling load():
       - _raw_records: List of raw JSON records
-      - _df: Final DataFrame after fixes, normalization, and timezone handling
+      - _df: Final DataFrame after fixes, normalisation, and timezone handling
       - _df_filtered: DataFrame filtered by MIN_PLAY_MS
-      - _normalization_changes: Sorted list of unique track names that were normalized
+      - _normalisation_changes: Sorted list of unique track names that were normalised
     """
 
     def __init__(self, data_dir: Path = DATA_DIR) -> None:
-        """Initialize loader with data directory.
+        """Initialise loader with data directory.
         
         :param data_dir: Path to directory containing streaming history JSON files
         """
@@ -37,7 +37,7 @@ class Loader:
         self._df = None
         self._df_filtered = None
         self._config = {}
-        self._normalization_changes = None
+        self._normalisation_changes = None
 
     def load_config(self, config_file: Path = CONFIG_FILE) -> 'Loader':
         """Load analysis configuration from CSV file.
@@ -67,13 +67,13 @@ class Loader:
         logger.info(f"Total records loaded: {len(all_records)}")
 
         df = pd.DataFrame(all_records)
-        df = self._normalize_columns(df)
+        df = self._normalise_columns(df)
         df = self._parse_timestamps(df)
-        df = self._normalize_track_names(df)
+        df = self._normalise_track_names(df)
         
         df = self._fix_invalid_durations(df)
         
-        df = self._normalize_timezone(df)
+        df = self._normalise_timezone(df)
         df = self._add_date_columns(df)
         df_filtered = self._filter_by_minimum_duration(df)
 
@@ -98,11 +98,11 @@ class Loader:
         
         return all_records
     
-    def _normalize_columns(self, df: pd.DataFrame) -> pd.DataFrame:
+    def _normalise_columns(self, df: pd.DataFrame) -> pd.DataFrame:
         """Rename columns and drop rows with missing critical data.
         
         :param df: Raw DataFrame from JSON
-        :return: DataFrame with normalized columns
+        :return: DataFrame with normalised columns
         """
         df = df.rename(columns=COLUMN_MAP)
         df = df.dropna(subset=["artistName", "trackName"])
@@ -117,18 +117,18 @@ class Loader:
         df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
         return df
     
-    def _normalize_track_names(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Normalize remix delimiter formats in trackName column.
+    def _normalise_track_names(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Normalise remix delimiter formats in trackName column.
         
         :param df: DataFrame with trackName column
-        :return: DataFrame with normalized trackName values
+        :return: DataFrame with normalised trackName values
         """
-        original_names = df['trackName'].copy()
-        df['trackName'] = df['trackName'].apply(normalize_remix_delimiters)
+        original_track_names = df['trackName'].copy()
+        df['trackName'] = df['trackName'].apply(normalise_remix_delimiters)
         
-        changed_mask = original_names != df['trackName']
-        changed_tracks = original_names[changed_mask].unique().tolist()
-        self._normalization_changes = sorted(changed_tracks) if changed_tracks else []
+        changed_mask = original_track_names != df['trackName']
+        changed_tracks = original_track_names[changed_mask].unique().tolist()
+        self._normalisation_changes = sorted(changed_tracks) if changed_tracks else []
         
         return df
     
@@ -187,7 +187,7 @@ class Loader:
         df.loc[still_invalid_mask, "msPlayed"] = clipped_values
         return df
     
-    def _normalize_timezone(self, df: pd.DataFrame) -> pd.DataFrame:
+    def _normalise_timezone(self, df: pd.DataFrame) -> pd.DataFrame:
         """Convert timestamps to UTC and remove timezone info for grouping.
         
         :param df: DataFrame with timezone-aware timestamps
