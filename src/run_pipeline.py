@@ -9,6 +9,8 @@ from pathlib import Path
 import sys
 from typing import Optional
 
+import pandas as pd
+
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 from src.time_aggregation import TimeAggregator
@@ -39,24 +41,39 @@ class RunPipeline:
         self._aggregator: Optional[Aggregator] = None
         self._remixer: Optional[Remixer] = None
 
-    def load(self):
+    def load(self) -> pd.DataFrame:
+        """Load streaming history data and configuration.
+        
+        :return: Main DataFrame with all listening data
+        """
         logger.info("Loading streaming history")
-        # Use Loader instance that mutates its internal state
         loader = Loader()
         loader.load_config()
         loader.load()
+        
         self._loader = loader
         self._df = loader._df
         self._df_filtered = loader._df_filtered
         self._raw_records = loader._raw_records
         self._config = loader._config
+        
         return self._df
 
-    def aggregate(self):
+    def aggregate(self) -> None:
+        """Run all aggregation computations.
+        
+        Computes play statistics, time patterns, remix analysis, and song listening patterns.
+        """
+        self._compute_play_aggregations()
+        self._compute_time_aggregations()
+        self._compute_remix_aggregations()
+        self._compute_song_listening_patterns()
+    
+    def _compute_play_aggregations(self) -> None:
+        """Compute play counts and statistics aggregations."""
         logger.info("Running aggregations")
         aggregator = Aggregator(self._df, self._df_filtered).compute_all()
 
-        # Expose convenience aliases to keep older attribute names working
         self._play_summary = aggregator._play_summary
         self._plays_per_song = aggregator._plays_per_song
         self._plays_per_day = aggregator._plays_per_day
@@ -67,31 +84,32 @@ class RunPipeline:
         self._plays_per_artist_day = aggregator._plays_per_artist_day
         self._plays_per_artist_month = aggregator._plays_per_artist_month
         self._plays_per_artist_year = aggregator._plays_per_artist_year
-
-        # Time Aggregation
+    
+    def _compute_time_aggregations(self) -> None:
+        """Compute hourly and daily listening time distributions."""
         logger.info("Computing listening distribution")
         time_aggregator = TimeAggregator(self._df, config=self._config)
         time_aggregator.compute_listeningpattern_hourly()
         time_aggregator.compute_listeningpattern_daily()
+        
         self._time_aggregator = time_aggregator
         self._listeningpattern_hourly = time_aggregator._listeningpattern_hourly
         self._listeningpattern_daily = time_aggregator._listeningpattern_daily
-
-        # Remixer
+    
+    def _compute_remix_aggregations(self) -> None:
+        """Compute remix matches and filtered-out remixes."""
         logger.info("Computing remix aggregations")
         remixer = Remixer()
-        # Compute remix matches and filtered-out remixes from the filtered dataframe
         remixer.compute_matches(self._df_filtered)
         remixer.compute_filtered_out(self._df_filtered)
-        # Apply MIN_PLAYS threshold when computing plays summary
         remixer.compute_plays(min_plays=MIN_PLAYS)
 
-        # Expose convenience aliases
         self._remix_matches = remixer._remix_matches
         self._remix_filtered_out = remixer._remix_filtered_out
         self._remix_plays = remixer._remix_plays
-        
-        # Song listening patterns
+    
+    def _compute_song_listening_patterns(self) -> None:
+        """Compute song listening completion patterns."""
         logger.info("Computing song listening patterns")
         (
             self._song_listening_per_song,
@@ -99,41 +117,76 @@ class RunPipeline:
             self._song_listening_length
         ) = compute_song_listening_patterns(self._df)
 
-    def save_all(self):
+    def save_all(self) -> None:
+        """Save all computed results to CSV files."""
         logger.info("Saving outputs to %s", self._save_dir)
-        save_csv(self._play_summary,"play_summary.csv")
         
-        self._plays_per_song_min = self._plays_per_song[self._plays_per_song["play_count"] >= MIN_PLAYS]
-        save_csv(self._plays_per_song_min,"plays_per_song.csv")
+        self._save_play_aggregations()
+        self._save_time_aggregations()
+        self._save_remix_aggregations()
+        self._save_song_listening_patterns()
+    
+    def _save_play_aggregations(self) -> None:
+        """Save play count and artist aggregations."""
+        save_csv(self._play_summary, "play_summary.csv")
         
-        save_csv(self._plays_per_day,"plays_per_song_day.csv")
-        save_csv(self._plays_per_month,"plays_per_song_month.csv")
-        save_csv(self._plays_per_year,"plays_per_song_year.csv")
+        self._plays_per_song_min = self._filter_by_min_plays(self._plays_per_song)
+        save_csv(self._plays_per_song_min, "plays_per_song.csv")
         
-        # For plays per artist, compute aggregated totals from the filtered songs
-        self._plays_per_artist_min = (
-            self._plays_per_song_min.groupby("artistName")
-            .agg(play_count=("play_count", "sum"))
-            .reset_index()
-            .sort_values("play_count", ascending=False)
-        )
-        save_csv(self._plays_per_artist_min,"plays_per_artist.csv")
+        save_csv(self._plays_per_day, "plays_per_song_day.csv")
+        save_csv(self._plays_per_month, "plays_per_song_month.csv")
+        save_csv(self._plays_per_year, "plays_per_song_year.csv")
         
-        save_csv(self._plays_per_artist_day,"plays_per_artist_day.csv")
-        save_csv(self._plays_per_artist_month,"plays_per_artist_month.csv")
-        save_csv(self._plays_per_artist_year,"plays_per_artist_year.csv")
+        self._plays_per_artist_min = self._aggregate_artist_totals(self._plays_per_song_min)
+        save_csv(self._plays_per_artist_min, "plays_per_artist.csv")
+        
+        save_csv(self._plays_per_artist_day, "plays_per_artist_day.csv")
+        save_csv(self._plays_per_artist_month, "plays_per_artist_month.csv")
+        save_csv(self._plays_per_artist_year, "plays_per_artist_year.csv")
+    
+    def _filter_by_min_plays(self, plays_df: pd.DataFrame) -> pd.DataFrame:
+        """Filter plays DataFrame to only include songs with minimum play count.
+        
+        :param plays_df: DataFrame with play_count column
+        :return: Filtered DataFrame
+        """
+        filtered_df = plays_df[plays_df["play_count"] >= MIN_PLAYS]
+        return filtered_df
+    
+    def _aggregate_artist_totals(self, plays_df: pd.DataFrame) -> pd.DataFrame:
+        """Aggregate play counts per artist from song-level data.
+        
+        :param plays_df: DataFrame with artistName and play_count columns
+        :return: DataFrame with artist totals sorted by play count
+        """
+        artist_aggregated = plays_df.groupby("artistName").agg(
+            play_count=("play_count", "sum")
+        ).reset_index()
+        
+        sorted_artists = artist_aggregated.sort_values("play_count", ascending=False)
+        return sorted_artists
+    
+    def _save_time_aggregations(self) -> None:
+        """Save hourly and daily listening patterns."""
+        save_csv(self._listeningpattern_hourly, "listeningpattern_hourly.csv")
+        save_csv(self._listeningpattern_daily, "listeningpattern_daily.csv")
+    
+    def _save_remix_aggregations(self) -> None:
+        """Save remix analysis results."""
+        save_csv(self._remix_plays, "remix_plays.csv")
+        save_csv(self._remix_filtered_out, "remix_filtered_out.csv")
+    
+    def _save_song_listening_patterns(self) -> None:
+        """Save song listening completion patterns."""
+        save_csv(self._song_listening_per_song, "song_listening_per_song.csv")
+        save_csv(self._song_listening_overall, "song_listening_overall.csv")
+        save_csv(self._song_listening_length, "song_listening_length.csv")
 
-        save_csv(self._listeningpattern_hourly,"listeningpattern_hourly.csv")
-        save_csv(self._listeningpattern_daily,"listeningpattern_daily.csv")
-
-        save_csv(self._remix_plays,"remix_plays.csv")
-        save_csv(self._remix_filtered_out,"remix_filtered_out.csv")
+    def run(self, save: bool = True) -> None:
+        """Execute the full pipeline.
         
-        save_csv(self._song_listening_per_song,"song_listening_per_song.csv")
-        save_csv(self._song_listening_overall,"song_listening_overall.csv")
-        save_csv(self._song_listening_length,"song_listening_length.csv")
-
-    def run(self, save: bool = True):
+        :param save: Whether to save outputs to CSV files
+        """
         logger.info("Starting pipeline run")
         self.load()
         self.aggregate()
@@ -142,7 +195,8 @@ class RunPipeline:
         logger.info("Pipeline run complete")
 
 
-def main():
+def main() -> None:
+    """Main entry point for running the Spotify data pipeline."""
     pipeline = RunPipeline()
     pipeline.run(save=True)
 
