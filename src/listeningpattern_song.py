@@ -327,7 +327,7 @@ class SongListeningPatternAnalyzer:
         return rows
     
     def _calculate_length_distribution(self) -> None:
-        """Calculate distribution of song lengths aggregated by song groups using 10s bins."""
+        """Calculate distribution of song lengths aggregated by song groups and by year using 10s bins."""
         if self.song_stats is None or len(self.song_stats) == 0:
             self.length_distribution = pd.DataFrame()
             return
@@ -337,6 +337,11 @@ class SongListeningPatternAnalyzer:
         groups = self._create_length_groups(top_songs)
         
         rows = self._build_length_distribution_rows(groups, bins, bin_labels)
+        
+        # Add yearly distribution rows
+        yearly_songs = self._prepare_songs_by_year()
+        yearly_rows = self._build_yearly_length_distribution_rows(yearly_songs, bins, bin_labels)
+        rows.extend(yearly_rows)
         
         self.length_distribution = pd.DataFrame(rows)
         cols = ['group_name', 'total_songs'] + bin_labels
@@ -424,6 +429,63 @@ class SongListeningPatternAnalyzer:
             rows.append(row)
         
         return rows
+    
+    def _prepare_songs_by_year(self) -> pd.DataFrame:
+        """Get songs with their years and lengths.
+        
+        :return: DataFrame with song_id, year, and song_length_seconds columns
+        """
+        df_with_year = self.df.merge(
+            self.song_stats[['artistName', 'trackName', 'song_length_ms', 'song_id']],
+            on=['artistName', 'trackName'],
+            how='inner'
+        )
+        
+        df_with_year['song_length_seconds'] = df_with_year['song_length_ms'] / 1000
+        
+        yearly_songs = df_with_year[['song_id', 'year', 'song_length_seconds']].drop_duplicates()
+        
+        return yearly_songs
+    
+    def _build_yearly_length_distribution_rows(self, yearly_songs: pd.DataFrame, bins: list, bin_labels: list[str]) -> list[dict]:
+        """Build distribution row for each year with song count per length bin.
+        
+        :param yearly_songs: DataFrame with song_id, year, and song_length_seconds columns
+        :param bins: List of bin edges
+        :param bin_labels: List of bin label strings
+        :return: List of row dictionaries
+        """
+        rows = []
+        
+        for year in sorted(yearly_songs['year'].unique()):
+            year_data = yearly_songs[yearly_songs['year'] == year].copy()
+            
+            if len(year_data) == 0:
+                continue
+            
+            year_data['bin'] = pd.cut(
+                year_data['song_length_seconds'],
+                bins=bins,
+                labels=bin_labels,
+                include_lowest=True
+            )
+            
+            bin_value_counts = year_data['bin'].value_counts()
+            bin_counts = bin_value_counts.reindex(bin_labels, fill_value=0)
+            
+            total_songs = len(year_data)
+            
+            row = {
+                'group_name': str(int(year)),
+                'total_songs': total_songs,
+            }
+            
+            for label in bin_labels:
+                row[label] = bin_counts[label]
+            
+            rows.append(row)
+        
+        return rows
 
 
 def compute_song_listening_patterns(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
@@ -431,9 +493,9 @@ def compute_song_listening_patterns(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.
     
     Analyzes listening patterns for songs with sufficient data (20+ valid plays).
     Creates three output distributions: per-song (5% bins), overall by groups (1% bins),
-    and song length by groups (10s bins).
+    and song length by groups and years (10s bins).
     
-    :param df: Raw listening DataFrame with columns artistName, trackName, msPlayed
+    :param df: Raw listening DataFrame with columns artistName, trackName, msPlayed, year
     :return: Tuple of (per_song_distribution, overall_distribution, length_distribution)
     """
     analyzer = SongListeningPatternAnalyzer(df)
