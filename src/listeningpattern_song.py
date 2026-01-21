@@ -327,24 +327,24 @@ class SongListeningPatternAnalyser:
         return rows
     
     def _calculate_length_distribution(self) -> None:
-        """Calculate distribution of song lengths aggregated by song groups and by year using 10s bins."""
+        """Calculate distribution of plays by song length aggregated by groups and by year using 10s bins."""
         if self.song_stats is None or len(self.song_stats) == 0:
             self.length_distribution = pd.DataFrame()
             return
         
         top_songs = self._prepare_songs_with_length_in_seconds()
         bins, bin_labels = self._create_length_bins()
+        plays_with_length = self._prepare_songs_by_year()
         groups = self._create_length_groups(top_songs)
         
-        rows = self._build_length_distribution_rows(groups, bins, bin_labels)
+        rows = self._build_length_distribution_rows(groups, bins, bin_labels, plays_with_length)
         
         # Add yearly distribution rows
-        yearly_songs = self._prepare_songs_by_year()
-        yearly_rows = self._build_yearly_length_distribution_rows(yearly_songs, bins, bin_labels)
+        yearly_rows = self._build_yearly_length_distribution_rows(plays_with_length, bins, bin_labels)
         rows.extend(yearly_rows)
         
         self.length_distribution = pd.DataFrame(rows)
-        cols = ['group_name', 'total_songs'] + bin_labels
+        cols = ['group_name', 'total_plays'] + bin_labels
         self.length_distribution = self.length_distribution[cols]
     
     def _prepare_songs_with_length_in_seconds(self) -> pd.DataFrame:
@@ -393,12 +393,13 @@ class SongListeningPatternAnalyser:
         ]
         return groups
     
-    def _build_length_distribution_rows(self, groups: list[tuple[str, pd.DataFrame]], bins: list, bin_labels: list[str]) -> list[dict]:
-        """Build distribution row for each group with song count per length bin.
+    def _build_length_distribution_rows(self, groups: list[tuple[str, pd.DataFrame]], bins: list, bin_labels: list[str], plays_with_length: pd.DataFrame) -> list[dict]:
+        """Build distribution row for each group with play count per length bin.
         
-        :param groups: List of (group_name, group_dataframe) tuples
+        :param groups: List of (group_name, group_dataframe) tuples with song_id
         :param bins: List of bin edges
         :param bin_labels: List of bin label strings
+        :param plays_with_length: DataFrame with all plays and song_length_seconds
         :return: List of row dictionaries
         """
         rows = []
@@ -406,21 +407,24 @@ class SongListeningPatternAnalyser:
             if len(group_df) == 0:
                 continue
             
-            group_df['bin'] = pd.cut(
-                group_df['song_length_seconds'],
+            # Filter plays to only those in this group
+            group_plays = plays_with_length[plays_with_length['song_id'].isin(group_df['song_id'])].copy()
+            
+            group_plays['bin'] = pd.cut(
+                group_plays['song_length_seconds'],
                 bins=bins,
                 labels=bin_labels,
                 include_lowest=True
             )
             
-            bin_value_counts = group_df['bin'].value_counts()
+            bin_value_counts = group_plays['bin'].value_counts()
             bin_counts = bin_value_counts.reindex(bin_labels, fill_value=0)
             
-            total_songs = len(group_df)
+            total_plays = len(group_plays)
             
             row = {
                 'group_name': group_name,
-                'total_songs': total_songs,
+                'total_plays': total_plays,
             }
             
             for label in bin_labels:
@@ -431,9 +435,9 @@ class SongListeningPatternAnalyser:
         return rows
     
     def _prepare_songs_by_year(self) -> pd.DataFrame:
-        """Get songs with their years and lengths.
+        """Get all plays with their years and song lengths.
         
-        :return: DataFrame with song_id, year, and song_length_seconds columns
+        :return: DataFrame with song_id, year, and song_length_seconds columns for each play
         """
         df_with_year = self.df.merge(
             self.song_stats[['artistName', 'trackName', 'song_length_ms', 'song_id']],
@@ -443,22 +447,20 @@ class SongListeningPatternAnalyser:
         
         df_with_year['song_length_seconds'] = df_with_year['song_length_ms'] / 1000
         
-        yearly_songs = df_with_year[['song_id', 'year', 'song_length_seconds']].drop_duplicates()
-        
-        return yearly_songs
+        return df_with_year[['song_id', 'year', 'song_length_seconds']]
     
-    def _build_yearly_length_distribution_rows(self, yearly_songs: pd.DataFrame, bins: list, bin_labels: list[str]) -> list[dict]:
-        """Build distribution row for each year with song count per length bin.
+    def _build_yearly_length_distribution_rows(self, yearly_plays: pd.DataFrame, bins: list, bin_labels: list[str]) -> list[dict]:
+        """Build distribution row for each year with play count per length bin.
         
-        :param yearly_songs: DataFrame with song_id, year, and song_length_seconds columns
+        :param yearly_plays: DataFrame with song_id, year, and song_length_seconds columns for each play
         :param bins: List of bin edges
         :param bin_labels: List of bin label strings
         :return: List of row dictionaries
         """
         rows = []
         
-        for year in sorted(yearly_songs['year'].unique()):
-            year_data = yearly_songs[yearly_songs['year'] == year].copy()
+        for year in sorted(yearly_plays['year'].unique()):
+            year_data = yearly_plays[yearly_plays['year'] == year].copy()
             
             if len(year_data) == 0:
                 continue
@@ -473,11 +475,11 @@ class SongListeningPatternAnalyser:
             bin_value_counts = year_data['bin'].value_counts()
             bin_counts = bin_value_counts.reindex(bin_labels, fill_value=0)
             
-            total_songs = len(year_data)
+            total_plays = len(year_data)
             
             row = {
                 'group_name': str(int(year)),
-                'total_songs': total_songs,
+                'total_plays': total_plays,
             }
             
             for label in bin_labels:
