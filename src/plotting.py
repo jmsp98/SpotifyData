@@ -16,6 +16,8 @@ from datetime import datetime
 class GenericPlotter:
     """Base class with common utility methods for all plotters."""
     
+    MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    
     def _find_target(self, target: Path) -> Optional[Path]:
         """Find target file in workspace by searching current directory and parents.
         
@@ -30,6 +32,14 @@ class GenericPlotter:
                 return cand
         matches = list(Path.cwd().glob("**/" + target.name))
         return matches[0] if matches else None
+    
+    def _get_month_name(self, month_num: int) -> str:
+        """Get abbreviated month name from month number (1-12).
+        
+        :param month_num: Month number (1=January, 12=December)
+        :return: Abbreviated month name
+        """
+        return self.MONTH_NAMES[month_num - 1]
 
 
 class ListeningPatternPlotter(GenericPlotter):
@@ -740,6 +750,175 @@ class HeatmapPlotter(GenericPlotter):
             title = f"Mode {self.mode}"
         
         ax.set_title(title, fontsize=12, pad=15)
+        
+        plt.tight_layout()
+        plt.show()
+
+
+class CalendarPlotter(GenericPlotter):
+    """Plot daily listening hours as a calendar heatmap with months as rows and days (1-31) as columns."""
+    
+    DEFAULT_DATA_PATH: Path = Path("data/processed/listeningpattern_daily.csv")
+    
+    def __init__(self, start_year: Optional[int] = None, end_year: Optional[int] = None, 
+                 data_path: Optional[Path] = None) -> None:
+        """Initialise the CalendarPlotter.
+        
+        :param start_year: Starting year for display (None = use earliest available)
+        :param end_year: Ending year for display (None = use latest available)
+        :param data_path: Path to daily listening data, uses DEFAULT_DATA_PATH if None
+        """
+        self.start_year = start_year
+        self.end_year = end_year
+        self.data_path = data_path or self.DEFAULT_DATA_PATH
+        self.df: Optional[pd.DataFrame] = None
+        self.calendar_pivot: Optional[pd.DataFrame] = None
+        
+    def _load_data(self) -> None:
+        """Load daily listening data and prepare year-month and day columns."""
+        self.df = pd.read_csv(self._find_target(self.data_path))
+        self.df['date'] = pd.to_datetime(self.df['date'])
+        
+        # Extract year-month and day of month
+        self.df['year_month'] = self.df['date'].dt.to_period('M').astype(str)
+        self.df['day_of_month'] = self.df['date'].dt.day
+        self.df['year'] = self.df['date'].dt.year
+        
+    def _filter_years(self) -> None:
+        """Filter data to requested year range, using available data bounds."""
+        available_min_year = self.df['year'].min()
+        available_max_year = self.df['year'].max()
+        
+        # Use available data if requested years are outside range
+        filter_start = max(self.start_year, available_min_year) if self.start_year else available_min_year
+        filter_end = min(self.end_year, available_max_year) if self.end_year else available_max_year
+        
+        self.df = self.df[(self.df['year'] >= filter_start) & (self.df['year'] <= filter_end)]
+        
+    def _create_pivot_table(self) -> None:
+        """Create pivot table with months as rows and days (1-31) as columns."""
+        self.calendar_pivot = self.df.pivot_table(
+            index='year_month',
+            columns='day_of_month',
+            values='hours_listened',
+            aggfunc='sum',
+            fill_value=np.nan
+        )
+        
+        # Ensure all 31 days are present as columns
+        for day in range(1, 32):
+            if day not in self.calendar_pivot.columns:
+                self.calendar_pivot[day] = np.nan
+        
+        # Sort columns to ensure days are in order 1-31
+        self.calendar_pivot = self.calendar_pivot[sorted(self.calendar_pivot.columns)]
+    
+    def _get_month_labels(self) -> tuple[list[str], list[int]]:
+        """Generate month labels for y-axis and identify year boundaries.
+        
+        :return: Tuple of (month labels, year boundary indices)
+        """
+        month_labels = []
+        year_boundaries = []
+        
+        for i, ym in enumerate(self.calendar_pivot.index):
+            year, month = ym.split('-')
+            month_name = self._get_month_name(int(month))
+            
+            if month == '01':
+                month_labels.append(f'{month_name} {year}')
+                if i > 0:  # Don't add line before first year
+                    year_boundaries.append(i)
+            else:
+                month_labels.append(month_name)
+        
+        return month_labels, year_boundaries
+    
+    def _setup_heatmap(self, ax: plt.Axes) -> None:
+        """Create the heatmap on the provided axes.
+        
+        :param ax: Matplotlib axes to plot on
+        """
+        import seaborn as sns
+        
+        # Create colormap from white to red
+        cmap = sns.color_palette("Reds", as_cmap=True)
+        
+        sns.heatmap(
+            self.calendar_pivot,
+            cmap=cmap,
+            cbar=False,
+            linewidths=0,
+            ax=ax,
+            vmin=0,
+            vmax=self.calendar_pivot.max().max(),
+            fmt='.1f',
+            mask=self.calendar_pivot.isna(),
+            annot=False
+        )
+        
+        # Add grey background for NaN values
+        ax.set_facecolor('#e0e0e0')
+    
+    def _format_axes(self, ax: plt.Axes, month_labels: list[str], title: str) -> None:
+        """Format axes labels, ticks, and title.
+        
+        :param ax: Matplotlib axes to format
+        :param month_labels: List of month labels for y-axis
+        :param title: Plot title
+        """
+        ax.set_title(title, fontsize=16, fontweight='bold', pad=20)
+        ax.set_xlabel('')
+        ax.set_ylabel('')
+        
+        # X-axis: days 1-31 at top
+        ax.set_xticklabels(range(1, 32), rotation=0)
+        ax.xaxis.tick_top()
+        ax.xaxis.set_label_position('top')
+        
+        # Y-axis: month labels
+        ax.set_yticklabels(month_labels, rotation=0, fontsize=9)
+    
+    def _add_grid_lines(self, ax: plt.Axes, year_boundaries: list[int]) -> None:
+        """Add horizontal grid lines for months and year separators.
+        
+        :param ax: Matplotlib axes to add lines to
+        :param year_boundaries: List of indices where years change
+        """
+        n_months = len(self.calendar_pivot)
+        
+        # Add light grey dotted horizontal lines for each month
+        for i in range(1, n_months):
+            ax.axhline(y=i, color='lightgrey', linewidth=2, linestyle=':', alpha=0.5)
+        
+        # Add black horizontal lines separating years (on top of month lines)
+        for boundary in year_boundaries:
+            ax.axhline(y=boundary, color='black', linewidth=2, linestyle='-')
+        
+    def plot(self, figsize: Optional[tuple[int, int]] = None, title: str = "Daily Listening Calendar Heatmap") -> None:
+        """Create and display the calendar heatmap visualisation.
+        
+        :param figsize: Figure size as (width, height) in inches, auto-calculated if None
+        :param title: Title for the plot
+        """
+        self._load_data()
+        self._filter_years()
+        self._create_pivot_table()
+        
+        # Calculate figure size based on number of months
+        n_months = len(self.calendar_pivot)
+        if figsize is None:
+            fig_height = max(12, n_months * 0.3)
+            figsize = (18, fig_height)
+        
+        # Create figure and plot
+        fig, ax = plt.subplots(figsize=figsize)
+        
+        month_labels, year_boundaries = self._get_month_labels()
+        
+        self._setup_heatmap(ax)
+        self._format_axes(ax, month_labels, title)
+        self._add_grid_lines(ax, year_boundaries)
         
         plt.tight_layout()
         plt.show()
