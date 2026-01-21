@@ -4,6 +4,7 @@ Provides plotters for:
 - Daily and weekly listening patterns with comparison views
 - Top N songs/artists with stacked bar charts
 - Heatmaps showing listening intensity over time
+- Calendar heatmaps showing daily listening by month
 """
 from pathlib import Path
 from typing import Optional
@@ -40,6 +41,30 @@ class GenericPlotter:
         :return: Abbreviated month name
         """
         return self.MONTH_NAMES[month_num - 1]
+    
+    def _filter_years_with_bounds(self, df: pd.DataFrame, start_year: Optional[int], 
+                                   end_year: Optional[int]) -> tuple[pd.DataFrame, int, int]:
+        """Filter DataFrame to year range, using available data bounds when requested years are out of range.
+        
+        :param df: DataFrame with 'year' column
+        :param start_year: Requested start year (None = use earliest available)
+        :param end_year: Requested end year (None = use latest available)
+        :return: Tuple of (filtered DataFrame, actual start year used, actual end year used)
+        """
+        if len(df) == 0:
+            raise ValueError("No data found")
+        
+        available_min_year = df['year'].min()
+        available_max_year = df['year'].max()
+        
+        # Use available data if requested years are outside range
+        filter_start_year = max(start_year, available_min_year) if start_year else available_min_year
+        filter_end_year = min(end_year, available_max_year) if end_year else available_max_year
+        
+        # Filter to year range
+        df_filtered = df[(df['year'] >= filter_start_year) & (df['year'] <= filter_end_year)]
+        
+        return df_filtered, filter_start_year, filter_end_year
 
 
 class ListeningPatternPlotter(GenericPlotter):
@@ -756,54 +781,171 @@ class HeatmapPlotter(GenericPlotter):
 
 
 class CalendarPlotter(GenericPlotter):
-    """Plot daily listening hours as a calendar heatmap with months as rows and days (1-31) as columns."""
+    """Plot daily listening hours/plays as a calendar heatmap with months as rows and days (1-31) as columns.
     
-    DEFAULT_DATA_PATH: Path = Path("data/processed/listeningpattern_daily.csv")
+    Supports three metrics:
+    - 'total': Total listening hours per day across all music
+    - 'artist': Plays per day for a specific artist (case-insensitive matching)
+    - 'song': Plays per day for a specific song (case-insensitive matching, format: 'Song Name - Artist Name')
     
-    def __init__(self, start_year: Optional[int] = None, end_year: Optional[int] = None, 
+    The calendar displays months as rows (e.g., 'Jan 2020', 'Feb', ...) and days 1-31 as columns.
+    Grey cells indicate invalid dates (e.g., Feb 30), white cells indicate 0 plays/hours, and a red
+    gradient indicates increasing values. For artist/song metrics, the complete date range is shown
+    even for months without plays (filled with 0).
+    """
+    
+    DEFAULT_TOTAL_DATA_PATH: Path = Path("data/processed/listeningpattern_daily.csv")
+    DEFAULT_ARTIST_DATA_PATH: Path = Path("data/processed/plays_per_artist_day.csv")
+    DEFAULT_SONG_DATA_PATH: Path = Path("data/processed/plays_per_song_day.csv")
+    
+    def __init__(self, metric: str = "total", name: Optional[str] = None, 
+                 start_year: Optional[int] = None, end_year: Optional[int] = None, 
                  data_path: Optional[Path] = None) -> None:
         """Initialise the CalendarPlotter.
         
+        :param metric: Type of metric to plot ('total', 'artist', or 'song')
+        :param name: Artist name or 'Song Name - Artist Name' to filter by (required if metric='artist' or 'song', ignored if metric='total')
         :param start_year: Starting year for display (None = use earliest available)
         :param end_year: Ending year for display (None = use latest available)
-        :param data_path: Path to daily listening data, uses DEFAULT_DATA_PATH if None
+        :param data_path: Path to data file, uses default based on metric if None
         """
-        self.start_year = start_year
-        self.end_year = end_year
-        self.data_path = data_path or self.DEFAULT_DATA_PATH
+        if metric not in ["total", "artist", "song"]:
+            raise ValueError("metric must be 'total', 'artist', or 'song'")
+        if metric in ["artist", "song"] and not name:
+            raise ValueError(f"name is required when metric='{metric}'")
+        
+        self.metric: str = metric
+        self.name: Optional[str] = name
+        self.start_year: Optional[int] = start_year
+        self.end_year: Optional[int] = end_year
+        
+        # Set data path based on metric
+        if data_path is None:
+            if metric == "total":
+                self.data_path: Path = self.DEFAULT_TOTAL_DATA_PATH
+            elif metric == "artist":
+                self.data_path: Path = self.DEFAULT_ARTIST_DATA_PATH
+            else:  # song
+                self.data_path: Path = self.DEFAULT_SONG_DATA_PATH
+        else:
+            self.data_path: Path = data_path
+        
         self.df: Optional[pd.DataFrame] = None
         self.calendar_pivot: Optional[pd.DataFrame] = None
+        self.filter_start_year: Optional[int] = None
+        self.filter_end_year: Optional[int] = None
+        self.display_name: Optional[str] = None  # Correctly-cased name from data
         
     def _load_data(self) -> None:
-        """Load daily listening data and prepare year-month and day columns."""
+        """Load daily data from CSV and prepare temporal columns.
+        
+        Creates 'year_month', 'day_of_month', and 'year' columns from 'date' for aggregation.
+        """
         self.df = pd.read_csv(self._find_target(self.data_path))
         self.df['date'] = pd.to_datetime(self.df['date'])
         
-        # Extract year-month and day of month
+        # Extract year-month and day of month for calendar structure
         self.df['year_month'] = self.df['date'].dt.to_period('M').astype(str)
         self.df['day_of_month'] = self.df['date'].dt.day
         self.df['year'] = self.df['date'].dt.year
         
     def _filter_years(self) -> None:
-        """Filter data to requested year range, using available data bounds."""
-        available_min_year = self.df['year'].min()
-        available_max_year = self.df['year'].max()
+        """Filter data to requested year range and optionally by artist/song name.
         
-        # Use available data if requested years are outside range
-        filter_start = max(self.start_year, available_min_year) if self.start_year else available_min_year
-        filter_end = min(self.end_year, available_max_year) if self.end_year else available_max_year
+        Establishes the year range first, then applies artist/song filtering with case-insensitive
+        matching. Stores filter_start_year and filter_end_year as instance variables.
         
-        self.df = self.df[(self.df['year'] >= filter_start) & (self.df['year'] <= filter_end)]
+        :raises ValueError: If no data exists after filtering
+        """
+        # Filter by year range
+        self.df, self.filter_start_year, self.filter_end_year = self._filter_years_with_bounds(
+            self.df, self.start_year, self.end_year
+        )
+        
+        # For artist/song, filter by name after establishing the date range (case insensitive)
+        if self.metric == "artist":
+            self.df = self.df[self.df['artistName'].str.lower() == self.name.lower()].copy()
+            # Store correctly-cased name from data for display
+            if len(self.df) > 0:
+                self.display_name = self.df['artistName'].iloc[0]
+        elif self.metric == "song":
+            # Create combined identifier: "Song Name - Artist Name"
+            self.df['song_identifier'] = self.df['trackName'] + ' - ' + self.df['artistName']
+            self.df = self.df[self.df['song_identifier'].str.lower() == self.name.lower()].copy()
+            # Store correctly-cased name from data for display
+            if len(self.df) > 0:
+                self.display_name = self.df['song_identifier'].iloc[0]
+        
+        # Validate data exists after filtering (for total or artist/song)
+        if len(self.df) == 0:
+            year_range = f"{self.filter_start_year}-{self.filter_end_year}" if self.filter_start_year != self.filter_end_year else str(self.filter_start_year)
+            if self.metric == "artist":
+                raise ValueError(f"No data found for artist '{self.name}' in year range {year_range}")
+            elif self.metric == "song":
+                raise ValueError(f"No data found for song '{self.name}' in year range {year_range}")
+            else:
+                raise ValueError(f"No data found in year range {year_range}")
+    
+    def _get_value_column(self) -> str:
+        """Get the appropriate value column based on metric.
+        
+        :return: Column name for aggregation values
+        """
+        return 'hours_listened' if self.metric == 'total' else 'plays'
         
     def _create_pivot_table(self) -> None:
-        """Create pivot table with months as rows and days (1-31) as columns."""
-        self.calendar_pivot = self.df.pivot_table(
-            index='year_month',
-            columns='day_of_month',
-            values='hours_listened',
-            aggfunc='sum',
-            fill_value=np.nan
-        )
+        """Create pivot table with months as rows and days (1-31) as columns.
+        
+        For 'total' metric: Uses existing dates in data, fills missing day/month combinations with NaN.
+        For 'artist'/'song' metrics: Creates complete date range from min to max date in filtered years,
+        fills missing dates with 0 to show full calendar even for months without plays.
+        
+        Ensures all days 1-31 are present as columns for consistent calendar layout.
+        """
+        value_col = self._get_value_column()
+        
+        if self.metric == 'total':
+            # For total metric, use the existing dates in the data
+            self.calendar_pivot = self.df.pivot_table(
+                index='year_month',
+                columns='day_of_month',
+                values=value_col,
+                aggfunc='sum',
+                fill_value=np.nan
+            )
+        else:
+            # For artist/song, get the actual first and last date from the data
+            # (after year filtering but before artist/song filtering)
+            # We need to reload the data to get the full date range
+            df_full = pd.read_csv(self._find_target(self.data_path))
+            df_full['date'] = pd.to_datetime(df_full['date'])
+            df_full['year'] = df_full['date'].dt.year
+            df_full = df_full[(df_full['year'] >= self.filter_start_year) & (df_full['year'] <= self.filter_end_year)]
+            
+            min_date = df_full['date'].min()
+            max_date = df_full['date'].max()
+            
+            # Create complete date range
+            all_dates = pd.date_range(min_date, max_date, freq='D')
+            complete_df = pd.DataFrame({'date': all_dates})
+            complete_df['year_month'] = complete_df['date'].dt.to_period('M').astype(str)
+            complete_df['day_of_month'] = complete_df['date'].dt.day
+            
+            # Aggregate plays by date first (from filtered artist/song data)
+            plays_by_date = self.df.groupby('date')[value_col].sum().reset_index()
+            
+            # Merge with complete date range, filling missing with 0
+            complete_df = complete_df.merge(plays_by_date, on='date', how='left')
+            complete_df[value_col] = complete_df[value_col].fillna(0)
+            
+            # Create pivot table
+            self.calendar_pivot = complete_df.pivot_table(
+                index='year_month',
+                columns='day_of_month',
+                values=value_col,
+                aggfunc='sum',
+                fill_value=np.nan
+            )
         
         # Ensure all 31 days are present as columns
         for day in range(1, 32):
@@ -835,14 +977,24 @@ class CalendarPlotter(GenericPlotter):
         return month_labels, year_boundaries
     
     def _setup_heatmap(self, ax: plt.Axes) -> None:
-        """Create the heatmap on the provided axes.
+        """Create the calendar heatmap with custom colourmap on the provided axes.
+        
+        Uses a custom colourmap where 0 values are white and positive values use the standard
+        red gradient (light pink to dark red). NaN values (invalid dates like Feb 30) are shown
+        with grey background via axes facecolour.
         
         :param ax: Matplotlib axes to plot on
         """
         import seaborn as sns
+        from matplotlib.colors import ListedColormap
+        import matplotlib.pyplot as plt
         
-        # Create colormap from white to red
-        cmap = sns.color_palette("Reds", as_cmap=True)
+        # Get the original Reds colormap
+        reds_cmap = plt.cm.Reds
+        
+        # Create a custom colormap: white for 0, then original Reds for values > 0
+        colors = ['white'] + [reds_cmap(i) for i in range(1, 256)]
+        cmap = ListedColormap(colors)
         
         sns.heatmap(
             self.calendar_pivot,
@@ -867,12 +1019,12 @@ class CalendarPlotter(GenericPlotter):
         :param month_labels: List of month labels for y-axis
         :param title: Plot title
         """
-        ax.set_title(title, fontsize=16, fontweight='bold', pad=20)
+        ax.set_title(title, fontsize=16, fontweight='bold', pad=30)
         ax.set_xlabel('')
         ax.set_ylabel('')
         
         # X-axis: days 1-31 at top
-        ax.set_xticklabels(range(1, 32), rotation=0)
+        ax.set_xticklabels(range(1, 32), rotation=0, fontsize=8)
         ax.xaxis.tick_top()
         ax.xaxis.set_label_position('top')
         
@@ -889,21 +1041,40 @@ class CalendarPlotter(GenericPlotter):
         
         # Add light grey dotted horizontal lines for each month
         for i in range(1, n_months):
-            ax.axhline(y=i, color='lightgrey', linewidth=2, linestyle=':', alpha=0.5)
+            ax.axhline(y=i, color='lightgrey', linewidth=0.5, linestyle=':', alpha=0.5)
         
         # Add black horizontal lines separating years (on top of month lines)
         for boundary in year_boundaries:
             ax.axhline(y=boundary, color='black', linewidth=2, linestyle='-')
+    
+    def _get_default_title(self) -> str:
+        """Generate default title based on metric and selection.
         
-    def plot(self, figsize: Optional[tuple[int, int]] = None, title: str = "Daily Listening Calendar Heatmap") -> None:
+        For 'total': Generic title about daily listening.
+        For 'artist'/'song': Includes the name and maximum play count in the calendar.
+        
+        :return: Default plot title
+        """
+        if self.metric == "total":
+            return "Daily Listening Calendar Heatmap"
+        else:  # artist or song
+            max_plays = int(self.calendar_pivot.max().max())
+            display_name = self.display_name if self.display_name else self.name
+            return f"Play Calendar (Max Plays = {max_plays})\n{display_name}"
+        
+    def plot(self, figsize: Optional[tuple[int, int]] = None, title: Optional[str] = None) -> None:
         """Create and display the calendar heatmap visualisation.
         
         :param figsize: Figure size as (width, height) in inches, auto-calculated if None
-        :param title: Title for the plot
+        :param title: Title for the plot (None = use default based on metric)
         """
         self._load_data()
         self._filter_years()
         self._create_pivot_table()
+        
+        # Use default title if none provided
+        if title is None:
+            title = self._get_default_title()
         
         # Calculate figure size based on number of months
         n_months = len(self.calendar_pivot)
