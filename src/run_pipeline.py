@@ -72,7 +72,7 @@ class RunPipeline:
     def _compute_play_aggregations(self) -> None:
         """Compute play counts and statistics aggregations."""
         logger.info("Running aggregations")
-        aggregator = Aggregator(self._df, self._df_filtered).compute_all()
+        aggregator = Aggregator(self._df, self._df_filtered, self._config).compute_all()
 
         self._play_summary = aggregator._play_summary
         self._plays_per_song = aggregator._plays_per_song
