@@ -34,8 +34,8 @@ class Loader:
         """
         self._data_dir = data_dir
         self._raw_records = None
-        self._df = None
-        self._df_filtered = None
+        self._all_plays = None
+        self._valid_plays = None
         self._config = {}
         self._normalisation_changes = None
 
@@ -79,8 +79,8 @@ class Loader:
         df_filtered = self._filter_by_minimum_duration(df)
 
         self._raw_records = all_records
-        self._df = df
-        self._df_filtered = df_filtered
+        self._all_plays = df
+        self._valid_plays = df_filtered
 
         return self
     

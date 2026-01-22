@@ -22,15 +22,15 @@ class Aggregator:
       - _plays_per_artist_year: Play counts and time per artist per year
     """
 
-    def __init__(self, df: pd.DataFrame, df_filtered: pd.DataFrame, config: dict = None) -> None:
+    def __init__(self, all_plays: pd.DataFrame, valid_plays: pd.DataFrame, config: dict = None) -> None:
         """Initialise aggregator with full and filtered datasets.
         
-        :param df: Full DataFrame for summary statistics
-        :param df_filtered: Filtered DataFrame for detailed aggregations
+        :param all_plays: Full DataFrame with all plays for summary statistics
+        :param valid_plays: DataFrame with valid plays (≥MIN_PLAY_MS) for detailed aggregations
         :param config: Configuration dictionary with toggle options
         """
-        self._df = df
-        self._df_filtered = df_filtered
+        self._all_plays = all_plays
+        self._valid_plays = valid_plays
         self._config = config or {}
 
         self._play_summary = None
@@ -281,17 +281,17 @@ class Aggregator:
         
         :return: Self for method chaining
         """
-        self._play_summary = self.play_summary(self._df)
+        self._play_summary = self.play_summary(self._all_plays)
 
-        self._plays_per_song = self.plays_per_song(self._df_filtered)
-        self._plays_per_day = self.plays_per_day(self._df_filtered)
-        self._plays_per_month = self.plays_per_month(self._df_filtered)
-        self._plays_per_year = self.plays_per_year(self._df_filtered)
+        self._plays_per_song = self.plays_per_song(self._valid_plays)
+        self._plays_per_day = self.plays_per_day(self._valid_plays)
+        self._plays_per_month = self.plays_per_month(self._valid_plays)
+        self._plays_per_year = self.plays_per_year(self._valid_plays)
 
-        self._plays_per_artist = self.plays_per_artist(self._df_filtered)
-        self._plays_per_artist_day = self.plays_per_artist_day(self._df_filtered)
-        self._plays_per_artist_month = self.plays_per_artist_month(self._df_filtered)
-        self._plays_per_artist_year = self.plays_per_artist_year(self._df_filtered)
+        self._plays_per_artist = self.plays_per_artist(self._valid_plays)
+        self._plays_per_artist_day = self.plays_per_artist_day(self._valid_plays)
+        self._plays_per_artist_month = self.plays_per_artist_month(self._valid_plays)
+        self._plays_per_artist_year = self.plays_per_artist_year(self._valid_plays)
 
         return self
 
@@ -300,6 +300,6 @@ class Aggregator:
         
         :return: DataFrame with play counts per song
         """
-        self._plays_per_song = self.plays_per_song(self._df_filtered)
+        self._plays_per_song = self.plays_per_song(self._valid_plays)
         return self._plays_per_song
 
