@@ -137,7 +137,7 @@ class RunPipeline:
         save_csv(self._plays_per_month, "plays_per_song_month.csv")
         save_csv(self._plays_per_year, "plays_per_song_year.csv")
         
-        self._plays_per_artist_min = self._aggregate_artist_totals(self._plays_per_song_min)
+        self._plays_per_artist_min = self._filter_by_min_plays(self._plays_per_artist)
         save_csv(self._plays_per_artist_min, "plays_per_artist.csv")
         
         save_csv(self._plays_per_artist_day, "plays_per_artist_day.csv")
@@ -152,19 +152,6 @@ class RunPipeline:
         """
         filtered_df = plays_df[plays_df["play_count"] >= MIN_PLAYS]
         return filtered_df
-    
-    def _aggregate_artist_totals(self, plays_df: pd.DataFrame) -> pd.DataFrame:
-        """Aggregate play counts per artist from song-level data.
-        
-        :param plays_df: DataFrame with artistName and play_count columns
-        :return: DataFrame with artist totals sorted by play count
-        """
-        artist_aggregated = plays_df.groupby("artistName").agg(
-            play_count=("play_count", "sum")
-        ).reset_index()
-        
-        sorted_artists = artist_aggregated.sort_values("play_count", ascending=False)
-        return sorted_artists
     
     def _save_time_aggregations(self) -> None:
         """Save hourly and daily listening patterns."""
