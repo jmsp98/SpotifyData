@@ -181,3 +181,78 @@ def _convert_dash_segments_to_parens(text: str) -> str:
     """
     converted = re.sub(r" - (.+)$", r" (\1)", text)
     return converted
+
+
+def extract_featured_artist(track_name: str) -> str:
+    """Extract featured artist name from track name.
+    
+    Handles various featuring formats (case-insensitive):
+    - A (feat. B), A (feat B)
+    - A feat. B, A feat B
+    - A (featuring B), A featuring B
+    
+    Correctly extracts featured artist even when followed by remix info:
+    - A (feat. B) (C Remix) → 'B'
+    - A (C Remix) (feat. B) → 'B'
+    
+    :param track_name: Track name potentially containing featured artist
+    :return: Featured artist name (empty string if none found)
+    """
+    if not track_name:
+        return ""
+    
+    # Pattern 1: (feat. B) or (feat B) - parenthesized with optional period
+    pattern1 = r'\(feat\.?\s+([^)]+)\)'
+    match = re.search(pattern1, track_name, re.IGNORECASE)
+    if match:
+        return match.group(1).strip()
+    
+    # Pattern 2: (featuring B) - parenthesized full word
+    pattern2 = r'\(featuring\s+([^)]+)\)'
+    match = re.search(pattern2, track_name, re.IGNORECASE)
+    if match:
+        return match.group(1).strip()
+    
+    # Pattern 3: feat. B or feat B - non-parenthesized, stops at opening paren or end
+    pattern3 = r'\bfeat\.?\s+([^(]+?)(?:\s*\(|$)'
+    match = re.search(pattern3, track_name, re.IGNORECASE)
+    if match:
+        return match.group(1).strip()
+    
+    # Pattern 4: featuring B - non-parenthesized full word, stops at opening paren or end
+    pattern4 = r'\bfeaturing\s+([^(]+?)(?:\s*\(|$)'
+    match = re.search(pattern4, track_name, re.IGNORECASE)
+    if match:
+        return match.group(1).strip()
+    
+    return ""
+
+
+def split_featured_artists(featured_string: str, known_artists: Optional[set[str]] = None) -> list[str]:
+    """Split featured artist string into individual artist names.
+    
+    If known_artists is provided, checks if the entire featured_string matches
+    a known artist name before splitting (handles bands like "Years and Years").
+    
+    Splits on comma, ampersand, or "and":
+    - "B & C" → ["B", "C"]
+    - "B, C, D" → ["B", "C", "D"]
+    - "B and C" → ["B", "C"]
+    - "Years and Years" → ["Years and Years"] (if in known_artists)
+    
+    :param featured_string: Featured artist string (e.g., from extract_featured_artist)
+    :param known_artists: Optional set of known artist names to check against
+    :return: List of individual artist names (empty list if input is empty)
+    """
+    if not featured_string:
+        return []
+    
+    # If we have known artists and this is a complete match, don't split
+    if known_artists and featured_string in known_artists:
+        return [featured_string]
+    
+    # Split on comma, ampersand, or "and" (with surrounding whitespace)
+    artists = re.split(r',\s*|\s+&\s+|\s+and\s+', featured_string, flags=re.IGNORECASE)
+    
+    # Strip whitespace and filter empty strings
+    return [artist.strip() for artist in artists if artist.strip()]

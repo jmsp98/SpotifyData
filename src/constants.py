@@ -5,6 +5,9 @@ MAX_PLAY_MS = 60 * 60 * 1000  # 1 hour
 # Minimum total plays for a song to be included in filtered aggregations
 MIN_PLAYS = 1
 
+# Default decimal places for numerical outputs
+OUTPUT_DECIMAL_PLACES = 2
+
 # Minimum listens for song listening pattern analysis
 MIN_LISTENS_FOR_PATTERN = 20
 

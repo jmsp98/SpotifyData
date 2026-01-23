@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 from src.constants import MIN_PLAY_MS, MAX_PLAY_MS
 from src.column_map import COLUMN_MAP
-from src.text_utils import normalise_remix_delimiters
+from src.text_utils import normalise_remix_delimiters, extract_featured_artist
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +34,8 @@ class Loader:
         """
         self._data_dir = data_dir
         self._raw_records = None
-        self._df = None
-        self._df_filtered = None
+        self._all_plays = None
+        self._valid_plays = None
         self._config = {}
         self._normalisation_changes = None
 
@@ -70,6 +70,7 @@ class Loader:
         df = self._normalise_columns(df)
         df = self._parse_timestamps(df)
         df = self._normalise_track_names(df)
+        df = self._add_featured_artist(df)
         
         df = self._fix_invalid_durations(df)
         
@@ -78,8 +79,8 @@ class Loader:
         df_filtered = self._filter_by_minimum_duration(df)
 
         self._raw_records = all_records
-        self._df = df
-        self._df_filtered = df_filtered
+        self._all_plays = df
+        self._valid_plays = df_filtered
 
         return self
     
@@ -130,6 +131,15 @@ class Loader:
         changed_tracks = original_track_names[changed_mask].unique().tolist()
         self._normalisation_changes = sorted(changed_tracks) if changed_tracks else []
         
+        return df
+    
+    def _add_featured_artist(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Extract and add featuredArtist column from trackName.
+        
+        :param df: DataFrame with trackName column
+        :return: DataFrame with featuredArtist column added
+        """
+        df['featuredArtist'] = df['trackName'].apply(extract_featured_artist)
         return df
     
     def _fix_invalid_durations(self, df: pd.DataFrame) -> pd.DataFrame:
