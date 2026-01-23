@@ -66,7 +66,10 @@ class RunPipeline:
         """
         self._compute_play_aggregations()
         self._compute_time_aggregations()
-        self._compute_remix_aggregations()
+        
+        if self._config.get('calculate_remix_data', 0):
+            self._compute_remix_aggregations()
+        
         self._compute_song_listening_patterns()
     
     def _compute_play_aggregations(self) -> None:
@@ -123,7 +126,10 @@ class RunPipeline:
         
         self._save_play_aggregations()
         self._save_time_aggregations()
-        self._save_remix_aggregations()
+        
+        if self._config.get('calculate_remix_data', 0):
+            self._save_remix_aggregations()
+        
         self._save_song_listening_patterns()
     
     def _save_play_aggregations(self) -> None:
