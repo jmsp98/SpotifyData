@@ -15,6 +15,7 @@ sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 from src.time_aggregation import TimeAggregator
 from src.loader import Loader
+from src.preprocessor import DataPreprocessor
 from src.aggregations import *
 from src.aggregations import Aggregator
 from src.outputs import save_csv
@@ -51,9 +52,13 @@ class RunPipeline:
         loader.load_config()
         loader.load()
         
+        preprocessor = DataPreprocessor(config=loader._config)
+        preprocessor.process(loader._raw_dataframe)
+        
         self._loader = loader
-        self._all_plays = loader._all_plays
-        self._valid_plays = loader._valid_plays
+        self._preprocessor = preprocessor
+        self._all_plays = preprocessor._all_plays
+        self._valid_plays = preprocessor._valid_plays
         self._raw_records = loader._raw_records
         self._config = loader._config
         
