@@ -20,6 +20,7 @@ class Aggregator:
       - _plays_per_artist_day: Play counts and time per artist per day
       - _plays_per_artist_month: Play counts and time per artist per month
       - _plays_per_artist_year: Play counts and time per artist per year
+      - _artists: List of unique artists (includes featured/remix if toggled)
     """
 
     def __init__(self, all_plays: pd.DataFrame, valid_plays: pd.DataFrame, config: dict = None) -> None:
@@ -43,6 +44,8 @@ class Aggregator:
         self._plays_per_artist_day = None
         self._plays_per_artist_month = None
         self._plays_per_artist_year = None
+        
+        self._artists = None
 
     def play_summary(self, df: pd.DataFrame) -> pd.DataFrame:
         """Calculate overall listening statistics.
@@ -114,11 +117,7 @@ class Aggregator:
         :param df: DataFrame with artistName, featuredArtist, trackName, and msPlayed columns
         :return: DataFrame with artistName, play_count, time_played_mins, and top song columns
         """
-        include_featured = self._config.get('include_featured_artists', 0)
-        df_expanded = self._expand_for_featured_artists(df) if include_featured else df
-        
-        include_remix = self._config.get('include_remix_artists', 0)
-        df_expanded = self._expand_for_remix_artists(df_expanded) if include_remix else df_expanded
+        df_expanded = self._expand_dataframe(df)
         
         aggregated = df_expanded.groupby("artistName").agg(
             play_count=("msPlayed", "size"),
@@ -151,11 +150,7 @@ class Aggregator:
         :param df: DataFrame with artistName, featuredArtist, date, and msPlayed columns
         :return: DataFrame sorted by date then play count descending
         """
-        include_featured = self._config.get('include_featured_artists', 0)
-        df_expanded = self._expand_for_featured_artists(df) if include_featured else df
-        
-        include_remix = self._config.get('include_remix_artists', 0)
-        df_expanded = self._expand_for_remix_artists(df_expanded) if include_remix else df_expanded
+        df_expanded = self._expand_dataframe(df)
         
         aggregated = df_expanded.groupby(["artistName", "date"]).agg(
             plays=("msPlayed", "size"),
@@ -172,11 +167,7 @@ class Aggregator:
         :param df: DataFrame with artistName, featuredArtist, month, and msPlayed columns
         :return: DataFrame sorted by month then play count descending
         """
-        include_featured = self._config.get('include_featured_artists', 0)
-        df_expanded = self._expand_for_featured_artists(df) if include_featured else df
-        
-        include_remix = self._config.get('include_remix_artists', 0)
-        df_expanded = self._expand_for_remix_artists(df_expanded) if include_remix else df_expanded
+        df_expanded = self._expand_dataframe(df)
         
         aggregated = df_expanded.groupby(["artistName", "month"]).agg(
             plays=("msPlayed", "size"),
@@ -193,11 +184,7 @@ class Aggregator:
         :param df: DataFrame with artistName, featuredArtist, year, and msPlayed columns
         :return: DataFrame sorted by year then play count descending
         """
-        include_featured = self._config.get('include_featured_artists', 0)
-        df_expanded = self._expand_for_featured_artists(df) if include_featured else df
-        
-        include_remix = self._config.get('include_remix_artists', 0)
-        df_expanded = self._expand_for_remix_artists(df_expanded) if include_remix else df_expanded
+        df_expanded = self._expand_dataframe(df)
         
         aggregated = df_expanded.groupby(["artistName", "year"]).agg(
             plays=("msPlayed", "size"),
@@ -215,6 +202,20 @@ class Aggregator:
         total_milliseconds = ms_series.sum()
         total_minutes = total_milliseconds / 60000
         return round(total_minutes, OUTPUT_DECIMAL_PLACES)
+    
+    def _expand_dataframe(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Expand DataFrame for featured and remix artists based on config.
+        
+        :param df: DataFrame to potentially expand
+        :return: Expanded DataFrame if features enabled, otherwise original DataFrame
+        """
+        include_featured = self._config.get('include_featured_artists', 0)
+        df_expanded = self._expand_for_featured_artists(df) if include_featured else df
+        
+        include_remix = self._config.get('include_remix_artists', 0)
+        df_expanded = self._expand_for_remix_artists(df_expanded) if include_remix else df_expanded
+        
+        return df_expanded
     
     def _expand_for_featured_artists(self, df: pd.DataFrame) -> pd.DataFrame:
         """Expand DataFrame to include rows for featured artists.
@@ -338,6 +339,10 @@ class Aggregator:
         self._plays_per_artist_day = self.plays_per_artist_day(self._valid_plays)
         self._plays_per_artist_month = self.plays_per_artist_month(self._valid_plays)
         self._plays_per_artist_year = self.plays_per_artist_year(self._valid_plays)
+        
+        # Store unique artists (includes featured/remix if toggled)
+        df_expanded = self._expand_dataframe(self._valid_plays)
+        self._artists = sorted(df_expanded['artistName'].unique().tolist())
 
         return self
 
