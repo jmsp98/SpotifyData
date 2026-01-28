@@ -112,10 +112,10 @@ class Aggregator:
         """Aggregate play counts and listening time per artist.
         
         Includes plays for featured artists by expanding the DataFrame if enabled in config.
-        Also includes top 3 songs for each artist.
+        Also includes top 3 songs for each artist and separate counts by artist role.
         
         :param df: DataFrame with artistName, featuredArtist, trackName, and msPlayed columns
-        :return: DataFrame with artistName, play_count, time_played_mins, and top song columns
+        :return: DataFrame with artistName, play_count, time_played_mins, role-based counts, and top song columns
         """
         df_expanded = self._expand_dataframe(df)
         
@@ -123,6 +123,21 @@ class Aggregator:
             play_count=("msPlayed", "size"),
             time_played_mins=("msPlayed", self._sum_milliseconds_to_minutes),
         ).reset_index()
+        
+        # Aggregate by artist role for separate counts
+        role_counts = df_expanded.groupby(["artistName", "artist_role"]).size().unstack(fill_value=0)
+        role_counts = role_counts.reset_index()
+        
+        # Rename role columns
+        role_column_map = {
+            'main': 'main_artist_plays',
+            'featured': 'featured_artist_plays',
+            'remix': 'remix_artist_plays'
+        }
+        role_counts = role_counts.rename(columns=role_column_map)
+        
+        # Merge role counts into aggregated
+        aggregated = aggregated.merge(role_counts, on="artistName", how="left")
         
         # Add top 3 songs for each artist
         rows = []
@@ -138,6 +153,20 @@ class Aggregator:
             col = f"top{i}_plays"
             if col in result_df.columns:
                 result_df[col] = result_df[col].astype("Int64")
+        
+        # Convert role-based play counts to Int64 and handle column ordering
+        for col in ['main_artist_plays', 'featured_artist_plays', 'remix_artist_plays']:
+            if col in result_df.columns:
+                result_df[col] = result_df[col].astype("Int64")
+        
+        # Only include main_artist_plays if featured or remix columns exist
+        has_featured = 'featured_artist_plays' in result_df.columns
+        has_remix = 'remix_artist_plays' in result_df.columns
+        if not (has_featured or has_remix) and 'main_artist_plays' in result_df.columns:
+            result_df = result_df.drop(columns=['main_artist_plays'])
+        
+        # Reorder columns for readability
+        result_df = self._reorder_artist_columns(result_df)
         
         sorted_df = result_df.sort_values("play_count", ascending=False).reset_index(drop=True)
         return sorted_df
@@ -193,6 +222,29 @@ class Aggregator:
         sorted_aggregated = aggregated.sort_values(["year", "plays"], ascending=[True, False])
         return sorted_aggregated
 
+    def _reorder_artist_columns(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Reorder columns for artist aggregations.
+        
+        Orders columns as: artistName, play_count, role columns, time_played_mins, then top songs.
+        
+        :param df: DataFrame with artist aggregation columns
+        :return: DataFrame with reordered columns
+        """
+        base_cols = ['artistName', 'play_count']
+        role_cols = []
+        if 'main_artist_plays' in df.columns:
+            role_cols.append('main_artist_plays')
+        if 'featured_artist_plays' in df.columns:
+            role_cols.append('featured_artist_plays')
+        if 'remix_artist_plays' in df.columns:
+            role_cols.append('remix_artist_plays')
+        
+        time_cols = ['time_played_mins']
+        top_cols = [col for col in df.columns if col.startswith('top')]
+        
+        ordered_cols = base_cols + role_cols + time_cols + top_cols
+        return df[ordered_cols]
+
     def _sum_milliseconds_to_minutes(self, ms_series: pd.Series) -> float:
         """Convert sum of milliseconds to minutes.
         
@@ -209,6 +261,10 @@ class Aggregator:
         :param df: DataFrame to potentially expand
         :return: Expanded DataFrame if features enabled, otherwise original DataFrame
         """
+        # Mark all original rows as 'main' artist plays
+        df = df.copy()
+        df['artist_role'] = 'main'
+        
         include_featured = self._config.get('include_featured_artists', 0)
         df_expanded = self._expand_for_featured_artists(df) if include_featured else df
         
@@ -236,58 +292,82 @@ class Aggregator:
         # Get set of known artists (all main artists in the data)
         known_artists = set(df['artistName'].unique())
         
-        # Rows to add for featured artists
-        additional_rows = []
+        # Cache for repeated featured artist strings
+        featured_cache = {}
         
-        for idx, row in df.iterrows():
-            if row.get('featuredArtist') and row['featuredArtist']:
-                # Split featured artists, using known_artists to avoid splitting bands
-                featured_list = split_featured_artists(row['featuredArtist'], known_artists)
-                
-                # Create a row for each featured artist
-                for featured in featured_list:
-                    new_row = row.copy()
-                    new_row['artistName'] = featured
-                    # originalArtistName stays the same
-                    additional_rows.append(new_row)
+        def get_featured_artists(featured_str):
+            if pd.isna(featured_str) or not featured_str:
+                return []
+            if featured_str not in featured_cache:
+                featured_cache[featured_str] = split_featured_artists(featured_str, known_artists)
+            return featured_cache[featured_str]
         
-        # Combine original and additional rows
-        if additional_rows:
-            expanded_df = pd.concat([df, pd.DataFrame(additional_rows)], ignore_index=True)
+        # Extract featured artists for all rows
+        df['_featured_list'] = df['featuredArtist'].apply(get_featured_artists)
+        
+        # Filter to rows that have featured artists and explode
+        rows_with_featured = df[df['_featured_list'].apply(len) > 0].copy()
+        
+        if not rows_with_featured.empty:
+            # Explode the featured artist lists into separate rows
+            featured_rows = rows_with_featured.explode('_featured_list')
+            featured_rows['artistName'] = featured_rows['_featured_list']
+            featured_rows['artist_role'] = 'featured'
+            featured_rows = featured_rows.drop(columns=['_featured_list'])
+            
+            # Drop the temporary column from original df
+            df = df.drop(columns=['_featured_list'])
+            
+            # Combine original and featured rows
+            expanded_df = pd.concat([df, featured_rows], ignore_index=True)
         else:
-            expanded_df = df
+            expanded_df = df.drop(columns=['_featured_list'])
         
         return expanded_df
     
     def _expand_for_remix_artists(self, df: pd.DataFrame) -> pd.DataFrame:
         """Expand DataFrame to include rows for remix artists.
         
-        For each row with a remixArtist, creates additional rows where the
-        remix artists are treated as the main artist. This allows plays to
-        be counted for both original and remix artists without duplication.
+        For each row with a remix keyword in the track name, attempts to identify
+        the remix artist by matching against known artists (original + featured).
+        Creates additional rows where remix artists are treated as the main artist.
         
-        :param df: DataFrame with artistName and remixArtist columns
+        :param df: DataFrame with artistName and trackName columns
         :return: Expanded DataFrame with additional rows for remix artists
         """
+        from src.remix import extract_remix_artist
+        
         # Preserve original artist name before expansion
         df = df.copy()
         if 'originalArtistName' not in df.columns:
             df['originalArtistName'] = df['artistName']
         
-        # Rows to add for remix artists
-        additional_rows = []
+        # Get list of known artists and pre-sort with lowercased versions (once)
+        known_artists = df['artistName'].unique().tolist()
+        sorted_artists_with_lower = [(a, a.lower()) for a in sorted(known_artists, key=len, reverse=True)]
         
-        for idx, row in df.iterrows():
-            if row.get('remixArtist') and row['remixArtist']:
-                # Create a row for the remix artist
-                new_row = row.copy()
-                new_row['artistName'] = row['remixArtist']
-                # originalArtistName stays the same
-                additional_rows.append(new_row)
+        # Cache for repeated track names
+        remix_cache = {}
         
-        # Combine original and additional rows
-        if additional_rows:
-            expanded_df = pd.concat([df, pd.DataFrame(additional_rows)], ignore_index=True)
+        def get_remix_artist(track_name):
+            if pd.isna(track_name) or not track_name:
+                return None
+            if track_name not in remix_cache:
+                remix_cache[track_name] = extract_remix_artist(track_name, sorted_artists_with_lower)
+            return remix_cache[track_name]
+        
+        # Vectorized extraction of remix artists
+        df['remixArtist'] = df['trackName'].apply(get_remix_artist)
+        
+        # Filter to rows that have remix artists
+        remix_rows = df[df['remixArtist'].notna()].copy()
+        
+        if not remix_rows.empty:
+            # Create additional rows for remix artists
+            remix_rows['artistName'] = remix_rows['remixArtist']
+            remix_rows['artist_role'] = 'remix'
+            # Combine original and remix rows
+            expanded_df = pd.concat([df, remix_rows], ignore_index=True)
         else:
             expanded_df = df
         

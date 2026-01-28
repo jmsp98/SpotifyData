@@ -180,6 +180,9 @@ REMIX_KEYWORDS = [
     "edition",
 ]
 
+# Word boundary separators for artist name matching
+WORD_SEPARATORS = ' -–—&/'
+
 
 # Known single-artist phrases that contain separators and should NOT be split.
 SINGLE_ARTIST_EXCEPTIONS = {
