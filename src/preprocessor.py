@@ -102,7 +102,24 @@ class DataPreprocessor:
         :param df: DataFrame with trackName column
         :return: DataFrame with remixArtist column added
         """
-        df['remixArtist'] = df['trackName'].apply(extract_remix_artist)
+        from src.remix import extract_remix_artist
+        
+        # Get list of known artists and pre-sort with lowercased versions (once)
+        known_artists = df['artistName'].unique().tolist()
+        sorted_artists_with_lower = [(a, a.lower()) for a in sorted(known_artists, key=len, reverse=True)]
+        
+        # Cache for repeated track names
+        remix_cache = {}
+        
+        def get_remix_artist(track_name):
+            if pd.isna(track_name) or not track_name:
+                return None
+            if track_name not in remix_cache:
+                remix_cache[track_name] = extract_remix_artist(track_name, sorted_artists_with_lower)
+            return remix_cache[track_name]
+        
+        # Vectorized extraction of remix artists
+        df['remixArtist'] = df['trackName'].apply(get_remix_artist)
         return df
     
     def _fix_invalid_durations(self, df: pd.DataFrame) -> pd.DataFrame:

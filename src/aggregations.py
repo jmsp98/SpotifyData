@@ -328,36 +328,16 @@ class Aggregator:
     def _expand_for_remix_artists(self, df: pd.DataFrame) -> pd.DataFrame:
         """Expand DataFrame to include rows for remix artists.
         
-        For each row with a remix keyword in the track name, attempts to identify
-        the remix artist by matching against known artists (original + featured).
-        Creates additional rows where remix artists are treated as the main artist.
+        Uses the pre-computed remixArtist column from preprocessing to create
+        additional rows where remix artists are treated as the main artist.
         
-        :param df: DataFrame with artistName and trackName columns
+        :param df: DataFrame with artistName and remixArtist columns
         :return: Expanded DataFrame with additional rows for remix artists
         """
-        from src.remix import extract_remix_artist
-        
         # Preserve original artist name before expansion
         df = df.copy()
         if 'originalArtistName' not in df.columns:
             df['originalArtistName'] = df['artistName']
-        
-        # Get list of known artists and pre-sort with lowercased versions (once)
-        known_artists = df['artistName'].unique().tolist()
-        sorted_artists_with_lower = [(a, a.lower()) for a in sorted(known_artists, key=len, reverse=True)]
-        
-        # Cache for repeated track names
-        remix_cache = {}
-        
-        def get_remix_artist(track_name):
-            if pd.isna(track_name) or not track_name:
-                return None
-            if track_name not in remix_cache:
-                remix_cache[track_name] = extract_remix_artist(track_name, sorted_artists_with_lower)
-            return remix_cache[track_name]
-        
-        # Vectorized extraction of remix artists
-        df['remixArtist'] = df['trackName'].apply(get_remix_artist)
         
         # Filter to rows that have remix artists
         remix_rows = df[df['remixArtist'].notna()].copy()
