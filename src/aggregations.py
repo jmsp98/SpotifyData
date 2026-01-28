@@ -117,6 +117,9 @@ class Aggregator:
         include_featured = self._config.get('include_featured_artists', 0)
         df_expanded = self._expand_for_featured_artists(df) if include_featured else df
         
+        include_remix = self._config.get('include_remix_artists', 0)
+        df_expanded = self._expand_for_remix_artists(df_expanded) if include_remix else df_expanded
+        
         aggregated = df_expanded.groupby("artistName").agg(
             play_count=("msPlayed", "size"),
             time_played_mins=("msPlayed", self._sum_milliseconds_to_minutes),
@@ -151,6 +154,9 @@ class Aggregator:
         include_featured = self._config.get('include_featured_artists', 0)
         df_expanded = self._expand_for_featured_artists(df) if include_featured else df
         
+        include_remix = self._config.get('include_remix_artists', 0)
+        df_expanded = self._expand_for_remix_artists(df_expanded) if include_remix else df_expanded
+        
         aggregated = df_expanded.groupby(["artistName", "date"]).agg(
             plays=("msPlayed", "size"),
             time_played_mins=("msPlayed", self._sum_milliseconds_to_minutes),
@@ -169,6 +175,9 @@ class Aggregator:
         include_featured = self._config.get('include_featured_artists', 0)
         df_expanded = self._expand_for_featured_artists(df) if include_featured else df
         
+        include_remix = self._config.get('include_remix_artists', 0)
+        df_expanded = self._expand_for_remix_artists(df_expanded) if include_remix else df_expanded
+        
         aggregated = df_expanded.groupby(["artistName", "month"]).agg(
             plays=("msPlayed", "size"),
             time_played_mins=("msPlayed", self._sum_milliseconds_to_minutes),
@@ -186,6 +195,9 @@ class Aggregator:
         """
         include_featured = self._config.get('include_featured_artists', 0)
         df_expanded = self._expand_for_featured_artists(df) if include_featured else df
+        
+        include_remix = self._config.get('include_remix_artists', 0)
+        df_expanded = self._expand_for_remix_artists(df_expanded) if include_remix else df_expanded
         
         aggregated = df_expanded.groupby(["artistName", "year"]).agg(
             plays=("msPlayed", "size"),
@@ -237,6 +249,40 @@ class Aggregator:
                     new_row['artistName'] = featured
                     # originalArtistName stays the same
                     additional_rows.append(new_row)
+        
+        # Combine original and additional rows
+        if additional_rows:
+            expanded_df = pd.concat([df, pd.DataFrame(additional_rows)], ignore_index=True)
+        else:
+            expanded_df = df
+        
+        return expanded_df
+    
+    def _expand_for_remix_artists(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Expand DataFrame to include rows for remix artists.
+        
+        For each row with a remixArtist, creates additional rows where the
+        remix artists are treated as the main artist. This allows plays to
+        be counted for both original and remix artists without duplication.
+        
+        :param df: DataFrame with artistName and remixArtist columns
+        :return: Expanded DataFrame with additional rows for remix artists
+        """
+        # Preserve original artist name before expansion
+        df = df.copy()
+        if 'originalArtistName' not in df.columns:
+            df['originalArtistName'] = df['artistName']
+        
+        # Rows to add for remix artists
+        additional_rows = []
+        
+        for idx, row in df.iterrows():
+            if row.get('remixArtist') and row['remixArtist']:
+                # Create a row for the remix artist
+                new_row = row.copy()
+                new_row['artistName'] = row['remixArtist']
+                # originalArtistName stays the same
+                additional_rows.append(new_row)
         
         # Combine original and additional rows
         if additional_rows:

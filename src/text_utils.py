@@ -3,6 +3,28 @@ import unicodedata
 from typing import Optional
 from src.constants import SINGLE_ARTIST_EXCEPTIONS
 
+
+def extract_remix_artist(track_name: str) -> str:
+    """Extract remix artist name from track title.
+    
+    Returns empty string if track is not a remix, remixer cannot be extracted,
+    or remixer is generic/radio/year.
+    
+    :param track_name: Track name to extract from
+    :return: Remix artist name or empty string
+    """
+    if not track_name:
+        return ""
+    
+    # Import here to avoid circular dependency
+    from src.remix import Remixer
+    
+    remixer = Remixer()
+    remix_artist = remixer.get_remixer(track_name)
+    
+    return remix_artist or ""
+
+
 def unicode_map(text: str) -> str:
     """Normalise unicode characters to standard forms.
         

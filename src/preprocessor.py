@@ -3,7 +3,7 @@ import logging
 import pandas as pd
 from src.constants import MIN_PLAY_MS, MAX_PLAY_MS
 from src.column_map import COLUMN_MAP
-from src.text_utils import normalise_remix_delimiters, extract_featured_artist
+from src.text_utils import normalise_remix_delimiters, extract_featured_artist, extract_remix_artist
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +40,7 @@ class DataPreprocessor:
         df = self._parse_timestamps(df)
         df = self._normalise_track_names(df)
         df = self._add_featured_artist(df)
+        df = self._add_remix_artist(df)
         
         df = self._fix_invalid_durations(df)
         
@@ -93,6 +94,15 @@ class DataPreprocessor:
         :return: DataFrame with featuredArtist column added
         """
         df['featuredArtist'] = df['trackName'].apply(extract_featured_artist)
+        return df
+    
+    def _add_remix_artist(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Extract and add remixArtist column from trackName.
+        
+        :param df: DataFrame with trackName column
+        :return: DataFrame with remixArtist column added
+        """
+        df['remixArtist'] = df['trackName'].apply(extract_remix_artist)
         return df
     
     def _fix_invalid_durations(self, df: pd.DataFrame) -> pd.DataFrame:
