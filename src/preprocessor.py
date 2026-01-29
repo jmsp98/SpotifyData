@@ -85,6 +85,11 @@ class DataPreprocessor:
         # Then remove remastered parentheses (must be done after normalization)
         df['trackName'] = df['trackName'].apply(remove_remaster_parentheses)
         
+        # Store the display version before case normalization
+        df['displayTrackName'] = df['trackName']
+        # Normalize case for grouping
+        df['trackName'] = df['trackName'].str.lower()
+        
         changed_mask = original_track_names != df['trackName']
         changed_tracks = original_track_names[changed_mask].unique().tolist()
         self._normalisation_changes = sorted(changed_tracks) if changed_tracks else []
