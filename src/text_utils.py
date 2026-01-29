@@ -25,6 +25,27 @@ def extract_remix_artist(track_name: str) -> str:
     return remix_artist or ""
 
 
+def remove_remaster_parentheses(track_name: str) -> str:
+    """Remove parentheses or brackets containing remaster/remastered from track names.
+    
+    Example: "Bitter Sweet Symphony (Remastered 2016)" -> "Bitter Sweet Symphony"
+    
+    :param track_name: Original track name
+    :return: Track name with remaster parentheses removed
+    """
+    if not track_name:
+        return track_name
+    
+    # Remove parentheses containing "remaster" or "remastered" (case-insensitive)
+    cleaned = re.sub(r'\s*\([^)]*remaster(?:ed)?[^)]*\)', '', track_name, flags=re.IGNORECASE)
+    # Remove square brackets containing "remaster" or "remastered" too
+    cleaned = re.sub(r'\s*\[[^\]]*remaster(?:ed)?[^\]]*\]', '', cleaned, flags=re.IGNORECASE)
+    # Clean up multiple spaces and strip
+    cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+    
+    return cleaned
+
+
 def unicode_map(text: str) -> str:
     """Normalise unicode characters to standard forms.
         

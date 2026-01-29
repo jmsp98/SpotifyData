@@ -3,7 +3,7 @@ import logging
 import pandas as pd
 from src.constants import MIN_PLAY_MS, MAX_PLAY_MS
 from src.column_map import COLUMN_MAP
-from src.text_utils import normalise_remix_delimiters, extract_featured_artist, extract_remix_artist
+from src.text_utils import normalise_remix_delimiters, extract_featured_artist, extract_remix_artist, remove_remaster_parentheses
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +79,11 @@ class DataPreprocessor:
         :return: DataFrame with normalised trackName values
         """
         original_track_names = df['trackName'].copy()
+        
+        # First normalize remix delimiters (converts dashes to parentheses)
         df['trackName'] = df['trackName'].apply(normalise_remix_delimiters)
+        # Then remove remastered parentheses (must be done after normalization)
+        df['trackName'] = df['trackName'].apply(remove_remaster_parentheses)
         
         changed_mask = original_track_names != df['trackName']
         changed_tracks = original_track_names[changed_mask].unique().tolist()
