@@ -71,6 +71,7 @@ class RunPipeline:
         """
         self._compute_play_aggregations()
         self._compute_time_aggregations()
+        self._build_catalogs()
         
         if self._config.get('calculate_remix_data', 0):
             self._compute_remix_aggregations()
@@ -82,6 +83,7 @@ class RunPipeline:
         logger.info("Running aggregations")
         aggregator = Aggregator(self._all_plays, self._valid_plays, self._config).compute_all()
 
+        self._aggregator = aggregator
         self._play_summary = aggregator._play_summary
         self._plays_per_song = aggregator._plays_per_song
         self._plays_per_day = aggregator._plays_per_day
@@ -92,6 +94,18 @@ class RunPipeline:
         self._plays_per_artist_day = aggregator._plays_per_artist_day
         self._plays_per_artist_month = aggregator._plays_per_artist_month
         self._plays_per_artist_year = aggregator._plays_per_artist_year
+    
+    def _build_catalogs(self) -> None:
+        """Build artist and song catalog entities from aggregations."""
+        from src.catalog import CatalogBuilder
+        
+        # Build artist catalog from aggregated data
+        self._artist_catalog = CatalogBuilder.build_artist_catalog(
+            plays_df=self._aggregator._plays_per_artist,
+            monthly_df=self._aggregator._plays_per_artist_month,
+            yearly_df=self._aggregator._plays_per_artist_year,
+            all_plays_df=self._valid_plays
+        )
     
     def _compute_time_aggregations(self) -> None:
         """Compute hourly and daily listening time distributions."""
