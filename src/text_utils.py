@@ -299,3 +299,64 @@ def split_featured_artists(featured_string: str, known_artists: Optional[set[str
     
     # Strip whitespace and filter empty strings
     return [artist.strip() for artist in artists if artist.strip()]
+
+
+def extract_remix_artist(track_name: str, sorted_artists_with_lower: list[tuple[str, str]]) -> Optional[str]:
+    """Extract remix artist from track name by matching against known artists.
+    
+    Searches for remix keywords inside parentheses, extracts the text to the left
+    of the keyword within those parentheses, and matches against known artists (longest match first).
+    
+    Note: Called after normalise_remix_delimiters has converted brackets [] and dashes to parentheses.
+    
+    Example:
+        "Flowers (Sunship Radio Edit)" with known artists ["Sunship"]
+        -> Returns "Sunship" (keyword "Edit" found in parentheses, "Sunship Radio" to the left)
+    
+    :param track_name: Track name to analyze
+    :param sorted_artists_with_lower: List of (artist, artist_lower) tuples, pre-sorted by length descending
+    :return: Matched remix artist name or None if no match found
+    """
+    from src.constants import REMIX_KEYWORDS, WORD_SEPARATORS
+    
+    if not track_name or not sorted_artists_with_lower:
+        return None
+    
+    # Build regex patterns for remix keywords (lazy load to avoid circular imports)
+    if not hasattr(extract_remix_artist, '_patterns_initialized'):
+        _escaped_keywords = [re.escape(k) for k in sorted(REMIX_KEYWORDS, key=len, reverse=True)]
+        _kw_pattern = "|".join(_escaped_keywords)
+        extract_remix_artist._remix_kw_re = re.compile(rf"(?<!\w)(?:{_kw_pattern})(?![\w-])", re.IGNORECASE)
+        extract_remix_artist._parens_re = re.compile(r'\(([^()]+)\)')
+        extract_remix_artist._patterns_initialized = True
+    
+    # Find all parentheses (brackets already converted to parentheses earlier in pipeline)
+    for match in extract_remix_artist._parens_re.finditer(track_name):
+        inner_text = match.group(1)
+        
+        # Find remix keyword within this parenthesis
+        kw_match = extract_remix_artist._remix_kw_re.search(inner_text)
+        if not kw_match:
+            continue
+        
+        # Get text to the left of the keyword within parentheses
+        remix_prefix = inner_text[:kw_match.start()].strip()
+        if not remix_prefix:
+            continue
+        
+        # Try to match against known artists (longest first)
+        remix_prefix_lower = remix_prefix.lower()
+        for artist, artist_lower in sorted_artists_with_lower:
+            # Check if artist appears in the prefix with proper word boundaries
+            idx = remix_prefix_lower.find(artist_lower)
+            if idx != -1:
+                # Check it's at word boundary (start or preceded by separator)
+                before_ok = idx == 0 or remix_prefix_lower[idx - 1] in WORD_SEPARATORS
+                # Check it's at word boundary (end or followed by separator/space)
+                after_idx = idx + len(artist_lower)
+                after_ok = after_idx >= len(remix_prefix_lower) or remix_prefix_lower[after_idx] in WORD_SEPARATORS
+                
+                if before_ok and after_ok:
+                    return artist
+    
+    return None

@@ -111,8 +111,6 @@ class DataPreprocessor:
         :param df: DataFrame with trackName column
         :return: DataFrame with remixArtist column added
         """
-        from src.remix import extract_remix_artist
-        
         # Get list of known artists and pre-sort with lowercased versions (once)
         known_artists = df['artistName'].unique().tolist()
         sorted_artists_with_lower = [(a, a.lower()) for a in sorted(known_artists, key=len, reverse=True)]
