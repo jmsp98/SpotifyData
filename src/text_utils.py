@@ -53,11 +53,11 @@ def unicode_map(text: str) -> str:
     :return: Text with normalised unicode characters
     """
     normalised = unicodedata.normalize("NFKD", text)
-    normalised = _replace_quote_variants(normalised)
+    normalised = normalise_quotes(normalised)
     normalised = _replace_double_quotes(normalised)
     return normalised
 
-def _replace_quote_variants(text: str) -> str:
+def normalise_quotes(text: str) -> str:
     """Replace various single and double quote unicode variants.
     
     :param text: Text with potential quote variants

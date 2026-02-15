@@ -46,7 +46,6 @@ class Aggregator:
         self._plays_per_artist_year = None
         
         self._artists = None
-        self._display_name_map = None  # Cache for track display names
 
     def play_summary(self, df: pd.DataFrame) -> pd.DataFrame:
         """Calculate overall listening statistics.
@@ -76,7 +75,6 @@ class Aggregator:
         :return: DataFrame with artistName, trackName, and play_count columns
         """
         plays = df.groupby(["artistName", "trackName"]).size().reset_index(name="play_count")
-        plays = self._add_display_track_names(plays, df)
         sorted_plays = plays.sort_values("play_count", ascending=False)
         return sorted_plays
 
@@ -87,7 +85,6 @@ class Aggregator:
         :return: DataFrame sorted by date then play count descending
         """
         plays = df.groupby(["artistName", "trackName", "date"]).size().reset_index(name="plays")
-        plays = self._add_display_track_names(plays, df)
         sorted_plays = plays.sort_values(["date", "plays"], ascending=[True, False])
         return sorted_plays
 
@@ -98,7 +95,6 @@ class Aggregator:
         :return: DataFrame sorted by month then play count descending
         """
         plays = df.groupby(["artistName", "trackName", "month"]).size().reset_index(name="plays")
-        plays = self._add_display_track_names(plays, df)
         sorted_plays = plays.sort_values(["month", "plays"], ascending=[True, False])
         return sorted_plays
 
@@ -109,7 +105,6 @@ class Aggregator:
         :return: DataFrame sorted by year then play count descending
         """
         plays = df.groupby(["artistName", "trackName", "year"]).size().reset_index(name="plays")
-        plays = self._add_display_track_names(plays, df)
         sorted_plays = plays.sort_values(["year", "plays"], ascending=[True, False])
         return sorted_plays
 
@@ -352,27 +347,6 @@ class Aggregator:
         
         return expanded_df
     
-    def _add_display_track_names(self, result_df: pd.DataFrame, source_df: pd.DataFrame) -> pd.DataFrame:
-        """Replace normalized trackName with most common display version.
-        
-        :param result_df: Aggregated DataFrame with lowercase trackName
-        :param source_df: Source DataFrame with displayTrackName column
-        :return: DataFrame with trackName replaced by most common display version
-        """
-        # Build the display name map once and cache it
-        if self._display_name_map is None:
-            self._display_name_map = (
-                source_df.groupby(['artistName', 'trackName'])['displayTrackName']
-                .agg(lambda x: x.value_counts().index[0] if len(x) > 0 else x.iloc[0])
-                .to_dict()
-            )
-        
-        # Map the display names using the cached map
-        result_df['trackName'] = result_df.apply(
-            lambda row: self._display_name_map.get((row['artistName'], row['trackName']), row['trackName']),
-            axis=1
-        )
-        return result_df
     
     def _add_all_top_songs(self, artist_df: pd.DataFrame, plays_df: pd.DataFrame) -> pd.DataFrame:
         """Add top 3 songs columns for all artists efficiently.
@@ -384,23 +358,11 @@ class Aggregator:
         # Determine which artist column to use
         artist_col = "originalArtistName" if "originalArtistName" in plays_df.columns else "artistName"
         
-        # Get display names for all tracks
-        display_map = (
-            plays_df.groupby(['artistName', 'trackName'])['displayTrackName']
-            .agg(lambda x: x.value_counts().index[0] if len(x) > 0 else x.iloc[0])
-        )
-        
         # Count plays per artist-track combination
         track_counts = (
             plays_df.groupby(['artistName', 'trackName', artist_col])
             .size()
             .reset_index(name='plays')
-        )
-        
-        # Add display names
-        track_counts['displayTrackName'] = track_counts.apply(
-            lambda row: display_map.get((row['artistName'], row['trackName']), row['trackName']),
-            axis=1
         )
         
         # Get top 3 songs per artist
@@ -414,7 +376,7 @@ class Aggregator:
         for i in range(1, 4):
             # Get the i-th song for each artist
             rank_songs = top_songs.groupby('artistName').nth(i-1).reset_index()
-            rank_songs[f'top{i}_title'] = rank_songs['displayTrackName'] + ' - ' + rank_songs[artist_col]
+            rank_songs[f'top{i}_title'] = rank_songs['trackName'] + ' - ' + rank_songs[artist_col]
             rank_songs[f'top{i}_plays'] = rank_songs['plays']
             
             # Merge into artist_df

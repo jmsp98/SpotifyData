@@ -3,7 +3,13 @@ import logging
 import pandas as pd
 from src.constants import MIN_PLAY_MS, MAX_PLAY_MS
 from src.column_map import COLUMN_MAP
-from src.text_utils import normalise_remix_delimiters, extract_featured_artist, extract_remix_artist, remove_remaster_parentheses
+from src.text_utils import (
+    normalise_remix_delimiters, 
+    extract_featured_artist, 
+    extract_remix_artist, 
+    remove_remaster_parentheses,
+    normalise_quotes
+)
 
 logger = logging.getLogger(__name__)
 
@@ -82,14 +88,23 @@ class DataPreprocessor:
         
         # First normalize remix delimiters (converts dashes to parentheses)
         df['trackName'] = df['trackName'].apply(normalise_remix_delimiters)
+        # Standardize quotes (straight vs curly) and other punctuation
+        df['trackName'] = df['trackName'].apply(normalise_quotes)
         # Then remove remastered parentheses (must be done after normalization)
         df['trackName'] = df['trackName'].apply(remove_remaster_parentheses)
         
-        # Store the display version before case normalization
-        df['displayTrackName'] = df['trackName']
-        # Normalize case for grouping
-        df['trackName'] = df['trackName'].str.lower()
+        # Unify casing: find the most frequent casing for each song and use it for all instances
+        # This prevents "Song A" and "song A" being counted separately
+        df['track_lower'] = df['trackName'].str.lower()
         
+        # Find canonical name (most frequent spelling) for each (artist, lower_track) tuple
+        # Use transform to broadcast the result back to the original index, preserving alignment
+        df['trackName'] = df.groupby(['artistName', 'track_lower'])['trackName'].transform(
+            lambda x: x.mode().iloc[0] if not x.mode().empty else x.iloc[0]
+        )
+        
+        df = df.drop(columns=['track_lower'])
+
         changed_mask = original_track_names != df['trackName']
         changed_tracks = original_track_names[changed_mask].unique().tolist()
         self._normalisation_changes = sorted(changed_tracks) if changed_tracks else []
