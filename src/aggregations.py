@@ -44,8 +44,10 @@ class Aggregator:
         self._plays_per_artist_day = None
         self._plays_per_artist_month = None
         self._plays_per_artist_year = None
+        self._songs_per_artist = None
         
         self._artists = None
+        self._display_name_map = None  # Cache for track display names
 
     def play_summary(self, df: pd.DataFrame) -> pd.DataFrame:
         """Calculate overall listening statistics.
@@ -195,6 +197,7 @@ class Aggregator:
         aggregated = df_expanded.groupby(["artistName", "month"]).agg(
             plays=("msPlayed", "size"),
             time_played_mins=("msPlayed", self._sum_milliseconds_to_minutes),
+            unique_songs=("trackName", "nunique"),
         ).reset_index()
         sorted_aggregated = aggregated.sort_values(["month", "plays"], ascending=[True, False])
         return sorted_aggregated
@@ -212,6 +215,7 @@ class Aggregator:
         aggregated = df_expanded.groupby(["artistName", "year"]).agg(
             plays=("msPlayed", "size"),
             time_played_mins=("msPlayed", self._sum_milliseconds_to_minutes),
+            unique_songs=("trackName", "nunique"),
         ).reset_index()
         sorted_aggregated = aggregated.sort_values(["year", "plays"], ascending=[True, False])
         return sorted_aggregated
@@ -408,6 +412,15 @@ class Aggregator:
         # Store unique artists (includes featured/remix if toggled)
         df_expanded = self._expand_dataframe(self._valid_plays)
         self._artists = sorted(df_expanded['artistName'].unique().tolist())
+        
+        # Calculate full song breakdown per artist (for catalog building)
+        artist_col = "originalArtistName" if "originalArtistName" in df_expanded.columns else "artistName"
+        self._songs_per_artist = (
+            df_expanded.groupby(['artistName', 'trackName', artist_col])
+            .size()
+            .reset_index(name='plays')
+            .sort_values(['artistName', 'plays'], ascending=[True, False])
+        )
 
         return self
 

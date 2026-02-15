@@ -46,8 +46,11 @@ if artist:
         print(f"  Yearly rank progression:")
         for year, rank in rank_prog:
             if rank is not None:
-                print(f"    {year}: #{rank}")
+                stats = artist.yearly_stats.get(int(year))
+                unique = stats.unique_songs if stats else 0
+                print(f"    {year}: #{rank} ({unique} unique songs)")
             else:
+                print(f"    {year}: -")
                 print(f"    {year}: No plays")
 print()
 

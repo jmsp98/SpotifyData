@@ -20,6 +20,25 @@ class PeriodStats:
     def hours(self) -> float:
         """Total listening hours for this period."""
         return self.minutes / 60
+        
+    def to_dict(self) -> dict:
+        """Serialize to dictionary."""
+        return {
+            "plays": self.plays,
+            "minutes": self.minutes,
+            "rank": self.rank,
+            "unique_songs": self.unique_songs
+        }
+        
+    @classmethod
+    def from_dict(cls, data: dict) -> 'PeriodStats':
+        """Deserialize from dictionary."""
+        return cls(
+            plays=data["plays"],
+            minutes=data["minutes"],
+            rank=data.get("rank"),
+            unique_songs=data.get("unique_songs", 0)
+        )
 
 
 @dataclass
@@ -96,6 +115,54 @@ class Artist:
         elif year:
             return self.yearly_stats.get(year, PeriodStats(0, 0)).rank
         return self.overall_rank
+
+    def to_dict(self) -> dict:
+        """Serialize artist to dictionary."""
+        return {
+            "name": self.name,
+            "total_plays": self.total_plays,
+            "total_minutes": self.total_minutes,
+            "main_plays": self.main_plays,
+            "featured_plays": self.featured_plays,
+            "remix_plays": self.remix_plays,
+            "first_play": self.first_play.isoformat() if self.first_play else None,
+            "last_play": self.last_play.isoformat() if self.last_play else None,
+            "days_active": self.days_active,
+            "unique_songs": self.unique_songs,
+            "top_songs": self.top_songs,
+            "overall_rank": self.overall_rank,
+            "monthly_stats": {k: v.to_dict() for k, v in self.monthly_stats.items()},
+            "yearly_stats": {k: v.to_dict() for k, v in self.yearly_stats.items()}
+        }
+        
+    @classmethod
+    def from_dict(cls, data: dict) -> 'Artist':
+        """Deserialize artist from dictionary."""
+        artist = cls(
+            name=data["name"],
+            total_plays=data["total_plays"],
+            total_minutes=data["total_minutes"],
+            main_plays=data.get("main_plays", 0),
+            featured_plays=data.get("featured_plays", 0),
+            remix_plays=data.get("remix_plays", 0),
+            days_active=data.get("days_active", 0),
+            unique_songs=data.get("unique_songs", 0),
+            top_songs=[tuple(x) for x in data.get("top_songs", [])],
+            overall_rank=data.get("overall_rank"),
+            monthly_stats={
+                k: PeriodStats.from_dict(v) for k, v in data.get("monthly_stats", {}).items()
+            },
+            yearly_stats={
+                int(k): PeriodStats.from_dict(v) for k, v in data.get("yearly_stats", {}).items()
+            }
+        )
+        
+        if data.get("first_play"):
+            artist.first_play = date.fromisoformat(data["first_play"])
+        if data.get("last_play"):
+            artist.last_play = date.fromisoformat(data["last_play"])
+            
+        return artist
 
 
 @dataclass
@@ -234,6 +301,35 @@ class ArtistCatalog:
         """Get number of artists in catalog."""
         return len(self._artists)
 
+    def save_json(self, path: str) -> None:
+        """Save catalog to JSON file.
+        
+        :param path: Path to output JSON file
+        """
+        import json
+        with open(path, "w") as f:
+            json.dump(
+                {k: v.to_dict() for k, v in self._artists.items()}, 
+                f, 
+                indent=2
+            )
+            
+    @classmethod
+    def load_json(cls, path: str) -> 'ArtistCatalog':
+        """Load catalog from JSON file.
+        
+        :param path: Path to input JSON file
+        :return: ArtistCatalog instance
+        """
+        import json
+        with open(path, "r") as f:
+            data = json.load(f)
+            
+        artists = {
+            k: Artist.from_dict(v) for k, v in data.items()
+        }
+        return cls(artists)
+
 
 class SongCatalog:
     """Container for all songs with query methods."""
@@ -296,7 +392,8 @@ class CatalogBuilder:
         plays_df: pd.DataFrame,
         monthly_df: pd.DataFrame,
         yearly_df: pd.DataFrame,
-        all_plays_df: pd.DataFrame
+        all_plays_df: pd.DataFrame,
+        songs_df: pd.DataFrame
     ) -> ArtistCatalog:
         """Build complete artist catalog from aggregated data.
         
@@ -304,23 +401,36 @@ class CatalogBuilder:
         :param monthly_df: Monthly plays per artist
         :param yearly_df: Yearly plays per artist
         :param all_plays_df: Raw expanded plays dataframe for temporal calculations
+        :param songs_df: DataFrame with all songs per artist
         :return: ArtistCatalog with all artists
         """
         artists = {}
+        
+        # Group songs by artist for efficient lookup
+        songs_by_artist = songs_df.groupby('artistName')
         
         # Build base artist objects from overall stats
         for _, row in plays_df.iterrows():
             name = row['artistName']
             
-            # Extract top songs (already in the dataframe)
-            top_songs = []
-            for i in range(1, 4):
-                if f'top{i}_title' in row and pd.notna(row[f'top{i}_title']):
-                    title_parts = row[f'top{i}_title'].rsplit(' - ', 1)
-                    track = title_parts[0] if len(title_parts) > 1 else row[f'top{i}_title']
-                    artist_display = title_parts[1] if len(title_parts) > 1 else name
-                    plays = int(row[f'top{i}_plays']) if pd.notna(row[f'top{i}_plays']) else 0
-                    top_songs.append((track, artist_display, plays))
+            # Extract all songs for this artist
+            artist_songs = []
+            if name in songs_by_artist.groups:
+                artist_group = songs_by_artist.get_group(name)
+                # Sort by plays descending
+                artist_group = artist_group.sort_values('plays', ascending=False)
+                
+                for _, song_row in artist_group.iterrows():
+                    track = song_row['trackName']
+                    # Use originalArtistName if available, otherwise just use the artist name
+                    # originalArtistName is only available if remix calculation is enabled and columns exist
+                    if 'originalArtistName' in song_row and pd.notna(song_row['originalArtistName']):
+                        artist_display = song_row['originalArtistName']
+                    else:
+                        artist_display = name
+                        
+                    plays = int(song_row['plays'])
+                    artist_songs.append((track, artist_display, plays))
             
             artist = Artist(
                 name=name,
@@ -329,7 +439,7 @@ class CatalogBuilder:
                 main_plays=int(row.get('main_artist_plays', row['play_count'])),
                 featured_plays=int(row.get('featured_artist_plays', 0)),
                 remix_plays=int(row.get('remix_artist_plays', 0)),
-                top_songs=top_songs
+                top_songs=artist_songs
             )
             artists[name] = artist
         
@@ -394,7 +504,8 @@ class CatalogBuilder:
             period_key = str(row[period_col])
             stats = PeriodStats(
                 plays=int(row['plays']),
-                minutes=float(row['time_played_mins'])
+                minutes=float(row['time_played_mins']),
+                unique_songs=int(row.get('unique_songs', 0))
             )
             
             if period_type == 'month':

@@ -104,7 +104,8 @@ class RunPipeline:
             plays_df=self._aggregator._plays_per_artist,
             monthly_df=self._aggregator._plays_per_artist_month,
             yearly_df=self._aggregator._plays_per_artist_year,
-            all_plays_df=self._valid_plays
+            all_plays_df=self._valid_plays,
+            songs_df=self._aggregator._songs_per_artist
         )
     
     def _compute_time_aggregations(self) -> None:
@@ -139,6 +140,13 @@ class RunPipeline:
             self._song_listening_length
         ) = compute_song_listening_patterns(self._all_plays)
 
+    def _save_artist_catalog(self) -> None:
+        """Save artist catalog to JSON."""
+        if hasattr(self, '_artist_catalog') and self._artist_catalog:
+            catalog_path = self._save_dir / "artist_catalog.json"
+            logger.info("Saving artist catalog to %s", catalog_path)
+            self._artist_catalog.save_json(str(catalog_path))
+
     def save_all(self) -> None:
         """Save all computed results to CSV files."""
         logger.info("Saving outputs to %s", self._save_dir)
@@ -150,6 +158,7 @@ class RunPipeline:
             self._save_remix_aggregations()
         
         self._save_song_listening_patterns()
+        self._save_artist_catalog()
     
     def _save_play_aggregations(self) -> None:
         """Save play count and artist aggregations."""
