@@ -3,6 +3,7 @@
 Provides centralised CSV saving functionality with consistent directory handling
 and logging for all pipeline outputs.
 """
+
 from pathlib import Path
 import logging
 
@@ -16,7 +17,7 @@ PROCESSED_DIR.mkdir(exist_ok=True)
 
 def save_csv(df: pd.DataFrame, filename: str) -> None:
     """Save DataFrame to CSV file in the processed data directory.
-    
+
     :param df: DataFrame to save
     :param filename: Name of the output file (e.g. 'plays_per_song.csv')
     """

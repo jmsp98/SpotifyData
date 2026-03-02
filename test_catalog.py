@@ -17,9 +17,15 @@ print()
 # Get top 10 artists
 print("Top 10 Artists Overall:")
 for i, artist in enumerate(catalog.top_artists(10), 1):
-    print(f"{i}. {artist.name}: {artist.total_plays} plays, {artist.total_hours:.1f} hours")
-    print(f"   Main: {artist.main_percentage:.1f}%, Featured: {artist.featured_percentage:.1f}%, Remix: {artist.remix_percentage:.1f}%")
-    print(f"   Top song: {artist.get_top_songs(1)[0] if artist.get_top_songs(1) else 'N/A'}")
+    print(
+        f"{i}. {artist.name}: {artist.total_plays} plays, {artist.total_hours:.1f} hours"
+    )
+    print(
+        f"   Main: {artist.main_percentage:.1f}%, Featured: {artist.featured_percentage:.1f}%, Remix: {artist.remix_percentage:.1f}%"
+    )
+    print(
+        f"   Top song: {artist.get_top_songs(1)[0] if artist.get_top_songs(1) else 'N/A'}"
+    )
 print()
 
 # Get specific artist details
@@ -39,9 +45,9 @@ if artist:
     for track, artist_display, plays in artist.get_top_songs(3):
         print(f"    - {track} ({plays} plays)")
     print()
-    
+
     # Rank progression
-    rank_prog = catalog.rank_progression("BICEP", granularity='year')
+    rank_prog = catalog.rank_progression("BICEP", granularity="year")
     if rank_prog:
         print(f"  Yearly rank progression:")
         for year, rank in rank_prog:

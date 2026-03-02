@@ -16,7 +16,7 @@ class Loader:
 
     Reads JSON files from specified directory and loads configuration settings.
     Does not perform any data transformation - use DataPreprocessor for that.
-    
+
     Attributes after calling load():
       - _raw_records: List of all raw JSON records
       - _raw_dataframe: Raw DataFrame from JSON records
@@ -25,7 +25,7 @@ class Loader:
 
     def __init__(self, data_dir: Path = DATA_DIR) -> None:
         """Initialise loader with data directory.
-        
+
         :param data_dir: Path to directory containing streaming history JSON files
         """
         self._data_dir = data_dir
@@ -33,29 +33,29 @@ class Loader:
         self._raw_dataframe = None
         self._config = {}
 
-    def load_config(self, config_file: Path = CONFIG_FILE) -> 'Loader':
+    def load_config(self, config_file: Path = CONFIG_FILE) -> "Loader":
         """Load analysis configuration from CSV file.
-        
+
         :param config_file: Path to configuration CSV file
         :return: Self for method chaining
         """
         if not config_file.exists():
             logger.warning(f"Config file not found: {config_file}. Using defaults.")
             return self
-        
+
         config_df = pd.read_csv(config_file)
         self._config = dict(zip(config_df["toggle_name"], config_df["value"]))
         return self
 
-    def load(self) -> 'Loader':
+    def load(self) -> "Loader":
         """Load streaming history JSON files.
-        
+
         :return: Self for method chaining
         """
         start_time = time.time()
-        
+
         all_records = self._read_json_files()
-        
+
         elapsed_time = time.time() - start_time
         logger.info(f"Finished loading files in {elapsed_time:.2f} seconds")
         logger.info(f"Total records loaded: {len(all_records)}")
@@ -64,18 +64,18 @@ class Loader:
         self._raw_dataframe = pd.DataFrame(all_records)
 
         return self
-    
+
     def _read_json_files(self) -> list[dict]:
         """Read all streaming history JSON files from data directory.
-        
+
         :return: List of all records from JSON files
         """
         all_records = []
-        
+
         json_files = self._data_dir.glob("Streaming_History_Audio_*.json")
         for json_file in json_files:
             with open(json_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 all_records.extend(data)
-        
+
         return all_records

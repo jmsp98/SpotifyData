@@ -28,17 +28,17 @@ TRAILING_PHRASES = [
     "club",
     "cruise",
     "LP",
-    "12\"",
-    "12\" dance",
-    "12\" disco",
-    "12\" original",
-    "12\" choice",
-    "12\" autobahn",    
+    '12"',
+    '12" dance',
+    '12" disco',
+    '12" original',
+    '12" choice',
+    '12" autobahn',
     "original",
     "Original Extended 12-Inch",
-    "club 12\"",
-    "original 12\"",
-    "special 12\"",
+    'club 12"',
+    'original 12"',
+    'special 12"',
     "classic vocal",
     "naked",
     "garage",
@@ -49,8 +49,8 @@ TRAILING_PHRASES = [
     "short",
     "festival",
     "single",
-    "7\"",
-    "10\"",
+    '7"',
+    '10"',
     "dance",
     "vox",
     "underground",
@@ -148,8 +148,8 @@ TRAILING_PHRASES = [
     "U.S.",
     "Vocal Video",
     "Bump 'N' Go",
-    "7 \"",
-    "7\" Radio",
+    '7 "',
+    '7" Radio',
     "'s Funky Shizzle",
     "under pressure",
     "big room",
@@ -181,16 +181,22 @@ REMIX_KEYWORDS = [
 ]
 
 # Word boundary separators for artist name matching
-WORD_SEPARATORS = ' -–—&/'
+WORD_SEPARATORS = " -–—&/"
 
 
 # Known single-artist phrases that contain separators and should NOT be split.
 SINGLE_ARTIST_EXCEPTIONS = {
     # compiled regex -> display replacement
     # Example: "Bump & Flex" should not be split into "Bump" and "Flex"
-    __import__("re").compile(r"\bbump\s*[&]\s*flex\b", flags=__import__("re").IGNORECASE): "Bump 'N' Flex",
-    __import__("re").compile(r"\bcoke\s*[&]\s*rum\b", flags=__import__("re").IGNORECASE): "Coke & Rum",
-    __import__("re").compile(r"\bdub[-\s]*a[-\s]*holics\b", flags=__import__("re").IGNORECASE): "Dubaholics",
+    __import__("re").compile(
+        r"\bbump\s*[&]\s*flex\b", flags=__import__("re").IGNORECASE
+    ): "Bump 'N' Flex",
+    __import__("re").compile(
+        r"\bcoke\s*[&]\s*rum\b", flags=__import__("re").IGNORECASE
+    ): "Coke & Rum",
+    __import__("re").compile(
+        r"\bdub[-\s]*a[-\s]*holics\b", flags=__import__("re").IGNORECASE
+    ): "Dubaholics",
 }
 
 # Build combined trailing phrases (pairs of trailing phrase + keyword)
@@ -202,5 +208,7 @@ for phrase in TRAILING_PHRASES:
 
 # Use a set to deduplicate and then sort longest → shortest
 TRAILING_REMIX_PHRASES = sorted(
-    set(TRAILING_PHRASES) | set(REMIX_KEYWORDS) | set(COMBINED_TRAILING), key=len, reverse=True
+    set(TRAILING_PHRASES) | set(REMIX_KEYWORDS) | set(COMBINED_TRAILING),
+    key=len,
+    reverse=True,
 )

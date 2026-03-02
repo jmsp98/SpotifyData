@@ -26,5 +26,5 @@ COLUMN_MAP = {
     "skipped": "skipped",
     "offline": "offline",
     "offline_timestamp": "offlineTimestamp",
-    "incognito_mode": "incognitoMode"
+    "incognito_mode": "incognitoMode",
 }

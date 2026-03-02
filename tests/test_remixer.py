@@ -25,8 +25,14 @@ def test_compute_matches_and_plays():
     r = Remixer()
     rows = [
         {"trackName": "Heads Will Roll (A-Trak Remix)", "artistName": "Yeah Yeah"},
-        {"trackName": "Does It Make You Feel Good? - Greg Wilson & Ché Wilson Remix", "artistName": "Artist X"},
-        {"trackName": "Some Song - Bump & Flex Remix", "artistName": "Some Song Artist"},
+        {
+            "trackName": "Does It Make You Feel Good? - Greg Wilson & Ché Wilson Remix",
+            "artistName": "Artist X",
+        },
+        {
+            "trackName": "Some Song - Bump & Flex Remix",
+            "artistName": "Some Song Artist",
+        },
         {"trackName": "Song - DJ Naughty (UK Funky Remix)", "artistName": "DJ Naughty"},
     ]
     df = pd.DataFrame(rows)
@@ -41,7 +47,10 @@ def test_fallback_parentheses_and_dash_cases():
     r = Remixer()
     examples = [
         ("Stardust - Music Sounds Better With You (Charlmes Remix)", "Charlmes"),
-        ("Praise You (Purple Disco Machine Remix) - Radio Edit", "Purple Disco Machine"),
+        (
+            "Praise You (Purple Disco Machine Remix) - Radio Edit",
+            "Purple Disco Machine",
+        ),
     ]
     for title, expected in examples:
         got = r.get_remixer(title)

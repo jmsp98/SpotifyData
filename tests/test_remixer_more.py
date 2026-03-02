@@ -25,6 +25,7 @@ def test_split_multiple_remixers():
     assert rem is None or isinstance(rem, str)
     # When splitting in compute_matches, both parts should be considered
     import pandas as pd
+
     df = pd.DataFrame([{"trackName": title, "artistName": "X"}])
     matches = r.compute_matches(df)
     # ensure matches produced (at least one)
@@ -36,6 +37,7 @@ def test_single_artist_exception_not_split():
     title = "Some Song - Bump & Flex Remix"
     assert r.get_remixer(title) is not None
     import pandas as pd
+
     df = pd.DataFrame([{"trackName": title, "artistName": "Some Song Artist"}])
     matches = r.compute_matches(df)
     assert not matches.empty
