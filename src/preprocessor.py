@@ -235,3 +235,18 @@ class DataPreprocessor:
         """
         df_filtered = df[df["msPlayed"] >= MIN_PLAY_MS].copy()
         return df_filtered
+
+    @property
+    def all_plays(self) -> pd.DataFrame | None:
+        """All preprocessed plays before minimum-duration filtering."""
+        return self._all_plays
+
+    @property
+    def valid_plays(self) -> pd.DataFrame | None:
+        """Preprocessed plays that pass minimum-duration filtering."""
+        return self._valid_plays
+
+    @property
+    def normalisation_changes(self) -> list[str] | None:
+        """Track names changed during normalisation."""
+        return self._normalisation_changes

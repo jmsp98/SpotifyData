@@ -810,3 +810,18 @@ class Remixer:
         is_remix = self.is_remix(track_name)
         has_remixer = self.get_remixer(track_name) is not None
         return is_remix and not has_remixer
+
+    @property
+    def remix_matches(self) -> pd.DataFrame | None:
+        """Matched remixes with play counts."""
+        return self._remix_matches
+
+    @property
+    def remix_filtered_out(self) -> pd.DataFrame | None:
+        """Detected remix-like tracks without valid remixer extraction."""
+        return self._remix_filtered_out
+
+    @property
+    def remix_plays_df(self) -> pd.DataFrame | None:
+        """Aggregated remixer-level play statistics."""
+        return self._remix_plays

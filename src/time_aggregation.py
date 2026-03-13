@@ -377,3 +377,13 @@ class TimeAggregator:
         complete_daily = complete_daily.sort_values("date").reset_index(drop=True)
 
         return complete_daily
+
+    @property
+    def listeningpattern_hourly(self) -> pd.DataFrame | None:
+        """Hourly listening pattern output."""
+        return self._listeningpattern_hourly
+
+    @property
+    def listeningpattern_daily(self) -> pd.DataFrame | None:
+        """Daily listening pattern output."""
+        return self._listeningpattern_daily

@@ -488,3 +488,53 @@ class Aggregator:
         )
 
         return self
+
+    @property
+    def play_summary_df(self) -> pd.DataFrame | None:
+        """Overall play summary DataFrame."""
+        return self._play_summary
+
+    @property
+    def plays_per_song_df(self) -> pd.DataFrame | None:
+        """Plays per song DataFrame."""
+        return self._plays_per_song
+
+    @property
+    def plays_per_day_df(self) -> pd.DataFrame | None:
+        """Plays per day DataFrame."""
+        return self._plays_per_day
+
+    @property
+    def plays_per_month_df(self) -> pd.DataFrame | None:
+        """Plays per month DataFrame."""
+        return self._plays_per_month
+
+    @property
+    def plays_per_year_df(self) -> pd.DataFrame | None:
+        """Plays per year DataFrame."""
+        return self._plays_per_year
+
+    @property
+    def plays_per_artist_df(self) -> pd.DataFrame | None:
+        """Plays per artist DataFrame."""
+        return self._plays_per_artist
+
+    @property
+    def plays_per_artist_day_df(self) -> pd.DataFrame | None:
+        """Plays per artist per day DataFrame."""
+        return self._plays_per_artist_day
+
+    @property
+    def plays_per_artist_month_df(self) -> pd.DataFrame | None:
+        """Plays per artist per month DataFrame."""
+        return self._plays_per_artist_month
+
+    @property
+    def plays_per_artist_year_df(self) -> pd.DataFrame | None:
+        """Plays per artist per year DataFrame."""
+        return self._plays_per_artist_year
+
+    @property
+    def songs_per_artist_df(self) -> pd.DataFrame | None:
+        """Song-level breakdown per artist DataFrame."""
+        return self._songs_per_artist

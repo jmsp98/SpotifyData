@@ -52,15 +52,15 @@ class RunPipeline:
         loader.load_config()
         loader.load()
 
-        preprocessor = DataPreprocessor(config=loader._config)
-        preprocessor.process(loader._raw_dataframe)
+        preprocessor = DataPreprocessor(config=loader.config)
+        preprocessor.process(loader.raw_dataframe)
 
         self._loader = loader
         self._preprocessor = preprocessor
-        self._all_plays = preprocessor._all_plays
-        self._valid_plays = preprocessor._valid_plays
-        self._raw_records = loader._raw_records
-        self._config = loader._config
+        self._all_plays = preprocessor.all_plays
+        self._valid_plays = preprocessor.valid_plays
+        self._raw_records = loader.raw_records
+        self._config = loader.config
 
         return self._all_plays
 
@@ -86,16 +86,16 @@ class RunPipeline:
         ).compute_all()
 
         self._aggregator = aggregator
-        self._play_summary = aggregator._play_summary
-        self._plays_per_song = aggregator._plays_per_song
-        self._plays_per_day = aggregator._plays_per_day
-        self._plays_per_month = aggregator._plays_per_month
-        self._plays_per_year = aggregator._plays_per_year
+        self._play_summary = aggregator.play_summary_df
+        self._plays_per_song = aggregator.plays_per_song_df
+        self._plays_per_day = aggregator.plays_per_day_df
+        self._plays_per_month = aggregator.plays_per_month_df
+        self._plays_per_year = aggregator.plays_per_year_df
 
-        self._plays_per_artist = aggregator._plays_per_artist
-        self._plays_per_artist_day = aggregator._plays_per_artist_day
-        self._plays_per_artist_month = aggregator._plays_per_artist_month
-        self._plays_per_artist_year = aggregator._plays_per_artist_year
+        self._plays_per_artist = aggregator.plays_per_artist_df
+        self._plays_per_artist_day = aggregator.plays_per_artist_day_df
+        self._plays_per_artist_month = aggregator.plays_per_artist_month_df
+        self._plays_per_artist_year = aggregator.plays_per_artist_year_df
 
     def _build_catalogs(self) -> None:
         """Build artist and song catalog entities from aggregations."""
@@ -103,11 +103,11 @@ class RunPipeline:
 
         # Build artist catalog from aggregated data
         self._artist_catalog = CatalogBuilder.build_artist_catalog(
-            plays_df=self._aggregator._plays_per_artist,
-            monthly_df=self._aggregator._plays_per_artist_month,
-            yearly_df=self._aggregator._plays_per_artist_year,
+            plays_df=self._aggregator.plays_per_artist_df,
+            monthly_df=self._aggregator.plays_per_artist_month_df,
+            yearly_df=self._aggregator.plays_per_artist_year_df,
             all_plays_df=self._valid_plays,
-            songs_df=self._aggregator._songs_per_artist,
+            songs_df=self._aggregator.songs_per_artist_df,
         )
 
     def _compute_time_aggregations(self) -> None:
@@ -118,8 +118,8 @@ class RunPipeline:
         time_aggregator.compute_listeningpattern_daily()
 
         self._time_aggregator = time_aggregator
-        self._listeningpattern_hourly = time_aggregator._listeningpattern_hourly
-        self._listeningpattern_daily = time_aggregator._listeningpattern_daily
+        self._listeningpattern_hourly = time_aggregator.listeningpattern_hourly
+        self._listeningpattern_daily = time_aggregator.listeningpattern_daily
 
     def _compute_remix_aggregations(self) -> None:
         """Compute remix matches and filtered-out remixes."""
@@ -129,9 +129,9 @@ class RunPipeline:
         remixer.compute_filtered_out(self._valid_plays)
         remixer.compute_plays(min_plays=MIN_PLAYS)
 
-        self._remix_matches = remixer._remix_matches
-        self._remix_filtered_out = remixer._remix_filtered_out
-        self._remix_plays = remixer._remix_plays
+        self._remix_matches = remixer.remix_matches
+        self._remix_filtered_out = remixer.remix_filtered_out
+        self._remix_plays = remixer.remix_plays_df
 
     def _compute_song_listening_patterns(self) -> None:
         """Compute song listening completion patterns."""

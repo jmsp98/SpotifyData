@@ -79,3 +79,18 @@ class Loader:
                 all_records.extend(data)
 
         return all_records
+
+    @property
+    def config(self) -> dict:
+        """Loaded configuration dictionary."""
+        return self._config
+
+    @property
+    def raw_records(self) -> list[dict] | None:
+        """Raw records loaded from JSON files."""
+        return self._raw_records
+
+    @property
+    def raw_dataframe(self) -> pd.DataFrame | None:
+        """Raw DataFrame built from loaded records."""
+        return self._raw_dataframe
