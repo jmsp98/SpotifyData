@@ -1,3 +1,6 @@
+import re
+
+
 # Minimum play time (milliseconds) to count a track as a "play"
 MIN_PLAY_MS = 30 * 1000  # 30 seconds
 MAX_PLAY_MS = 60 * 60 * 1000  # 1 hour
@@ -188,15 +191,9 @@ WORD_SEPARATORS = " -–—&/"
 SINGLE_ARTIST_EXCEPTIONS = {
     # compiled regex -> display replacement
     # Example: "Bump & Flex" should not be split into "Bump" and "Flex"
-    __import__("re").compile(
-        r"\bbump\s*[&]\s*flex\b", flags=__import__("re").IGNORECASE
-    ): "Bump 'N' Flex",
-    __import__("re").compile(
-        r"\bcoke\s*[&]\s*rum\b", flags=__import__("re").IGNORECASE
-    ): "Coke & Rum",
-    __import__("re").compile(
-        r"\bdub[-\s]*a[-\s]*holics\b", flags=__import__("re").IGNORECASE
-    ): "Dubaholics",
+    re.compile(r"\bbump\s*[&]\s*flex\b", flags=re.IGNORECASE): "Bump 'N' Flex",
+    re.compile(r"\bcoke\s*[&]\s*rum\b", flags=re.IGNORECASE): "Coke & Rum",
+    re.compile(r"\bdub[-\s]*a[-\s]*holics\b", flags=re.IGNORECASE): "Dubaholics",
 }
 
 # Build combined trailing phrases (pairs of trailing phrase + keyword)
