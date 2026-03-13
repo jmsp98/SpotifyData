@@ -1,11 +1,11 @@
 import pytest
 from src.remix import Remixer
-from src.text_utils import normalize_track_name, canonicalize_remixer
+from src.text_utils import normalise_track_name, canonicalise_remixer
 
 
 def test_normalize_basic():
     s = "Praise You (Purple Disco Machine Remix) - Radio Edit"
-    n = normalize_track_name(s)
+    n = normalise_track_name(s)
     assert "purple disco machine" in n
     assert "radio" not in n or "edit" in n
 

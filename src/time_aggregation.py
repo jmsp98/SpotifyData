@@ -1,12 +1,8 @@
-import logging
 from typing import Optional
 
 import pandas as pd
 import pycountry
 import pytz
-import numpy as np
-
-logger = logging.getLogger(__name__)
 
 
 class TimeAggregator:
