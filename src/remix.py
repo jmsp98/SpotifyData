@@ -12,6 +12,13 @@ from src.constants import (
 from src.text_utils import canonicalise_remixer, normalise_track_name
 
 
+_escaped_keywords = [
+    re.escape(k) for k in sorted(REMIX_KEYWORDS, key=len, reverse=True)
+]
+_keyword_pattern = "|".join(_escaped_keywords)
+REMIX_KW_RE = re.compile(rf"(?<!\w)(?:{_keyword_pattern})(?![\w-])", re.IGNORECASE)
+
+
 class Remixer:
     """Identifies and analyses remixed tracks from Spotify streaming data.
 
