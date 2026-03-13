@@ -16,7 +16,6 @@ sys.path.append(str(Path(__file__).resolve().parent.parent))
 from src.time_aggregation import TimeAggregator
 from src.loader import Loader
 from src.preprocessor import DataPreprocessor
-from src.aggregations import *
 from src.aggregations import Aggregator
 from src.outputs import save_csv
 from src.constants import MIN_PLAYS
@@ -35,6 +34,7 @@ class RunPipeline:
 
     def __init__(self, save_dir: Optional[Path] = None) -> None:
         self._save_dir = Path(save_dir) if save_dir else Path("data/processed")
+        self._save_dir.mkdir(parents=True, exist_ok=True)
         self._all_plays = None
         self._valid_plays = None
 
@@ -164,21 +164,41 @@ class RunPipeline:
 
     def _save_play_aggregations(self) -> None:
         """Save play count and artist aggregations."""
-        save_csv(self._play_summary, "play_summary.csv")
+        save_csv(self._play_summary, "play_summary.csv", output_dir=self._save_dir)
 
         self._frequent_songs = self._filter_by_min_plays(self._plays_per_song)
-        save_csv(self._frequent_songs, "plays_per_song.csv")
+        save_csv(self._frequent_songs, "plays_per_song.csv", output_dir=self._save_dir)
 
-        save_csv(self._plays_per_day, "plays_per_song_day.csv")
-        save_csv(self._plays_per_month, "plays_per_song_month.csv")
-        save_csv(self._plays_per_year, "plays_per_song_year.csv")
+        save_csv(
+            self._plays_per_day, "plays_per_song_day.csv", output_dir=self._save_dir
+        )
+        save_csv(
+            self._plays_per_month, "plays_per_song_month.csv", output_dir=self._save_dir
+        )
+        save_csv(
+            self._plays_per_year, "plays_per_song_year.csv", output_dir=self._save_dir
+        )
 
         self._frequent_artists = self._filter_by_min_plays(self._plays_per_artist)
-        save_csv(self._frequent_artists, "plays_per_artist.csv")
+        save_csv(
+            self._frequent_artists, "plays_per_artist.csv", output_dir=self._save_dir
+        )
 
-        save_csv(self._plays_per_artist_day, "plays_per_artist_day.csv")
-        save_csv(self._plays_per_artist_month, "plays_per_artist_month.csv")
-        save_csv(self._plays_per_artist_year, "plays_per_artist_year.csv")
+        save_csv(
+            self._plays_per_artist_day,
+            "plays_per_artist_day.csv",
+            output_dir=self._save_dir,
+        )
+        save_csv(
+            self._plays_per_artist_month,
+            "plays_per_artist_month.csv",
+            output_dir=self._save_dir,
+        )
+        save_csv(
+            self._plays_per_artist_year,
+            "plays_per_artist_year.csv",
+            output_dir=self._save_dir,
+        )
 
     def _filter_by_min_plays(self, plays_df: pd.DataFrame) -> pd.DataFrame:
         """Filter plays DataFrame to only include songs with minimum play count.
@@ -191,19 +211,43 @@ class RunPipeline:
 
     def _save_time_aggregations(self) -> None:
         """Save hourly and daily listening patterns."""
-        save_csv(self._listeningpattern_hourly, "listeningpattern_hourly.csv")
-        save_csv(self._listeningpattern_daily, "listeningpattern_daily.csv")
+        save_csv(
+            self._listeningpattern_hourly,
+            "listeningpattern_hourly.csv",
+            output_dir=self._save_dir,
+        )
+        save_csv(
+            self._listeningpattern_daily,
+            "listeningpattern_daily.csv",
+            output_dir=self._save_dir,
+        )
 
     def _save_remix_aggregations(self) -> None:
         """Save remix analysis results."""
-        save_csv(self._remix_plays, "remix_plays.csv")
-        save_csv(self._remix_filtered_out, "remix_filtered_out.csv")
+        save_csv(self._remix_plays, "remix_plays.csv", output_dir=self._save_dir)
+        save_csv(
+            self._remix_filtered_out,
+            "remix_filtered_out.csv",
+            output_dir=self._save_dir,
+        )
 
     def _save_song_listening_patterns(self) -> None:
         """Save song listening completion patterns."""
-        save_csv(self._song_listening_per_song, "song_listening_per_song.csv")
-        save_csv(self._song_listening_overall, "song_listening_overall.csv")
-        save_csv(self._song_listening_length, "song_listening_length.csv")
+        save_csv(
+            self._song_listening_per_song,
+            "song_listening_per_song.csv",
+            output_dir=self._save_dir,
+        )
+        save_csv(
+            self._song_listening_overall,
+            "song_listening_overall.csv",
+            output_dir=self._save_dir,
+        )
+        save_csv(
+            self._song_listening_length,
+            "song_listening_length.csv",
+            output_dir=self._save_dir,
+        )
 
     def run(self, save: bool = True) -> None:
         """Execute the full pipeline.
