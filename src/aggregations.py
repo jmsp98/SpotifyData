@@ -50,7 +50,6 @@ class Aggregator:
         self._songs_per_artist = None
 
         self._artists = None
-        self._display_name_map = None  # Cache for track display names
 
     def play_summary(self, df: pd.DataFrame) -> pd.DataFrame:
         """Calculate overall listening statistics.
@@ -489,11 +488,3 @@ class Aggregator:
         )
 
         return self
-
-    def compute_plays_per_song(self) -> pd.DataFrame:
-        """Compute and return plays per song.
-
-        :return: DataFrame with play counts per song
-        """
-        self._plays_per_song = self.plays_per_song(self._valid_plays)
-        return self._plays_per_song

@@ -179,42 +179,6 @@ class Artist:
         return artist
 
 
-@dataclass
-class Song:
-    """Listening statistics and metadata for a single song."""
-
-    track_name: str
-    artist_name: str
-
-    # Overall stats
-    total_plays: int
-    total_minutes: float
-
-    # Temporal
-    first_play: Optional[date] = None
-    last_play: Optional[date] = None
-    days_active: int = 0
-
-    # Rankings and temporal stats
-    overall_rank: Optional[int] = None
-    monthly_stats: dict[str, PeriodStats] = field(default_factory=dict)
-    yearly_stats: dict[int, PeriodStats] = field(default_factory=dict)
-
-    # Metadata
-    is_remix: bool = False
-    is_featured: bool = False
-
-    @property
-    def total_hours(self) -> float:
-        """Total listening hours across all time."""
-        return self.total_minutes / 60
-
-    @property
-    def listening_intensity(self) -> float:
-        """Average plays per active day."""
-        return self.total_plays / self.days_active if self.days_active > 0 else 0
-
-
 class ArtistCatalog:
     """Container for all artists with query methods."""
 
@@ -345,63 +309,8 @@ class ArtistCatalog:
         return cls(artists)
 
 
-class SongCatalog:
-    """Container for all songs with query methods."""
-
-    def __init__(self, songs: dict[tuple[str, str], Song]):
-        """Initialize catalog with song dictionary.
-
-        :param songs: Dictionary mapping (artist_name, track_name) to Song object
-        """
-        self._songs = songs
-
-    def get(self, artist_name: str, track_name: str) -> Optional[Song]:
-        """Get song by artist and track name.
-
-        :param artist_name: Artist name
-        :param track_name: Track name
-        :return: Song object or None if not found
-        """
-        return self._songs.get((artist_name, track_name))
-
-    def all_songs(self) -> list[Song]:
-        """Get all songs.
-
-        :return: List of all Song objects
-        """
-        return list(self._songs.values())
-
-    def top_songs(
-        self, n: int = 10, year: Optional[int] = None, month: Optional[str] = None
-    ) -> list[Song]:
-        """Get top N songs by play count.
-
-        :param n: Number of songs to return
-        :param year: Optional year to filter by
-        :param month: Optional month to filter by
-        :return: List of top songs sorted by play count
-        """
-        songs = self.all_songs()
-
-        # Filter and sort based on period
-        if month:
-            songs = [s for s in songs if month in s.monthly_stats]
-            songs.sort(key=lambda s: s.monthly_stats[month].plays, reverse=True)
-        elif year:
-            songs = [s for s in songs if year in s.yearly_stats]
-            songs.sort(key=lambda s: s.yearly_stats[year].plays, reverse=True)
-        else:
-            songs.sort(key=lambda s: s.total_plays, reverse=True)
-
-        return songs[:n]
-
-    def __len__(self) -> int:
-        """Get number of songs in catalog."""
-        return len(self._songs)
-
-
 class CatalogBuilder:
-    """Builds Artist and Song catalogs from aggregated DataFrames."""
+    """Builds artist catalogs from aggregated DataFrames."""
 
     @staticmethod
     def build_artist_catalog(
