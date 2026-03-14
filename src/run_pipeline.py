@@ -17,6 +17,7 @@ from src.time_aggregation import TimeAggregator
 from src.loader import Loader
 from src.preprocessor import DataPreprocessor
 from src.aggregations import Aggregator
+from src.core import PipelineContext
 from src.outputs import save_csv
 from src.constants import MIN_PLAYS
 from src.remix import Remixer
@@ -37,6 +38,7 @@ class RunPipeline:
         self._save_dir.mkdir(parents=True, exist_ok=True)
         self._all_plays = None
         self._valid_plays = None
+        self._context = PipelineContext(save_dir=self._save_dir)
 
         # Aggregator and Remixer instances
         self._aggregator: Optional[Aggregator] = None
@@ -260,6 +262,29 @@ class RunPipeline:
         if save:
             self.save_all()
         logger.info("Pipeline run complete")
+
+    def _build_context(self) -> PipelineContext:
+        """Build a minimal pipeline context snapshot.
+
+        This supports gradual migration to step-based orchestration without
+        changing current runtime behavior.
+
+        :return: Pipeline context with config and key artifacts
+        """
+        self._context.config = self._config or {}
+        self._context.artifacts.update(
+            {
+                "all_plays": self._all_plays,
+                "valid_plays": self._valid_plays,
+                "play_summary": getattr(self, "_play_summary", None),
+            }
+        )
+        return self._context
+
+    @property
+    def context(self) -> PipelineContext:
+        """Current pipeline context snapshot."""
+        return self._build_context()
 
 
 def main() -> None:
