@@ -14,14 +14,13 @@ import pandas as pd
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 from src.time_aggregation import TimeAggregator
-from src.loader import Loader
-from src.preprocessor import DataPreprocessor
 from src.aggregations import Aggregator
 from src.core import PipelineContext
 from src.outputs import save_csv
 from src.constants import MIN_PLAYS
 from src.remix import Remixer
 from src.listeningpattern_song import compute_song_listening_patterns
+from src.steps import LoadStep
 
 logging.basicConfig(
     level=logging.INFO,
@@ -50,19 +49,14 @@ class RunPipeline:
         :return: Main DataFrame with all listening data
         """
         logger.info("Loading streaming history")
-        loader = Loader()
-        loader.load_config()
-        loader.load()
+        self._context = LoadStep().run(self._context)
 
-        preprocessor = DataPreprocessor(config=loader.config)
-        preprocessor.process(loader.raw_dataframe)
-
-        self._loader = loader
-        self._preprocessor = preprocessor
-        self._all_plays = preprocessor.all_plays
-        self._valid_plays = preprocessor.valid_plays
-        self._raw_records = loader.raw_records
-        self._config = loader.config
+        self._loader = self._context.artifacts["loader"]
+        self._preprocessor = self._context.artifacts["preprocessor"]
+        self._all_plays = self._context.artifacts["all_plays"]
+        self._valid_plays = self._context.artifacts["valid_plays"]
+        self._raw_records = self._context.artifacts["raw_records"]
+        self._config = self._context.config
 
         return self._all_plays
 
