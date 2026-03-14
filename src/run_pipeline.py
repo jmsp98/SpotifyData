@@ -5,6 +5,7 @@ This refactor makes debugging easier by keeping intermediate DataFrames availabl
 on the pipeline instance (e.g. `pipeline._df`, `pipeline._plays_per_song`).
 """
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 from typing import Optional
@@ -15,7 +16,7 @@ sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 from src.time_aggregation import TimeAggregator
 from src.core import PipelineContext
-from src.outputs import save_csv
+from src.outputs import save_csv, save_json
 from src.constants import MIN_PLAYS
 from src.steps import (
     AggregationStep,
@@ -145,6 +146,48 @@ class RunPipeline:
 
         self._save_song_listening_patterns()
         self._save_artist_catalog()
+        self._save_run_manifest()
+
+    def _save_run_manifest(self) -> None:
+        """Save run metadata for reproducibility and debugging."""
+        manifest = {
+            "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "save_dir": str(self._save_dir),
+            "config": self._config,
+            "outputs": self._collect_saved_outputs(),
+        }
+        save_json(manifest, "pipeline_run_manifest.json", output_dir=self._save_dir)
+
+    def _collect_saved_outputs(self) -> list[str]:
+        """Collect relative paths of known output files that exist."""
+        expected_outputs = [
+            "play_summary.csv",
+            "plays_per_song.csv",
+            "plays_per_song_day.csv",
+            "plays_per_song_month.csv",
+            "plays_per_song_year.csv",
+            "plays_per_artist.csv",
+            "plays_per_artist_day.csv",
+            "plays_per_artist_month.csv",
+            "plays_per_artist_year.csv",
+            "listeningpattern_hourly.csv",
+            "listeningpattern_daily.csv",
+            "song_listening_per_song.csv",
+            "song_listening_overall.csv",
+            "song_listening_length.csv",
+            "artist_catalog.json",
+        ]
+
+        if self._config.get("calculate_remix_data", False):
+            expected_outputs.extend(["remix_plays.csv", "remix_filtered_out.csv"])
+
+        output_paths = []
+        for output_file in expected_outputs:
+            output_path = self._save_dir / output_file
+            if output_path.exists():
+                output_paths.append(output_file)
+
+        return output_paths
 
     def _save_play_aggregations(self) -> None:
         """Save play count and artist aggregations."""
