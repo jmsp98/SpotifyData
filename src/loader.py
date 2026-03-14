@@ -10,6 +10,13 @@ logger = logging.getLogger(__name__)
 DATA_DIR = Path("data/raw/SpotifyExtendedStreamingHistory")
 CONFIG_FILE = Path("inputs/config.csv")
 
+DEFAULT_CONFIG = {
+    "adjust_timezone": False,
+    "include_featured_artists": False,
+    "include_remix_artists": False,
+    "calculate_remix_data": False,
+}
+
 
 class Loader:
     """Loads Spotify streaming history from JSON files and configuration.
@@ -31,7 +38,7 @@ class Loader:
         self._data_dir = data_dir
         self._raw_records = None
         self._raw_dataframe = None
-        self._config = {}
+        self._config = DEFAULT_CONFIG.copy()
 
     def load_config(self, config_file: Path = CONFIG_FILE) -> "Loader":
         """Load analysis configuration from CSV file.
@@ -39,13 +46,50 @@ class Loader:
         :param config_file: Path to configuration CSV file
         :return: Self for method chaining
         """
+        self._config = DEFAULT_CONFIG.copy()
+
         if not config_file.exists():
             logger.warning(f"Config file not found: {config_file}. Using defaults.")
             return self
 
         config_df = pd.read_csv(config_file)
-        self._config = dict(zip(config_df["toggle_name"], config_df["value"]))
+        for _, row in config_df.iterrows():
+            toggle_name = str(row["toggle_name"])
+            raw_value = row["value"]
+
+            if toggle_name not in self._config:
+                logger.warning("Unknown config toggle '%s' ignored", toggle_name)
+                continue
+
+            self._config[toggle_name] = self._parse_bool_toggle(raw_value)
+
         return self
+
+    def _parse_bool_toggle(self, value: object) -> bool:
+        """Parse config toggle values to booleans.
+
+        Accepts common boolean/int/string representations.
+
+        :param value: Raw config value from CSV
+        :return: Parsed boolean value
+        """
+        if isinstance(value, bool):
+            return value
+
+        if pd.isna(value):
+            return False
+
+        if isinstance(value, (int, float)):
+            return bool(int(value))
+
+        text = str(value).strip().lower()
+        if text in {"1", "true", "yes", "y", "on"}:
+            return True
+        if text in {"0", "false", "no", "n", "off", ""}:
+            return False
+
+        logger.warning("Unrecognised toggle value '%s'; defaulting to False", value)
+        return False
 
     def load(self) -> "Loader":
         """Load streaming history JSON files.
@@ -81,7 +125,7 @@ class Loader:
         return all_records
 
     @property
-    def config(self) -> dict:
+    def config(self) -> dict[str, bool]:
         """Loaded configuration dictionary."""
         return self._config
 

@@ -73,7 +73,7 @@ class RunPipeline:
         self._compute_time_aggregations()
         self._build_catalogs()
 
-        if self._config.get("calculate_remix_data", 0):
+        if self._config.get("calculate_remix_data", False):
             self._compute_remix_aggregations()
 
         self._compute_song_listening_patterns()
@@ -156,7 +156,7 @@ class RunPipeline:
         self._save_play_aggregations()
         self._save_time_aggregations()
 
-        if self._config.get("calculate_remix_data", 0):
+        if self._config.get("calculate_remix_data", False):
             self._save_remix_aggregations()
 
         self._save_song_listening_patterns()

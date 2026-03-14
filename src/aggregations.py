@@ -311,10 +311,10 @@ class Aggregator:
         df = df.copy()
         df["artist_role"] = "main"
 
-        include_featured = self._config.get("include_featured_artists", 0)
+        include_featured = self._config.get("include_featured_artists", False)
         df_expanded = self._expand_for_featured_artists(df) if include_featured else df
 
-        include_remix = self._config.get("include_remix_artists", 0)
+        include_remix = self._config.get("include_remix_artists", False)
         df_expanded = (
             self._expand_for_remix_artists(df_expanded)
             if include_remix

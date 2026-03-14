@@ -81,11 +81,11 @@ class TimeAggregator:
         :param df: DataFrame with timestamp and country columns
         :return: DataFrame with local_timestamp column
         """
-        adjust_timezone = self._config.get("adjust_timezone", 0)
+        adjust_timezone = self._config.get("adjust_timezone", False)
 
         ts_utc = df["timestamp"].dt.tz_localize("UTC")
 
-        if adjust_timezone == 1:
+        if adjust_timezone:
             df["country_tz"] = df["country"].map(self._get_main_timezone_for_country)
             local_times = self._convert_to_local_times(ts_utc, df["country_tz"])
             df["local_timestamp"] = pd.Series(local_times, index=df.index)
@@ -312,11 +312,11 @@ class TimeAggregator:
         :param df: DataFrame with timestamp and country columns
         :return: DataFrame with local_timestamp column (timezone-naive)
         """
-        adjust_timezone = self._config.get("adjust_timezone", 0)
+        adjust_timezone = self._config.get("adjust_timezone", False)
 
         ts_utc = df["timestamp"].dt.tz_localize("UTC")
 
-        if adjust_timezone == 1:
+        if adjust_timezone:
             df["country_tz"] = df["country"].map(self._get_main_timezone_for_country)
             local_times = self._convert_to_naive_local_times(ts_utc, df["country_tz"])
             df["local_timestamp"] = pd.DatetimeIndex(local_times)
