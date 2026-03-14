@@ -14,13 +14,17 @@ import pandas as pd
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 from src.time_aggregation import TimeAggregator
-from src.aggregations import Aggregator
 from src.core import PipelineContext
 from src.outputs import save_csv
 from src.constants import MIN_PLAYS
-from src.remix import Remixer
-from src.listeningpattern_song import compute_song_listening_patterns
-from src.steps import LoadStep
+from src.steps import (
+    AggregationStep,
+    CatalogStep,
+    LoadStep,
+    RemixStep,
+    SongPatternsStep,
+    TimeAggregationStep,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -38,10 +42,6 @@ class RunPipeline:
         self._all_plays = None
         self._valid_plays = None
         self._context = PipelineContext(save_dir=self._save_dir)
-
-        # Aggregator and Remixer instances
-        self._aggregator: Optional[Aggregator] = None
-        self._remixer: Optional[Remixer] = None
 
     def load(self) -> pd.DataFrame:
         """Load streaming history data and configuration.
@@ -77,66 +77,54 @@ class RunPipeline:
     def _compute_play_aggregations(self) -> None:
         """Compute play counts and statistics aggregations."""
         logger.info("Running aggregations")
-        aggregator = Aggregator(
-            self._all_plays, self._valid_plays, self._config
-        ).compute_all()
+        self._context = AggregationStep().run(self._context)
 
-        self._aggregator = aggregator
-        self._play_summary = aggregator.play_summary_df
-        self._plays_per_song = aggregator.plays_per_song_df
-        self._plays_per_day = aggregator.plays_per_day_df
-        self._plays_per_month = aggregator.plays_per_month_df
-        self._plays_per_year = aggregator.plays_per_year_df
+        self._aggregator = self._context.artifacts["aggregator"]
+        self._play_summary = self._context.artifacts["play_summary"]
+        self._plays_per_song = self._context.artifacts["plays_per_song"]
+        self._plays_per_day = self._context.artifacts["plays_per_day"]
+        self._plays_per_month = self._context.artifacts["plays_per_month"]
+        self._plays_per_year = self._context.artifacts["plays_per_year"]
 
-        self._plays_per_artist = aggregator.plays_per_artist_df
-        self._plays_per_artist_day = aggregator.plays_per_artist_day_df
-        self._plays_per_artist_month = aggregator.plays_per_artist_month_df
-        self._plays_per_artist_year = aggregator.plays_per_artist_year_df
+        self._plays_per_artist = self._context.artifacts["plays_per_artist"]
+        self._plays_per_artist_day = self._context.artifacts["plays_per_artist_day"]
+        self._plays_per_artist_month = self._context.artifacts["plays_per_artist_month"]
+        self._plays_per_artist_year = self._context.artifacts["plays_per_artist_year"]
 
     def _build_catalogs(self) -> None:
         """Build artist and song catalog entities from aggregations."""
-        from src.catalog import CatalogBuilder
-
-        # Build artist catalog from aggregated data
-        self._artist_catalog = CatalogBuilder.build_artist_catalog(
-            plays_df=self._aggregator.plays_per_artist_df,
-            monthly_df=self._aggregator.plays_per_artist_month_df,
-            yearly_df=self._aggregator.plays_per_artist_year_df,
-            all_plays_df=self._valid_plays,
-            songs_df=self._aggregator.songs_per_artist_df,
-        )
+        self._context = CatalogStep().run(self._context)
+        self._artist_catalog = self._context.artifacts["artist_catalog"]
 
     def _compute_time_aggregations(self) -> None:
         """Compute hourly and daily listening time distributions."""
         logger.info("Computing listening distribution")
-        time_aggregator = TimeAggregator(self._all_plays, config=self._config)
-        time_aggregator.compute_listeningpattern_hourly()
-        time_aggregator.compute_listeningpattern_daily()
+        self._context = TimeAggregationStep().run(self._context)
 
-        self._time_aggregator = time_aggregator
-        self._listeningpattern_hourly = time_aggregator.listeningpattern_hourly
-        self._listeningpattern_daily = time_aggregator.listeningpattern_daily
+        self._time_aggregator = self._context.artifacts["time_aggregator"]
+        self._listeningpattern_hourly = self._context.artifacts[
+            "listeningpattern_hourly"
+        ]
+        self._listeningpattern_daily = self._context.artifacts["listeningpattern_daily"]
 
     def _compute_remix_aggregations(self) -> None:
         """Compute remix matches and filtered-out remixes."""
         logger.info("Computing remix aggregations")
-        remixer = Remixer()
-        remixer.compute_matches(self._valid_plays)
-        remixer.compute_filtered_out(self._valid_plays)
-        remixer.compute_plays(min_plays=MIN_PLAYS)
-
-        self._remix_matches = remixer.remix_matches
-        self._remix_filtered_out = remixer.remix_filtered_out
-        self._remix_plays = remixer.remix_plays_df
+        self._context = RemixStep().run(self._context)
+        self._remixer = self._context.artifacts["remixer"]
+        self._remix_matches = self._context.artifacts["remix_matches"]
+        self._remix_filtered_out = self._context.artifacts["remix_filtered_out"]
+        self._remix_plays = self._context.artifacts["remix_plays"]
 
     def _compute_song_listening_patterns(self) -> None:
         """Compute song listening completion patterns."""
         logger.info("Computing song listening patterns")
-        (
-            self._song_listening_per_song,
-            self._song_listening_overall,
-            self._song_listening_length,
-        ) = compute_song_listening_patterns(self._all_plays)
+        self._context = SongPatternsStep().run(self._context)
+        self._song_listening_per_song = self._context.artifacts[
+            "song_listening_per_song"
+        ]
+        self._song_listening_overall = self._context.artifacts["song_listening_overall"]
+        self._song_listening_length = self._context.artifacts["song_listening_length"]
 
     def _save_artist_catalog(self) -> None:
         """Save artist catalog to JSON."""
