@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from .config import PipelineConfig
+
 
 @dataclass
 class PipelineContext:
@@ -19,7 +21,7 @@ class PipelineContext:
     steps are extracted.
     """
 
-    config: dict[str, bool] = field(default_factory=dict)
+    config: PipelineConfig = field(default_factory=PipelineConfig)
     save_dir: Path | None = None
     artifacts: dict[str, Any] = field(default_factory=dict)
 

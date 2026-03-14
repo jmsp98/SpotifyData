@@ -2,6 +2,7 @@
 import logging
 import pandas as pd
 from src.constants import MIN_PLAY_MS, MAX_PLAY_MS
+from src.core import PipelineConfig
 from src.column_map import COLUMN_MAP
 from src.text_utils import (
     normalise_remix_delimiters,
@@ -26,7 +27,7 @@ class DataPreprocessor:
       - _normalisation_changes: List of track names that were normalised
     """
 
-    def __init__(self, config: dict = None) -> None:
+    def __init__(self, config: PipelineConfig | dict | None = None) -> None:
         """Initialise preprocessor with configuration.
 
         :param config: Configuration dictionary with toggle options

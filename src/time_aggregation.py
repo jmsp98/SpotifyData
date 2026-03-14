@@ -4,6 +4,8 @@ import pandas as pd
 import pycountry
 import pytz
 
+from src.core import PipelineConfig
+
 
 class TimeAggregator:
     """Compute average daily listening time by hour for each month using local time.
@@ -16,7 +18,9 @@ class TimeAggregator:
       - _listeningpattern_daily: DataFrame with daily listening totals
     """
 
-    def __init__(self, df: pd.DataFrame, config: dict = None) -> None:
+    def __init__(
+        self, df: pd.DataFrame, config: PipelineConfig | dict | None = None
+    ) -> None:
         """Initialise time aggregator with listening data.
 
         :param df: DataFrame with timestamp, msPlayed, and country columns

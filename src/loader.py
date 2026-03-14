@@ -5,17 +5,12 @@ import logging
 from pathlib import Path
 import pandas as pd
 
+from src.core import PipelineConfig
+
 logger = logging.getLogger(__name__)
 
 DATA_DIR = Path("data/raw/SpotifyExtendedStreamingHistory")
 CONFIG_FILE = Path("inputs/config.csv")
-
-DEFAULT_CONFIG = {
-    "adjust_timezone": False,
-    "include_featured_artists": False,
-    "include_remix_artists": False,
-    "calculate_remix_data": False,
-}
 
 
 class Loader:
@@ -27,7 +22,7 @@ class Loader:
     Attributes after calling load():
       - _raw_records: List of all raw JSON records
       - _raw_dataframe: Raw DataFrame from JSON records
-      - _config: Dictionary of configuration toggles
+    - _config: PipelineConfig with validated toggle values
     """
 
     def __init__(self, data_dir: Path = DATA_DIR) -> None:
@@ -38,7 +33,7 @@ class Loader:
         self._data_dir = data_dir
         self._raw_records = None
         self._raw_dataframe = None
-        self._config = DEFAULT_CONFIG.copy()
+        self._config = PipelineConfig()
 
     def load_config(self, config_file: Path = CONFIG_FILE) -> "Loader":
         """Load analysis configuration from CSV file.
@@ -46,7 +41,7 @@ class Loader:
         :param config_file: Path to configuration CSV file
         :return: Self for method chaining
         """
-        self._config = DEFAULT_CONFIG.copy()
+        self._config = PipelineConfig()
 
         if not config_file.exists():
             logger.warning(f"Config file not found: {config_file}. Using defaults.")
@@ -57,11 +52,11 @@ class Loader:
             toggle_name = str(row["toggle_name"])
             raw_value = row["value"]
 
-            if toggle_name not in self._config:
+            if not hasattr(self._config, toggle_name):
                 logger.warning("Unknown config toggle '%s' ignored", toggle_name)
                 continue
 
-            self._config[toggle_name] = self._parse_bool_toggle(raw_value)
+            setattr(self._config, toggle_name, self._parse_bool_toggle(raw_value))
 
         return self
 
@@ -125,8 +120,8 @@ class Loader:
         return all_records
 
     @property
-    def config(self) -> dict[str, bool]:
-        """Loaded configuration dictionary."""
+    def config(self) -> PipelineConfig:
+        """Loaded and validated pipeline configuration."""
         return self._config
 
     @property

@@ -15,7 +15,7 @@ import pandas as pd
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
 from src.time_aggregation import TimeAggregator
-from src.core import PipelineContext
+from src.core import PipelineConfig, PipelineContext
 from src.outputs import save_csv, save_json
 from src.constants import MIN_PLAYS
 from src.steps import (
@@ -153,7 +153,7 @@ class RunPipeline:
         manifest = {
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),
             "save_dir": str(self._save_dir),
-            "config": self._config,
+            "config": self._config.as_dict(),
             "outputs": self._collect_saved_outputs(),
         }
         save_json(manifest, "pipeline_run_manifest.json", output_dir=self._save_dir)
@@ -296,7 +296,7 @@ class RunPipeline:
 
         :return: Pipeline context with config and key artifacts
         """
-        self._context.config = self._config or {}
+        self._context.config = self._config or PipelineConfig()
         self._context.artifacts.update(
             {
                 "all_plays": self._all_plays,

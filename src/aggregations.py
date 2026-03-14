@@ -1,6 +1,7 @@
 import pandas as pd
 
 from src.constants import OUTPUT_DECIMAL_PLACES
+from src.core import PipelineConfig
 
 
 class Aggregator:
@@ -25,7 +26,10 @@ class Aggregator:
     """
 
     def __init__(
-        self, all_plays: pd.DataFrame, valid_plays: pd.DataFrame, config: dict = None
+        self,
+        all_plays: pd.DataFrame,
+        valid_plays: pd.DataFrame,
+        config: PipelineConfig | dict | None = None,
     ) -> None:
         """Initialise aggregator with full and filtered datasets.
 
