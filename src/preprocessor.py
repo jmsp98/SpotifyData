@@ -103,15 +103,24 @@ class DataPreprocessor:
         # This prevents "Song A" and "song A" being counted separately
         df["track_lower"] = df["trackName"].str.lower()
 
-        # Find canonical name (most frequent spelling) for each (artist, lower_track) tuple
-        # Use transform to broadcast the result back to the original index, preserving alignment
-        df["trackName"] = df.groupby(["artistName", "track_lower"])[
-            "trackName"
-        ].transform(lambda x: x.mode().iloc[0] if not x.mode().empty else x.iloc[0])
+        # Find canonical name (most frequent spelling) for each (artist, lower_track) tuple.
+        # Using value_counts is faster than groupby-transform-mode.
+        name_counts = (
+            df.groupby(["artistName", "track_lower", "trackName"])
+            .size()
+            .reset_index(name="_count")
+        )
+        canonical = (
+            name_counts.sort_values("_count", ascending=False)
+            .drop_duplicates(subset=["artistName", "track_lower"], keep="first")
+            .drop(columns=["_count"])
+            .rename(columns={"trackName": "_canonical"})
+        )
+        df = df.merge(canonical, on=["artistName", "track_lower"], how="left")
+        df["trackName"] = df["_canonical"]
+        df = df.drop(columns=["track_lower", "_canonical"])
 
-        df = df.drop(columns=["track_lower"])
-
-        changed_mask = original_track_names != df["trackName"]
+        changed_mask = original_track_names.values != df["trackName"].values
         changed_tracks = original_track_names[changed_mask].unique().tolist()
         self._normalisation_changes = sorted(changed_tracks) if changed_tracks else []
 
@@ -276,34 +285,53 @@ class DataPreprocessor:
     def _expand_long_plays(self, long_rows: pd.DataFrame) -> pd.DataFrame:
         """Expand each long play into multiple rows of typical length.
 
+        Uses vectorized operations instead of row-by-row iteration.
+
         :param long_rows: DataFrame subset where msPlayed > threshold
         :return: DataFrame with expanded rows
         """
-        expanded = []
-        for _, row in long_rows.iterrows():
-            typical_ms = row["_typical_ms"]
-            total_ms = row["msPlayed"]
-            n_full = int(total_ms // typical_ms)
-            remainder_ms = total_ms % typical_ms
+        if long_rows.empty:
+            return pd.DataFrame(columns=long_rows.columns)
 
-            base_timestamp = row["timestamp"]
-            for i in range(n_full):
-                new_row = row.copy()
-                new_row["msPlayed"] = typical_ms
-                new_row["timestamp"] = base_timestamp + pd.Timedelta(
-                    milliseconds=typical_ms * i
-                )
-                expanded.append(new_row)
+        typical_ms = long_rows["_typical_ms"].values
+        total_ms = long_rows["msPlayed"].values
+        n_full = (total_ms // typical_ms).astype(int)
+        remainder_ms = total_ms % typical_ms
+        has_remainder = remainder_ms >= MIN_PLAY_MS
 
-            if remainder_ms >= MIN_PLAY_MS:
-                new_row = row.copy()
-                new_row["msPlayed"] = remainder_ms
-                new_row["timestamp"] = base_timestamp + pd.Timedelta(
-                    milliseconds=typical_ms * n_full
-                )
-                expanded.append(new_row)
+        # Total rows needed per original row
+        row_counts = n_full + has_remainder.astype(int)
+        total_new_rows = int(row_counts.sum())
 
-        return pd.DataFrame(expanded)
+        if total_new_rows == 0:
+            return pd.DataFrame(columns=long_rows.columns)
+
+        # Repeat original rows
+        repeat_idx = np.repeat(np.arange(len(long_rows)), row_counts)
+        expanded = long_rows.iloc[repeat_idx].copy()
+        expanded = expanded.reset_index(drop=True)
+
+        # Build within-row sequence number for each expanded row
+        seq = np.concatenate([np.arange(c) for c in row_counts])
+
+        # For each expanded row, determine if it's a "full" segment or the remainder
+        full_counts = np.repeat(n_full, row_counts)
+        is_remainder = seq >= full_counts
+
+        # Set msPlayed: full segments get typical_ms, remainder gets remainder_ms
+        typical_repeated = np.repeat(typical_ms, row_counts)
+        remainder_repeated = np.repeat(remainder_ms, row_counts)
+        expanded["msPlayed"] = np.where(
+            is_remainder, remainder_repeated, typical_repeated
+        )
+
+        # Offset timestamps
+        offset_ms = seq * typical_repeated
+        expanded["timestamp"] = expanded["timestamp"] + pd.to_timedelta(
+            offset_ms, unit="ms"
+        )
+
+        return expanded
 
     def _normalise_timezone(self, df: pd.DataFrame) -> pd.DataFrame:
         """Convert timestamps to UTC and remove timezone info for grouping.

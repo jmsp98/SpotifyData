@@ -1,5 +1,6 @@
 from typing import Optional
 
+import numpy as np
 import pandas as pd
 import pycountry
 import pytz
@@ -114,18 +115,50 @@ class TimeAggregator:
         return local_times
 
     def _build_hourly_listening_records(self, df: pd.DataFrame) -> list[dict]:
-        """Build records of minutes listened per hour.
+        """Build records of minutes listened per hour (vectorized).
+
+        Most plays fit within a single hour. This method handles the common
+        single-hour case with pure vectorized pandas operations and only falls
+        back to a per-row loop for the small minority of plays that cross hour
+        boundaries.
 
         :param df: DataFrame with local_timestamp and msPlayed columns
         :return: List of listening record dictionaries
         """
-        listening_records = []
+        # Ensure local_timestamp is proper datetime (may be object dtype
+        # when adjust_timezone produces mixed-tz timestamps).
+        ts = pd.to_datetime(df["local_timestamp"], utc=True)
+        duration_min = df["msPlayed"].values / 60_000.0
+        minute_vals = ts.dt.minute.values
+        second_vals = ts.dt.second.values
+        minutes_into_hour = minute_vals + second_vals / 60.0
+        minutes_left_in_hour = 60.0 - minutes_into_hour
 
-        for idx, row in df.iterrows():
-            start_time = row["local_timestamp"]
-            duration_minutes = row["msPlayed"] / 60000
+        # Single-hour plays: duration fits within the starting hour
+        single_mask = duration_min <= minutes_left_in_hour
 
-            records = self._split_play_across_hours(start_time, duration_minutes)
+        # ── Fast path: vectorized single-hour records ──
+        single_ts = ts[single_mask]
+        records_df = pd.DataFrame(
+            {
+                "month": (
+                    single_ts.dt.year.astype(str).str.zfill(4)
+                    + "-"
+                    + single_ts.dt.month.astype(str).str.zfill(2)
+                ),
+                "date": single_ts.dt.date,
+                "hour": single_ts.dt.hour,
+                "minutes_listened": duration_min[single_mask],
+            }
+        )
+        listening_records = records_df.to_dict("records")
+
+        # ── Slow path: plays spanning multiple hours ──
+        multi_idx = np.where(~single_mask)[0]
+        for i in multi_idx:
+            start_time = df.iloc[i]["local_timestamp"]
+            dur_min = duration_min[i]
+            records = self._split_play_across_hours(start_time, dur_min)
             listening_records.extend(records)
 
         return listening_records

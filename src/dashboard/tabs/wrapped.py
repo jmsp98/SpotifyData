@@ -606,8 +606,10 @@ class WrappedTab:
                 ],
                 showscale=True,
                 colorbar=dict(
-                    title="Hours",
-                    titlefont=dict(color=WHITE, size=10),
+                    title=dict(
+                        text="Hours",
+                        font=dict(color=WHITE, size=10),
+                    ),
                     tickfont=dict(color=TEXT_SECONDARY, size=9),
                     len=0.8,
                 ),

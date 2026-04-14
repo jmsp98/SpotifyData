@@ -77,20 +77,21 @@ class LookupTab:
 
         :return: Dict with pre-computed artist and song data
         """
-        valid = self._data["valid_plays"]
+        valid = self._data["valid_plays"].copy()
+
+        # Derive temporal columns once to avoid groupby name conflicts
+        ts = pd.to_datetime(valid["timestamp"])
+        valid["_month_period"] = ts.dt.to_period("M")
+        valid["_hour"] = ts.dt.hour
+        valid["_day_num"] = ts.dt.weekday
 
         # Per-artist monthly plays
         artist_monthly = (
-            valid.groupby(
-                [
-                    "artistName",
-                    pd.to_datetime(valid["timestamp"]).dt.to_period("M"),
-                ]
-            )
+            valid.groupby(["artistName", "_month_period"])
             .agg(plays=("msPlayed", "size"), total_ms=("msPlayed", "sum"))
             .reset_index()
         )
-        artist_monthly.columns = ["artistName", "month", "plays", "total_ms"]
+        artist_monthly.rename(columns={"_month_period": "month"}, inplace=True)
         artist_monthly["month_str"] = artist_monthly["month"].astype(str)
 
         # Per-artist yearly plays
@@ -115,17 +116,13 @@ class LookupTab:
 
         # Per-artist hourly/daily pattern
         artist_hour_day = (
-            valid.groupby(
-                [
-                    "artistName",
-                    valid["timestamp"].dt.hour,
-                    valid["timestamp"].dt.weekday,
-                ]
-            )
+            valid.groupby(["artistName", "_hour", "_day_num"])
             .size()
             .reset_index(name="plays")
         )
-        artist_hour_day.columns = ["artistName", "hour", "day_num", "plays"]
+        artist_hour_day.rename(
+            columns={"_hour": "hour", "_day_num": "day_num"}, inplace=True
+        )
 
         # Per-artist top songs per year (for stacked bar, Item 21)
         artist_song_year = (
@@ -136,23 +133,11 @@ class LookupTab:
 
         # Per-song monthly plays
         song_monthly = (
-            valid.groupby(
-                [
-                    "artistName",
-                    "trackName",
-                    pd.to_datetime(valid["timestamp"]).dt.to_period("M"),
-                ]
-            )
+            valid.groupby(["artistName", "trackName", "_month_period"])
             .agg(plays=("msPlayed", "size"), total_ms=("msPlayed", "sum"))
             .reset_index()
         )
-        song_monthly.columns = [
-            "artistName",
-            "trackName",
-            "month",
-            "plays",
-            "total_ms",
-        ]
+        song_monthly.rename(columns={"_month_period": "month"}, inplace=True)
         song_monthly["month_str"] = song_monthly["month"].astype(str)
 
         # Per-song yearly plays
@@ -176,28 +161,17 @@ class LookupTab:
 
         # Per-song hourly/daily pattern
         song_hour_day = (
-            valid.groupby(
-                [
-                    "artistName",
-                    "trackName",
-                    valid["timestamp"].dt.hour,
-                    valid["timestamp"].dt.weekday,
-                ]
-            )
+            valid.groupby(["artistName", "trackName", "_hour", "_day_num"])
             .size()
             .reset_index(name="plays")
         )
-        song_hour_day.columns = [
-            "artistName",
-            "trackName",
-            "hour",
-            "day_num",
-            "plays",
-        ]
+        song_hour_day.rename(
+            columns={"_hour": "hour", "_day_num": "day_num"}, inplace=True
+        )
 
         # Global averages for comparison (Item 22)
         total_plays = len(valid)
-        total_months = valid["timestamp"].dt.to_period("M").nunique()
+        total_months = valid["_month_period"].nunique()
         global_avg_plays_per_month = total_plays / max(total_months, 1)
 
         return {

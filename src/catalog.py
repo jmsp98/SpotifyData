@@ -4,6 +4,7 @@
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Optional
+import numpy as np
 import pandas as pd
 
 
@@ -331,42 +332,57 @@ class CatalogBuilder:
         """
         artists = {}
 
-        # Group songs by artist for efficient lookup
-        songs_by_artist = songs_df.groupby("artistName")
+        # Pre-sort songs once and build a dict of tuples per artist
+        has_original = "originalArtistName" in songs_df.columns
+        songs_sorted = songs_df.sort_values(
+            ["artistName", "plays"], ascending=[True, False]
+        )
+        songs_grouped: dict[str, list[tuple[str, str, int]]] = {}
+        for name_val, track_val, orig_val, plays_val in zip(
+            songs_sorted["artistName"].values,
+            songs_sorted["trackName"].values,
+            (
+                songs_sorted["originalArtistName"].values
+                if has_original
+                else songs_sorted["artistName"].values
+            ),
+            songs_sorted["plays"].values,
+        ):
+            display = orig_val if (has_original and pd.notna(orig_val)) else name_val
+            songs_grouped.setdefault(name_val, []).append(
+                (track_val, display, int(plays_val))
+            )
 
-        # Build base artist objects from overall stats
-        for _, row in plays_df.iterrows():
-            name = row["artistName"]
+        # Build artist objects from plays_df using array access
+        names = plays_df["artistName"].values
+        play_counts = plays_df["play_count"].values
+        time_mins = plays_df["time_played_mins"].values
+        main_plays = (
+            plays_df["main_artist_plays"].values
+            if "main_artist_plays" in plays_df.columns
+            else play_counts
+        )
+        feat_plays = (
+            plays_df["featured_artist_plays"].values
+            if "featured_artist_plays" in plays_df.columns
+            else np.zeros(len(plays_df), dtype=int)
+        )
+        remix_plays_arr = (
+            plays_df["remix_artist_plays"].values
+            if "remix_artist_plays" in plays_df.columns
+            else np.zeros(len(plays_df), dtype=int)
+        )
 
-            # Extract all songs for this artist
-            artist_songs = []
-            if name in songs_by_artist.groups:
-                artist_group = songs_by_artist.get_group(name)
-                # Sort by plays descending
-                artist_group = artist_group.sort_values("plays", ascending=False)
-
-                for _, song_row in artist_group.iterrows():
-                    track = song_row["trackName"]
-                    # Use originalArtistName if available, otherwise just use the artist name
-                    # originalArtistName is only available if remix calculation is enabled and columns exist
-                    if "originalArtistName" in song_row and pd.notna(
-                        song_row["originalArtistName"]
-                    ):
-                        artist_display = song_row["originalArtistName"]
-                    else:
-                        artist_display = name
-
-                    plays = int(song_row["plays"])
-                    artist_songs.append((track, artist_display, plays))
-
+        for i in range(len(names)):
+            name = names[i]
             artist = Artist(
                 name=name,
-                total_plays=int(row["play_count"]),
-                total_minutes=float(row["time_played_mins"]),
-                main_plays=int(row.get("main_artist_plays", row["play_count"])),
-                featured_plays=int(row.get("featured_artist_plays", 0)),
-                remix_plays=int(row.get("remix_artist_plays", 0)),
-                top_songs=artist_songs,
+                total_plays=int(play_counts[i]),
+                total_minutes=float(time_mins[i]),
+                main_plays=int(main_plays[i]),
+                featured_plays=int(feat_plays[i]),
+                remix_plays=int(remix_plays_arr[i]),
+                top_songs=songs_grouped.get(name, []),
             )
             artists[name] = artist
 
@@ -393,6 +409,8 @@ class CatalogBuilder:
     ) -> None:
         """Add first/last play dates and days active.
 
+        Uses vectorized groupby and array iteration for speed.
+
         :param artists: Dictionary of Artist objects to update
         :param all_plays_df: Raw plays dataframe with timestamp column
         """
@@ -406,18 +424,27 @@ class CatalogBuilder:
             unique_songs=("trackName", "nunique"),
         )
 
-        for name, stats in temporal.iterrows():
+        names = temporal.index.values
+        first_plays = temporal["first_play"].values
+        last_plays = temporal["last_play"].values
+        days_active = temporal["days_active"].values
+        unique_songs = temporal["unique_songs"].values
+
+        for i in range(len(names)):
+            name = names[i]
             if name in artists:
-                artists[name].first_play = stats["first_play"]
-                artists[name].last_play = stats["last_play"]
-                artists[name].days_active = int(stats["days_active"])
-                artists[name].unique_songs = int(stats["unique_songs"])
+                artists[name].first_play = first_plays[i]
+                artists[name].last_play = last_plays[i]
+                artists[name].days_active = int(days_active[i])
+                artists[name].unique_songs = int(unique_songs[i])
 
     @staticmethod
     def _add_period_stats(
         artists: dict[str, Artist], period_df: pd.DataFrame, period_type: str
     ) -> None:
         """Add monthly or yearly statistics.
+
+        Uses vectorized iteration over pre-grouped data for speed.
 
         :param artists: Dictionary of Artist objects to update
         :param period_df: DataFrame with period stats
@@ -427,22 +454,34 @@ class CatalogBuilder:
         if period_col not in period_df.columns:
             return
 
-        for _, row in period_df.iterrows():
-            name = row["artistName"]
-            if name not in artists:
-                continue
+        # Filter to known artists once
+        known_mask = period_df["artistName"].isin(artists)
+        relevant = period_df[known_mask]
 
-            period_key = str(row[period_col])
-            stats = PeriodStats(
-                plays=int(row["plays"]),
-                minutes=float(row["time_played_mins"]),
-                unique_songs=int(row.get("unique_songs", 0)),
-            )
+        names = relevant["artistName"].values
+        periods = relevant[period_col].values
+        plays = relevant["plays"].values
+        mins = relevant["time_played_mins"].values
+        unique_songs_arr = (
+            relevant["unique_songs"].values
+            if "unique_songs" in relevant.columns
+            else np.zeros(len(relevant), dtype=int)
+        )
 
-            if period_type == "month":
-                artists[name].monthly_stats[period_key] = stats
-            else:  # year
-                artists[name].yearly_stats[int(period_key)] = stats
+        if period_type == "month":
+            for i in range(len(names)):
+                artists[names[i]].monthly_stats[str(periods[i])] = PeriodStats(
+                    plays=int(plays[i]),
+                    minutes=float(mins[i]),
+                    unique_songs=int(unique_songs_arr[i]),
+                )
+        else:
+            for i in range(len(names)):
+                artists[names[i]].yearly_stats[int(periods[i])] = PeriodStats(
+                    plays=int(plays[i]),
+                    minutes=float(mins[i]),
+                    unique_songs=int(unique_songs_arr[i]),
+                )
 
     @staticmethod
     def _fill_missing_periods(artists: dict[str, Artist]) -> None:

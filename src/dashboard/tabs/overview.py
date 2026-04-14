@@ -445,8 +445,10 @@ class OverviewTab:
                 ],
                 showscale=True,
                 colorbar=dict(
-                    title="Hours",
-                    titlefont=dict(color=WHITE, size=11),
+                    title=dict(
+                        text="Hours",
+                        font=dict(color=WHITE, size=11),
+                    ),
                     tickfont=dict(color=TEXT_SECONDARY, size=10),
                     len=0.5,
                 ),

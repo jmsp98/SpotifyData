@@ -40,51 +40,99 @@ class SongListeningPatternAnalyser:
         return self
 
     def _calculate_song_stats(self) -> None:
-        """Calculate statistics for each song including determined song length."""
+        """Calculate statistics for each song including determined song length.
+
+        Uses vectorized groupby operations instead of per-group iteration.
+        """
         df_valid = self.df[self.df["msPlayed"] >= MIN_PLAY_MS].copy()
 
-        all_song_groups = self.df.groupby(["artistName", "trackName"])
-        valid_song_groups = df_valid.groupby(["artistName", "trackName"])
+        # Count total plays (all) and valid plays per song
+        all_counts = (
+            self.df.groupby(["artistName", "trackName"])
+            .size()
+            .reset_index(name="listen_count")
+        )
+        valid_counts = (
+            df_valid.groupby(["artistName", "trackName"])
+            .agg(
+                valid_plays=("msPlayed", "size"),
+                avg_ms_played=("msPlayed", "mean"),
+                max_ms_played=("msPlayed", "max"),
+                p90_ms_played=("msPlayed", lambda x: x.quantile(0.90)),
+            )
+            .reset_index()
+        )
 
-        stats_list = self._build_song_stats_list(all_song_groups, valid_song_groups)
+        # Merge and filter by minimum listens
+        stats = all_counts.merge(
+            valid_counts, on=["artistName", "trackName"], how="inner"
+        )
+        stats = stats[stats["valid_plays"] >= MIN_LISTENS_FOR_PATTERN].copy()
 
-        self.song_stats = pd.DataFrame(stats_list)
+        if len(stats) == 0:
+            self.song_stats = pd.DataFrame()
+            return
+
+        # Determine song length using mode-based approach
+        # Get the mode (most frequent msPlayed) per song from valid plays
+        mode_df = self._compute_modes(df_valid, stats)
+        stats = stats.merge(mode_df, on=["artistName", "trackName"], how="left")
+
+        # Tiered approach: mode if occurrences >= MIN_DURATION_OCCURRENCES,
+        # else p90 if valid_plays >= MIN_PLAYS_FOR_PERCENTILE, else max
+        stats["song_length_ms"] = np.where(
+            stats["mode_occurrences"] >= MIN_DURATION_OCCURRENCES,
+            stats["mode_ms"],
+            np.where(
+                stats["valid_plays"] >= MIN_PLAYS_FOR_PERCENTILE,
+                stats["p90_ms_played"],
+                stats["max_ms_played"],
+            ),
+        )
+
+        stats = stats[
+            [
+                "artistName",
+                "trackName",
+                "listen_count",
+                "valid_plays",
+                "song_length_ms",
+                "mode_occurrences",
+                "avg_ms_played",
+            ]
+        ].copy()
+
+        self.song_stats = stats
 
         if len(self.song_stats) > 0:
             self._add_song_identifier()
 
-    def _build_song_stats_list(self, all_song_groups, valid_song_groups) -> list[dict]:
-        """Build list of statistics dictionaries for each song.
+    def _compute_modes(
+        self, df_valid: pd.DataFrame, stats: pd.DataFrame
+    ) -> pd.DataFrame:
+        """Compute mode msPlayed and its occurrence count per song.
 
-        :param all_song_groups: Grouped dataframe of all plays
-        :param valid_song_groups: Grouped dataframe of valid plays only
-        :return: List of stat dictionaries for each song
+        :param df_valid: Valid plays DataFrame
+        :param stats: Stats DataFrame with artistName/trackName to filter
+        :return: DataFrame with artistName, trackName, mode_ms, mode_occurrences
         """
-        stats_list = []
-        for (artist, track), valid_group in valid_song_groups:
-            total_plays = len(all_song_groups.get_group((artist, track)))
-            valid_listen_count = len(valid_group)
+        # Filter to relevant songs only
+        keys = stats[["artistName", "trackName"]]
+        relevant = df_valid.merge(keys, on=["artistName", "trackName"], how="inner")
 
-            if valid_listen_count < MIN_LISTENS_FOR_PATTERN:
-                continue
+        # Get value counts per song
+        vc = (
+            relevant.groupby(["artistName", "trackName", "msPlayed"])
+            .size()
+            .reset_index(name="count")
+        )
+        # Get the mode (most frequent value) per song
+        idx = vc.groupby(["artistName", "trackName"])["count"].idxmax()
+        modes = vc.loc[idx, ["artistName", "trackName", "msPlayed", "count"]].rename(
+            columns={"msPlayed": "mode_ms", "count": "mode_occurrences"}
+        )
 
-            song_length_ms, mode_occurrences = self._determine_song_length(
-                valid_group, valid_listen_count
-            )
-
-            stats_list.append(
-                {
-                    "artistName": artist,
-                    "trackName": track,
-                    "listen_count": total_plays,
-                    "valid_plays": valid_listen_count,
-                    "song_length_ms": song_length_ms,
-                    "mode_occurrences": mode_occurrences,
-                    "avg_ms_played": valid_group["msPlayed"].mean(),
-                }
-            )
-
-        return stats_list
+        return modes
 
     def _determine_song_length(
         self, valid_group: pd.DataFrame, valid_listen_count: int
