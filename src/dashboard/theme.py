@@ -31,11 +31,12 @@ POSITIVE_DELTA = "#1DB954"
 NEGATIVE_DELTA = "#EF476F"
 
 # ── Plotly layout defaults ───────────────────────────────────────────────────
+DEFAULT_MARGIN = dict(l=40, r=20, t=40, b=40)
+
 PLOTLY_LAYOUT = dict(
     paper_bgcolor=DARK_SURFACE,
     plot_bgcolor=DARK_SURFACE,
     font=dict(color=WHITE, family="Circular, Helvetica, Arial, sans-serif"),
-    margin=dict(l=40, r=20, t=40, b=40),
     hoverlabel=dict(
         bgcolor=CARD_BG,
         font_size=13,

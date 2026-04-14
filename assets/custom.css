@@ -1,0 +1,109 @@
+/* ── Dropdown overrides ─────────────────────────────────────────────────────
+   Fix white-on-white text in Dash dropdowns with DARKLY theme (Item 1).
+   Forces dark backgrounds and white text across all dropdown states.
+*/
+
+/* Main dropdown container */
+.Select-control,
+.Select--single > .Select-control,
+.Select--multi > .Select-control {
+    background-color: #282828 !important;
+    border-color: #333333 !important;
+    color: #FFFFFF !important;
+}
+
+/* Selected value text */
+.Select-value-label,
+.Select--single > .Select-control .Select-value .Select-value-label {
+    color: #FFFFFF !important;
+}
+
+/* Placeholder text */
+.Select-placeholder {
+    color: #727272 !important;
+}
+
+/* Search input text */
+.Select-input > input {
+    color: #FFFFFF !important;
+}
+
+/* Dropdown menu (the popup) */
+.Select-menu-outer {
+    background-color: #282828 !important;
+    border-color: #333333 !important;
+}
+
+/* Individual options */
+.VirtualizedSelectOption,
+.Select-option {
+    background-color: #282828 !important;
+    color: #FFFFFF !important;
+}
+
+/* Hovered option */
+.VirtualizedSelectFocusedOption,
+.Select-option.is-focused {
+    background-color: #333333 !important;
+    color: #1DB954 !important;
+}
+
+/* Selected option */
+.Select-option.is-selected {
+    background-color: #1DB954 !important;
+    color: #FFFFFF !important;
+}
+
+/* Clear indicator */
+.Select-clear-zone {
+    color: #B3B3B3 !important;
+}
+
+/* Arrow indicator */
+.Select-arrow-zone {
+    color: #B3B3B3 !important;
+}
+
+/* Multi-value tags */
+.Select--multi .Select-value {
+    background-color: #1DB954 !important;
+    border-color: #1DB954 !important;
+    color: #FFFFFF !important;
+}
+
+/* ── Dash-specific dropdown overrides (Dash 4.x uses different classes) ── */
+.dash-dropdown .Select-control {
+    background-color: #282828 !important;
+}
+
+/* DatePickerRange overrides */
+.DateRangePickerInput {
+    background-color: #282828 !important;
+    border-color: #333333 !important;
+}
+
+.DateInput_input {
+    background-color: #282828 !important;
+    color: #FFFFFF !important;
+    border-color: #333333 !important;
+    font-size: 12px !important;
+}
+
+/* ── Scrollbar styling ─────────────────────────────────────────────────────*/
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: #191414;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #333333;
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #555555;
+}

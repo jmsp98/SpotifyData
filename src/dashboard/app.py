@@ -52,6 +52,10 @@ class DashboardApp:
         self._data = data
         self._app = dash.Dash(
             __name__,
+            assets_folder=str(
+                __import__("pathlib").Path(__file__).resolve().parent.parent.parent
+                / "assets"
+            ),
             external_stylesheets=[
                 dbc.themes.DARKLY,
                 dbc.icons.BOOTSTRAP,
@@ -76,7 +80,23 @@ class DashboardApp:
     # ── Layout ───────────────────────────────────────────────────────────
 
     def _setup_layout(self) -> None:
-        """Build the top-level Dash layout: sidebar + content area."""
+        """Build the top-level Dash layout: sidebar + all tab panels.
+
+        All tabs are rendered upfront and shown/hidden via CSS display
+        to preserve tab state across navigation (Item 4).
+        """
+        # Pre-render all tab layouts
+        tab_panels = []
+        for tab_id, tab_obj in self._tabs.items():
+            is_default = tab_id == "overview"
+            tab_panels.append(
+                html.Div(
+                    tab_obj.get_layout(),
+                    id=f"tab-panel-{tab_id}",
+                    style={"display": "block" if is_default else "none"},
+                )
+            )
+
         self._app.layout = html.Div(
             [
                 dcc.Store(id="sidebar-collapsed", data=False),
@@ -86,6 +106,7 @@ class DashboardApp:
                     [
                         self._build_sidebar(),
                         html.Div(
+                            tab_panels,
                             id="page-content",
                             style={
                                 "marginLeft": SIDEBAR_WIDTH_EXPANDED,
@@ -341,21 +362,22 @@ class DashboardApp:
             return [active] + styles
 
     def _register_tab_content(self) -> None:
-        """Render the active tab's layout into the page-content area."""
+        """Toggle visibility of pre-rendered tab panels based on active tab.
+
+        All tabs are rendered once in the initial layout; this callback only
+        shows/hides them via CSS display property to preserve state (Item 4).
+        """
+        tab_ids = [item["id"] for item in NAV_ITEMS]
 
         @self._app.callback(
-            Output("page-content", "children"),
-            [
-                Input("active-tab", "data"),
-                Input("global-date-range", "start_date"),
-                Input("global-date-range", "end_date"),
-            ],
+            [Output(f"tab-panel-{tid}", "style") for tid in tab_ids],
+            Input("active-tab", "data"),
         )
-        def render_tab(active_tab: str, start_date: str, end_date: str):
-            tab = self._tabs.get(active_tab)
-            if tab is None:
-                return html.Div("Tab not found", style={"color": WHITE})
-            return tab.get_layout(start_date=start_date, end_date=end_date)
+        def toggle_tabs(active_tab: str):
+            return [
+                {"display": "block"} if tid == active_tab else {"display": "none"}
+                for tid in tab_ids
+            ]
 
     # ── Public API ───────────────────────────────────────────────────────
 

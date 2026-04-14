@@ -12,6 +12,7 @@ from dash import html
 from src.dashboard.theme import (
     CARD_BG,
     CARD_BORDER,
+    CHART_COLOURS,
     GREEN,
     HIGHLIGHT_CARD_STYLE,
     STAT_CARD_STYLE,
@@ -274,3 +275,76 @@ def format_number(value: int) -> str:
     :return: Comma-separated string (e.g. "12,345")
     """
     return f"{value:,}"
+
+
+def format_song_label(track_name: str, artist_name: str) -> str:
+    """Format a song label with multi-line wrapping for bar chart axes.
+
+    Splits into "Song Name<br>(Remix)<br>Artist" when applicable.
+
+    :param track_name: Track name string
+    :param artist_name: Artist name string
+    :return: HTML-formatted multi-line label
+    """
+    # Detect remix/version suffix in parentheses or brackets
+    import re
+
+    base = track_name.strip()
+    suffix = ""
+
+    # Extract trailing parenthetical (e.g., "(Remix)", "(feat. X)")
+    match = re.search(r"(\s*[\(\[].*[\)\]])$", base)
+    if match:
+        suffix = match.group(1).strip()
+        base = base[: match.start()].strip()
+
+    parts = [base]
+    if suffix:
+        parts.append(suffix)
+    parts.append(artist_name)
+
+    return "<br>".join(parts)
+
+
+def generate_bar_colours(n: int) -> list[str]:
+    """Generate a list of varied colours for bar charts.
+
+    Uses the CHART_COLOURS palette, cycling if needed, to avoid monotone
+    green bars across all charts (Item 2).
+
+    :param n: Number of colours needed
+    :return: List of hex colour strings
+    """
+    return [CHART_COLOURS[i % len(CHART_COLOURS)] for i in range(n)]
+
+
+def generate_gradient_colours(
+    base_hex: str, n: int, lightness_range: tuple[float, float] = (0.3, 0.9)
+) -> list[str]:
+    """Generate a gradient of shades from a single base colour.
+
+    Useful for single-category bar charts where items should be visually
+    distinct but thematically unified.
+
+    :param base_hex: Base colour hex string (e.g. "#1DB954")
+    :param n: Number of shades to generate
+    :param lightness_range: (min, max) lightness factors (0-1)
+    :return: List of hex colour strings
+    """
+    import colorsys
+
+    # Parse hex
+    base_hex = base_hex.lstrip("#")
+    r, g, b = int(base_hex[:2], 16), int(base_hex[2:4], 16), int(base_hex[4:6], 16)
+    h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+
+    min_l, max_l = lightness_range
+    colours = []
+    for i in range(n):
+        factor = min_l + (max_l - min_l) * i / max(n - 1, 1)
+        new_v = min(1.0, v * factor / 0.6)  # scale relative to base brightness
+        new_s = min(1.0, s * (1.0 - 0.3 * (factor - 0.6)))  # desaturate lighter
+        r2, g2, b2 = colorsys.hsv_to_rgb(h, max(0, new_s), new_v)
+        colours.append(f"#{int(r2 * 255):02x}{int(g2 * 255):02x}{int(b2 * 255):02x}")
+
+    return colours

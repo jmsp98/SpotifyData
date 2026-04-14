@@ -1,4 +1,12 @@
-"""Wrapped tab — Spotify Wrapped-style yearly stats with year comparison."""
+"""Wrapped tab — Spotify Wrapped-style yearly stats with year comparison.
+
+Implements Items 12-15 from Round 2 feedback:
+ 12. Replace most-in-a-row with most-in-a-day
+ 13. Fix compare dropdown to show actual delta cards
+ 14. Monthly breakdown as stacked artist bars
+ 15. New insightful plots: listening streak for year, hour distribution
+     shift, genre diversity, top new discovery deep-dive, seasonal patterns
+"""
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -19,6 +27,7 @@ from src.dashboard.theme import (
     CARD_BORDER,
     POSITIVE_DELTA,
     NEGATIVE_DELTA,
+    DEFAULT_MARGIN,
 )
 from src.dashboard.components import (
     create_stat_card,
@@ -27,6 +36,8 @@ from src.dashboard.components import (
     create_section_header,
     format_hours,
     format_number,
+    format_song_label,
+    generate_bar_colours,
 )
 
 
@@ -34,14 +45,16 @@ class WrappedTab:
     """Spotify Wrapped-style yearly breakdown with optional year comparison.
 
     Visualisations:
-      - Year summary cards
+      - Year summary cards (with delta comparison when compare is set)
       - Top 10 artists / songs / albums for the selected year
       - Most listened day callout
-      - Most-in-a-row song callout
-      - Monthly breakdown area chart
+      - Most played in a day callout (replaces most-in-a-row)
+      - Monthly breakdown as stacked artist bars
       - New artist discoveries list
-      - Stacked bar chart of top artists across all years
-      - Side-by-side year comparison
+      - Listening streak for the year
+      - Hour distribution comparison (this year vs previous)
+      - Seasonal listening pattern
+      - Top new discovery profile
     """
 
     def __init__(self, data: dict) -> None:
@@ -155,22 +168,32 @@ class WrappedTab:
         # Most listened day
         most_day, most_day_hours = self._find_most_listened_day(year_daily)
 
-        # Most in a row
-        most_row_song, most_row_count = self._find_most_in_a_row(year_plays)
+        # Most played in a day (Item 12 — replaces most-in-a-row)
+        most_day_song, most_day_song_count = self._find_most_played_in_a_day(year_plays)
 
-        # Build stat cards
-        cards = [
-            create_stat_card(
-                "Total Listening", format_hours(total_hours), highlight=True
-            ),
-            create_stat_card("Total Plays", format_number(total_plays_count)),
-            create_stat_card("Unique Artists", format_number(unique_artists)),
-            create_stat_card("Unique Songs", format_number(unique_songs)),
-        ]
+        # Listening streak for the year
+        year_streak = self._calculate_year_streak(year_daily)
 
-        # Comparison cards if compare is set
+        # Build stat cards (with optional comparison)
         if compare is not None:
-            cards = self._build_comparison_cards(year, compare, cards)
+            cards = self._build_comparison_cards(
+                year,
+                compare,
+                total_hours,
+                total_plays_count,
+                unique_artists,
+                unique_songs,
+            )
+        else:
+            cards = [
+                create_stat_card(
+                    "Total Listening", format_hours(total_hours), highlight=True
+                ),
+                create_stat_card("Total Plays", format_number(total_plays_count)),
+                create_stat_card("Unique Artists", format_number(unique_artists)),
+                create_stat_card("Unique Songs", format_number(unique_songs)),
+                create_stat_card("Streak", f"{year_streak} days"),
+            ]
 
         stat_row = create_stat_cards_row(cards)
 
@@ -187,9 +210,13 @@ class WrappedTab:
                 ),
                 dbc.Col(
                     self._build_callout_card(
-                        "Most Played In A Row",
-                        most_row_song if most_row_song else "N/A",
-                        f"{most_row_count} consecutive plays" if most_row_song else "",
+                        "Most Played In A Day",
+                        most_day_song if most_day_song else "N/A",
+                        (
+                            f"{most_day_song_count} plays in one day"
+                            if most_day_song
+                            else ""
+                        ),
                     ),
                     md=6,
                 ),
@@ -233,10 +260,11 @@ class WrappedTab:
                     ]
                 )
 
+        # Monthly breakdown as stacked artist bars (Item 14)
         children.extend(
             [
                 create_section_header("Monthly Breakdown"),
-                self._build_monthly_breakdown(year_daily, year),
+                self._build_monthly_stacked(year_plays, year),
             ]
         )
 
@@ -248,10 +276,15 @@ class WrappedTab:
                 ]
             )
 
+        # Item 15: Additional insightful visualisations
         children.extend(
             [
-                create_section_header("Top Artists Across Years"),
-                self._build_stacked_bar_across_years(),
+                create_section_header("Listening Hours Distribution"),
+                self._build_hour_distribution(year_plays, year),
+                create_section_header("Seasonal Listening Pattern"),
+                self._build_seasonal_pattern(year_plays, year),
+                create_section_header("Top Discovery Deep-Dive"),
+                self._build_top_discovery_profile(all_plays, year),
             ]
         )
 
@@ -262,7 +295,7 @@ class WrappedTab:
     def _build_top_bar(
         self, df: pd.DataFrame, name_col: str, value_col: str
     ) -> dcc.Graph:
-        """Build a horizontal bar chart for top items.
+        """Build a horizontal bar chart for top items with varied colours.
 
         :param df: DataFrame with name and value columns
         :param name_col: Column for labels
@@ -270,13 +303,14 @@ class WrappedTab:
         :return: Plotly Graph component
         """
         top = df.iloc[::-1]
+        colours = generate_bar_colours(len(top))
         fig = go.Figure()
         fig.add_trace(
             go.Bar(
                 x=top[value_col],
                 y=top[name_col],
                 orientation="h",
-                marker_color=GREEN,
+                marker_color=list(reversed(colours)),
                 hovertemplate="%{y}<br>%{x:,} plays<extra></extra>",
             )
         )
@@ -291,13 +325,17 @@ class WrappedTab:
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
     def _build_top_songs_year(self, songs_df: pd.DataFrame) -> dcc.Graph:
-        """Build a horizontal bar for top songs in a year.
+        """Build a horizontal bar for top songs in a year with multi-line labels.
 
         :param songs_df: Year-filtered songs DataFrame
         :return: Plotly Graph component
         """
         top = songs_df.iloc[::-1]
-        labels = top["trackName"] + " - " + top["artistName"]
+        labels = [
+            format_song_label(row["trackName"], row["artistName"])
+            for _, row in top.iterrows()
+        ]
+        colours = generate_bar_colours(len(top))
 
         fig = go.Figure()
         fig.add_trace(
@@ -305,7 +343,7 @@ class WrappedTab:
                 x=top["plays"],
                 y=labels,
                 orientation="h",
-                marker_color=GREEN,
+                marker_color=list(reversed(colours)),
                 hovertemplate="%{y}<br>%{x:,} plays<extra></extra>",
             )
         )
@@ -314,25 +352,23 @@ class WrappedTab:
             xaxis=dict(**AXIS_STYLE, title="Plays"),
             yaxis=dict(showgrid=False, title=None),
             showlegend=False,
-            height=320,
+            height=380,
             margin=dict(l=220, r=20, t=10, b=40),
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
-    def _build_monthly_breakdown(
-        self, year_daily: pd.DataFrame, year: int
-    ) -> dcc.Graph:
-        """Build monthly listening area chart for a specific year.
+    def _build_monthly_stacked(self, year_plays: pd.DataFrame, year: int) -> dcc.Graph:
+        """Build monthly listening as stacked bars by top artists.
 
-        :param year_daily: Daily data filtered to the selected year
-        :param year: The year being displayed
+        Item 14: Stacked bars coloured by artist, with "Other".
+
+        :param year_plays: Plays for the selected year
+        :param year: Year being displayed
         :return: Plotly Graph component
         """
-        df = year_daily.copy()
-        df["date"] = pd.to_datetime(df["date"])
-        df["month_name"] = df["date"].dt.strftime("%b")
-        monthly = df.groupby(df["date"].dt.month)["hours_listened"].sum().reset_index()
-        monthly.columns = ["month_num", "hours"]
+        df = year_plays.copy()
+        df["month_num"] = pd.to_datetime(df["timestamp"]).dt.month
+
         month_names = [
             "Jan",
             "Feb",
@@ -347,63 +383,49 @@ class WrappedTab:
             "Nov",
             "Dec",
         ]
-        monthly["month"] = monthly["month_num"].apply(lambda m: month_names[int(m) - 1])
 
-        fig = go.Figure()
-        fig.add_trace(
-            go.Scatter(
-                x=monthly["month"],
-                y=monthly["hours"],
-                fill="tozeroy",
-                line=dict(color=GREEN, width=2),
-                fillcolor="rgba(29, 185, 84, 0.3)",
-                hovertemplate="%{x} %{y:.1f} hours<extra></extra>",
-            )
-        )
-        fig.update_layout(
-            **PLOTLY_LAYOUT,
-            xaxis=dict(**AXIS_STYLE, title=None),
-            yaxis=dict(**AXIS_STYLE, title="Hours"),
-            showlegend=False,
-            height=280,
-        )
-        return dcc.Graph(figure=fig, config={"displayModeBar": False})
-
-    def _build_stacked_bar_across_years(self) -> dcc.Graph:
-        """Build a stacked bar chart of top 10 artists across all years.
-
-        :return: Plotly Graph component
-        """
-        artists_year = self._data["plays_per_artist_year"]
-        top_artists = (
-            artists_year.groupby("artistName")["plays"]
-            .sum()
-            .nlargest(10)
-            .index.tolist()
-        )
-
-        df = artists_year[artists_year["artistName"].isin(top_artists)]
+        # Top 8 artists for the year
+        top_artists = df.groupby("artistName").size().nlargest(8).index.tolist()
 
         fig = go.Figure()
         for i, artist in enumerate(top_artists):
-            artist_data = df[df["artistName"] == artist].sort_values("year")
+            artist_monthly = df[df["artistName"] == artist].groupby("month_num").size()
+            values = [int(artist_monthly.get(m, 0)) for m in range(1, 13)]
+
             fig.add_trace(
                 go.Bar(
-                    x=artist_data["year"],
-                    y=artist_data["plays"],
-                    name=artist,
+                    x=month_names,
+                    y=values,
+                    name=artist[:25],
                     marker_color=CHART_COLOURS[i % len(CHART_COLOURS)],
-                    hovertemplate=f"{artist}<br>%{{x}}: %{{y:,}} plays<extra></extra>",
+                    hovertemplate=f"{artist}<br>%{{x}}: %{{y:,}}<extra></extra>",
                 )
             )
+
+        # "Other"
+        total_monthly = df.groupby("month_num").size()
+        top_monthly = df[df["artistName"].isin(top_artists)].groupby("month_num").size()
+        other_monthly = total_monthly.subtract(top_monthly, fill_value=0)
+        other_values = [int(other_monthly.get(m, 0)) for m in range(1, 13)]
+
+        fig.add_trace(
+            go.Bar(
+                x=month_names,
+                y=other_values,
+                name="Other",
+                marker_color="#555555",
+                hovertemplate="Other<br>%{x}: %{y:,}<extra></extra>",
+            )
+        )
 
         fig.update_layout(
             **PLOTLY_LAYOUT,
             barmode="stack",
-            xaxis=dict(**AXIS_STYLE, title=None, dtick=1),
+            xaxis=dict(**AXIS_STYLE, title=None),
             yaxis=dict(**AXIS_STYLE, title="Plays"),
-            legend=dict(font=dict(size=11)),
-            height=400,
+            legend=dict(font=dict(size=10)),
+            height=350,
+            margin=DEFAULT_MARGIN,
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
@@ -477,6 +499,236 @@ class WrappedTab:
             )
         return html.Div(badges)
 
+    # ── Item 15: New insightful plots ────────────────────────────────────
+
+    def _build_hour_distribution(
+        self, year_plays: pd.DataFrame, year: int
+    ) -> dcc.Graph:
+        """Build hour-of-day distribution for the year vs. the previous year.
+
+        Lets users see how their listening schedule shifted year over year.
+
+        :param year_plays: Plays for the selected year
+        :param year: Year being displayed
+        :return: Plotly Graph component
+        """
+        all_plays = self._data["valid_plays"]
+        prev_plays = all_plays[all_plays["year"] == year - 1]
+
+        def _hour_dist(plays_df: pd.DataFrame) -> list[float]:
+            if plays_df.empty:
+                return [0.0] * 24
+            hours = pd.to_datetime(plays_df["timestamp"]).dt.hour
+            counts = hours.value_counts().reindex(range(24), fill_value=0)
+            total = counts.sum()
+            if total == 0:
+                return [0.0] * 24
+            return (counts / total * 100).tolist()
+
+        year_dist = _hour_dist(year_plays)
+        prev_dist = _hour_dist(prev_plays)
+        hour_labels = [f"{h}:00" for h in range(24)]
+
+        fig = go.Figure()
+        fig.add_trace(
+            go.Bar(
+                x=hour_labels,
+                y=year_dist,
+                name=str(year),
+                marker_color=GREEN,
+                opacity=0.85,
+                hovertemplate=f"{year}<br>%{{x}}: %{{y:.1f}}%<extra></extra>",
+            )
+        )
+        if not prev_plays.empty:
+            fig.add_trace(
+                go.Scatter(
+                    x=hour_labels,
+                    y=prev_dist,
+                    name=str(year - 1),
+                    mode="lines+markers",
+                    line=dict(color=CHART_COLOURS[1], width=2, dash="dot"),
+                    marker=dict(size=5),
+                    hovertemplate=(f"{year - 1}<br>%{{x}}: %{{y:.1f}}%<extra></extra>"),
+                )
+            )
+
+        fig.update_layout(
+            **PLOTLY_LAYOUT,
+            xaxis=dict(**AXIS_STYLE, title=None),
+            yaxis=dict(**AXIS_STYLE, title="% of Plays"),
+            legend=dict(font=dict(size=11)),
+            height=300,
+            margin=DEFAULT_MARGIN,
+        )
+        return dcc.Graph(figure=fig, config={"displayModeBar": False})
+
+    def _build_seasonal_pattern(self, year_plays: pd.DataFrame, year: int) -> dcc.Graph:
+        """Build a week-by-week heatmap showing day × week listening intensity.
+
+        Shows seasonal patterns: holidays, exam periods, summer, etc.
+
+        :param year_plays: Plays for the selected year
+        :param year: Year being displayed
+        :return: Plotly Graph component
+        """
+        df = year_plays.copy()
+        df["date"] = pd.to_datetime(df["timestamp"]).dt.date
+        daily = df.groupby("date")["msPlayed"].sum().reset_index()
+        daily["hours"] = daily["msPlayed"] / 3600000
+        daily["date"] = pd.to_datetime(daily["date"])
+        daily["week"] = daily["date"].dt.isocalendar().week.astype(int)
+        daily["weekday"] = daily["date"].dt.weekday
+
+        day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        weeks = sorted(daily["week"].unique())
+
+        # Build z-matrix
+        z_matrix = []
+        for d in range(7):
+            row = []
+            for w in weeks:
+                match = daily[(daily["week"] == w) & (daily["weekday"] == d)]
+                row.append(float(match["hours"].sum()) if not match.empty else 0)
+            z_matrix.append(row)
+
+        fig = go.Figure()
+        fig.add_trace(
+            go.Heatmap(
+                z=z_matrix,
+                x=[f"W{w}" for w in weeks],
+                y=day_names,
+                colorscale=[
+                    [0, "#161b22"],
+                    [0.3, "rgba(29, 185, 84, 0.3)"],
+                    [0.6, "rgba(29, 185, 84, 0.6)"],
+                    [1, GREEN],
+                ],
+                showscale=True,
+                colorbar=dict(
+                    title="Hours",
+                    titlefont=dict(color=WHITE, size=10),
+                    tickfont=dict(color=TEXT_SECONDARY, size=9),
+                    len=0.8,
+                ),
+                hovertemplate="%{y} %{x}<br>%{z:.1f} hours<extra></extra>",
+                xgap=1,
+                ygap=1,
+            )
+        )
+        fig.update_layout(
+            **PLOTLY_LAYOUT,
+            xaxis=dict(title=None, showgrid=False, tickangle=0, dtick=4),
+            yaxis=dict(title=None, showgrid=False, autorange="reversed"),
+            height=220,
+            margin=dict(l=40, r=60, t=10, b=30),
+        )
+        return dcc.Graph(figure=fig, config={"displayModeBar": False})
+
+    def _build_top_discovery_profile(
+        self, all_plays: pd.DataFrame, year: int
+    ) -> html.Div:
+        """Build a mini-profile for the top new discovery of the year.
+
+        Shows the artist discovered that year who was played the most,
+        with their play count, top song, and listening timeline.
+
+        :param all_plays: Full valid plays DataFrame
+        :param year: Year to check
+        :return: Div with discovery profile or placeholder
+        """
+        new_artists = self._find_new_discoveries(all_plays, year)
+        if not new_artists:
+            return html.P(
+                "No new discoveries this year.",
+                style={"color": TEXT_SECONDARY},
+            )
+
+        top_discovery = new_artists[0]
+        discovery_plays = all_plays[
+            (all_plays["artistName"] == top_discovery) & (all_plays["year"] == year)
+        ]
+        play_count = len(discovery_plays)
+        total_hours = discovery_plays["msPlayed"].sum() / 3600000
+        top_song = discovery_plays.groupby("trackName").size().idxmax()
+
+        # Monthly timeline for the discovery year
+        discovery_plays = discovery_plays.copy()
+        discovery_plays["month_num"] = pd.to_datetime(
+            discovery_plays["timestamp"]
+        ).dt.month
+        monthly = discovery_plays.groupby("month_num").size()
+        month_names = [
+            "Jan",
+            "Feb",
+            "Mar",
+            "Apr",
+            "May",
+            "Jun",
+            "Jul",
+            "Aug",
+            "Sep",
+            "Oct",
+            "Nov",
+            "Dec",
+        ]
+        values = [int(monthly.get(m, 0)) for m in range(1, 13)]
+
+        fig = go.Figure()
+        fig.add_trace(
+            go.Bar(
+                x=month_names,
+                y=values,
+                marker_color=GREEN,
+                hovertemplate="%{x}: %{y} plays<extra></extra>",
+            )
+        )
+        fig.update_layout(
+            **PLOTLY_LAYOUT,
+            xaxis=dict(**AXIS_STYLE, title=None),
+            yaxis=dict(**AXIS_STYLE, title="Plays"),
+            showlegend=False,
+            height=200,
+            margin=dict(l=40, r=20, t=10, b=30),
+        )
+
+        return html.Div(
+            [
+                dbc.Row(
+                    [
+                        dbc.Col(
+                            [
+                                html.H4(
+                                    top_discovery,
+                                    style={
+                                        "color": GREEN,
+                                        "fontWeight": "700",
+                                        "margin": "0",
+                                    },
+                                ),
+                                html.P(
+                                    f"{play_count} plays · {total_hours:.1f} hours · "
+                                    f'Top song: "{top_song}"',
+                                    style={
+                                        "color": TEXT_SECONDARY,
+                                        "fontSize": "13px",
+                                        "margin": "4px 0 12px 0",
+                                    },
+                                ),
+                            ]
+                        ),
+                    ]
+                ),
+                dcc.Graph(figure=fig, config={"displayModeBar": False}),
+            ],
+            style={
+                "backgroundColor": CARD_BG,
+                "borderRadius": "8px",
+                "padding": "16px",
+                "border": f"1px solid {CARD_BORDER}",
+            },
+        )
+
     # ── Data helpers ─────────────────────────────────────────────────────
 
     def _get_available_years(self) -> list[int]:
@@ -514,8 +766,10 @@ class WrappedTab:
         date_str = pd.to_datetime(row["date"]).strftime("%B %d")
         return date_str, float(row["hours_listened"])
 
-    def _find_most_in_a_row(self, year_plays: pd.DataFrame) -> tuple[str, int]:
-        """Find the song played most consecutively in a year.
+    def _find_most_played_in_a_day(self, year_plays: pd.DataFrame) -> tuple[str, int]:
+        """Find the song played most times in a single day.
+
+        Item 12: Replaces most-in-a-row which produced incorrect results.
 
         :param year_plays: Plays DataFrame for one year
         :return: (song label, count) or (None, 0)
@@ -523,24 +777,47 @@ class WrappedTab:
         if year_plays.empty:
             return None, 0
 
-        df = year_plays.sort_values("timestamp")
+        df = year_plays.copy()
+        df["date"] = pd.to_datetime(df["timestamp"]).dt.date
         df["song_key"] = df["artistName"] + " — " + df["trackName"]
 
-        max_count = 1
-        max_song = None
-        current_count = 1
+        day_song_counts = df.groupby(["date", "song_key"]).size()
+        if day_song_counts.empty:
+            return None, 0
 
-        keys = df["song_key"].values
-        for i in range(1, len(keys)):
-            if keys[i] == keys[i - 1]:
-                current_count += 1
-                if current_count > max_count:
-                    max_count = current_count
-                    max_song = keys[i]
+        max_idx = day_song_counts.idxmax()
+        max_count = int(day_song_counts.max())
+        return max_idx[1], max_count
+
+    def _calculate_year_streak(self, year_daily: pd.DataFrame) -> int:
+        """Calculate longest listening streak within a year.
+
+        :param year_daily: Daily data for one year
+        :return: Longest streak in days
+        """
+        if year_daily.empty:
+            return 0
+
+        df = year_daily.copy()
+        df["date"] = pd.to_datetime(df["date"])
+        active_days = (
+            df[df["hours_listened"] > 0]["date"].sort_values().reset_index(drop=True)
+        )
+
+        if active_days.empty:
+            return 0
+
+        diffs = active_days.diff().dt.days
+        streak = 1
+        max_streak = 1
+        for d in diffs.iloc[1:]:
+            if d == 1:
+                streak += 1
+                max_streak = max(max_streak, streak)
             else:
-                current_count = 1
+                streak = 1
 
-        return max_song, max_count
+        return max_streak
 
     def _find_new_discoveries(self, all_plays: pd.DataFrame, year: int) -> list[str]:
         """Find artists first listened to in a given year.
@@ -559,13 +836,91 @@ class WrappedTab:
         )
         return counts.sort_values(ascending=False).index.tolist()
 
-    def _build_comparison_cards(self, year: int, compare, base_cards: list) -> list:
-        """Enhance stat cards with delta indicators for comparison.
+    def _build_comparison_cards(
+        self,
+        year: int,
+        compare,
+        total_hours: float,
+        total_plays: int,
+        unique_artists: int,
+        unique_songs: int,
+    ) -> list:
+        """Build stat cards with delta indicators for year comparison.
+
+        Item 13: Actually compute and display deltas between years.
 
         :param year: Primary year
-        :param compare: Comparison target (year or "avg")
-        :param base_cards: Original stat cards
-        :return: Updated list of cards (unchanged for now — full implementation pending)
+        :param compare: Comparison target (year int or "avg")
+        :param total_hours: Hours for primary year
+        :param total_plays: Plays for primary year
+        :param unique_artists: Unique artists for primary year
+        :param unique_songs: Unique songs for primary year
+        :return: List of stat cards with deltas
         """
-        # Comparison logic will be enhanced in a future iteration
-        return base_cards
+        all_plays = self._data["valid_plays"]
+
+        if compare == "avg":
+            # All-time average per year
+            years = sorted(all_plays["year"].unique())
+            n_years = len(years)
+            compare_hours = all_plays["msPlayed"].sum() / 3600000 / max(n_years, 1)
+            compare_plays = len(all_plays) / max(n_years, 1)
+            compare_artists = all_plays.groupby("year")["artistName"].nunique().mean()
+            compare_songs = (
+                all_plays.groupby("year")
+                .apply(
+                    lambda g: g[["artistName", "trackName"]].drop_duplicates().shape[0]
+                )
+                .mean()
+            )
+            compare_label = "avg"
+        else:
+            compare_year = int(compare)
+            compare_plays_df = all_plays[all_plays["year"] == compare_year]
+            compare_hours = compare_plays_df["msPlayed"].sum() / 3600000
+            compare_plays = len(compare_plays_df)
+            compare_artists = compare_plays_df["artistName"].nunique()
+            compare_songs = (
+                compare_plays_df[["artistName", "trackName"]].drop_duplicates().shape[0]
+            )
+            compare_label = str(compare_year)
+
+        def _delta_str(current: float, baseline: float) -> tuple[str, bool]:
+            if baseline == 0:
+                return "+100%", True
+            pct = (current - baseline) / baseline * 100
+            sign = "+" if pct >= 0 else ""
+            return f"{sign}{pct:.0f}% vs {compare_label}", pct >= 0
+
+        h_delta, h_pos = _delta_str(total_hours, compare_hours)
+        p_delta, p_pos = _delta_str(total_plays, compare_plays)
+        a_delta, a_pos = _delta_str(unique_artists, compare_artists)
+        s_delta, s_pos = _delta_str(unique_songs, compare_songs)
+
+        return [
+            create_stat_card_with_delta(
+                "Total Listening",
+                format_hours(total_hours),
+                h_delta,
+                h_pos,
+                highlight=True,
+            ),
+            create_stat_card_with_delta(
+                "Total Plays",
+                format_number(total_plays),
+                p_delta,
+                p_pos,
+            ),
+            create_stat_card_with_delta(
+                "Unique Artists",
+                format_number(unique_artists),
+                a_delta,
+                a_pos,
+            ),
+            create_stat_card_with_delta(
+                "Unique Songs",
+                format_number(unique_songs),
+                s_delta,
+                s_pos,
+            ),
+        ]
