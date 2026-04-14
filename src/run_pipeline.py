@@ -97,6 +97,9 @@ class RunPipeline:
         self._plays_per_artist_month = aggregator.plays_per_artist_month_df
         self._plays_per_artist_year = aggregator.plays_per_artist_year_df
 
+        self._plays_per_album = aggregator.plays_per_album_df
+        self._plays_per_album_year = aggregator.plays_per_album_year_df
+
     def _build_catalogs(self) -> None:
         """Build artist and song catalog entities from aggregations."""
         from src.catalog import CatalogBuilder
@@ -260,6 +263,133 @@ class RunPipeline:
         if save:
             self.save_all()
         logger.info("Pipeline run complete")
+
+    # ── Public data accessors (used by dashboard) ────────────────────────
+
+    @property
+    def all_plays(self) -> pd.DataFrame:
+        """All plays after preprocessing (including sub-threshold)."""
+        return self._all_plays
+
+    @property
+    def valid_plays(self) -> pd.DataFrame:
+        """Plays that pass the minimum-duration threshold."""
+        return self._valid_plays
+
+    @property
+    def play_summary(self) -> pd.DataFrame:
+        """Single-row DataFrame with overall listening statistics."""
+        return self._play_summary
+
+    @property
+    def plays_per_song(self) -> pd.DataFrame:
+        """Play counts per song sorted by popularity."""
+        return self._plays_per_song
+
+    @property
+    def plays_per_day(self) -> pd.DataFrame:
+        """Play counts per song per day."""
+        return self._plays_per_day
+
+    @property
+    def plays_per_month(self) -> pd.DataFrame:
+        """Play counts per song per month."""
+        return self._plays_per_month
+
+    @property
+    def plays_per_year(self) -> pd.DataFrame:
+        """Play counts per song per year."""
+        return self._plays_per_year
+
+    @property
+    def plays_per_artist(self) -> pd.DataFrame:
+        """Play counts and time per artist."""
+        return self._plays_per_artist
+
+    @property
+    def plays_per_artist_day(self) -> pd.DataFrame:
+        """Play counts per artist per day."""
+        return self._plays_per_artist_day
+
+    @property
+    def plays_per_artist_month(self) -> pd.DataFrame:
+        """Play counts per artist per month."""
+        return self._plays_per_artist_month
+
+    @property
+    def plays_per_artist_year(self) -> pd.DataFrame:
+        """Play counts per artist per year."""
+        return self._plays_per_artist_year
+
+    @property
+    def plays_per_album(self) -> pd.DataFrame:
+        """Play counts per album."""
+        return self._plays_per_album
+
+    @property
+    def plays_per_album_year(self) -> pd.DataFrame:
+        """Play counts per album per year."""
+        return self._plays_per_album_year
+
+    @property
+    def listeningpattern_hourly(self) -> pd.DataFrame:
+        """Average listening minutes per hour of day per month."""
+        return self._listeningpattern_hourly
+
+    @property
+    def listeningpattern_daily(self) -> pd.DataFrame:
+        """Total hours listened per day."""
+        return self._listeningpattern_daily
+
+    @property
+    def artist_catalog(self):
+        """ArtistCatalog with rich per-artist temporal statistics."""
+        return self._artist_catalog
+
+    @property
+    def song_listening_per_song(self) -> pd.DataFrame:
+        """Per-song listening completion distributions."""
+        return self._song_listening_per_song
+
+    @property
+    def song_listening_overall(self) -> pd.DataFrame:
+        """Aggregated song listening completion distributions by group."""
+        return self._song_listening_overall
+
+    @property
+    def config(self) -> dict:
+        """Pipeline configuration dictionary."""
+        return self._config
+
+    def get_all_data(self) -> dict:
+        """Return all computed pipeline data as a dictionary.
+
+        Used for cache serialisation and dashboard data loading.
+
+        :return: Dictionary of all pipeline outputs keyed by name
+        """
+        data = {
+            "all_plays": self._all_plays,
+            "valid_plays": self._valid_plays,
+            "play_summary": self._play_summary,
+            "plays_per_song": self._plays_per_song,
+            "plays_per_day": self._plays_per_day,
+            "plays_per_month": self._plays_per_month,
+            "plays_per_year": self._plays_per_year,
+            "plays_per_artist": self._plays_per_artist,
+            "plays_per_artist_day": self._plays_per_artist_day,
+            "plays_per_artist_month": self._plays_per_artist_month,
+            "plays_per_artist_year": self._plays_per_artist_year,
+            "plays_per_album": self._plays_per_album,
+            "plays_per_album_year": self._plays_per_album_year,
+            "listeningpattern_hourly": self._listeningpattern_hourly,
+            "listeningpattern_daily": self._listeningpattern_daily,
+            "artist_catalog": self._artist_catalog,
+            "song_listening_per_song": self._song_listening_per_song,
+            "song_listening_overall": self._song_listening_overall,
+            "config": self._config,
+        }
+        return data
 
 
 def main() -> None:
