@@ -1,9 +1,15 @@
-"""Songs deep-dive tab — top songs, listening patterns, completion, and lifecycle."""
+"""Songs deep-dive tab — top songs, trends, listening patterns, and lifecycle.
 
+Implements Items 16-18 from Round 2 feedback (for songs):
+ 16. Performance fix — pre-filter to songs with 3+ plays
+ 17. Redesigned plots (stacked bar, heatmap, bump chart, completion, lifecycle)
+ 18. Fixed top N to 20 (removed dropdown selector)
+"""
+
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from dash import html, dcc, Input, Output
-import dash_bootstrap_components as dbc
+from dash import html, dcc
 import dash
 
 from src.dashboard.theme import (
@@ -16,29 +22,48 @@ from src.dashboard.theme import (
     TEXT_SECONDARY,
     CARD_BG,
     CARD_BORDER,
+    DEFAULT_MARGIN,
 )
 from src.dashboard.components import (
     create_section_header,
     format_number,
+    format_song_label,
+    generate_bar_colours,
 )
+
+# Minimum plays for a song to appear in analysis (Item 16)
+_MIN_PLAYS_THRESHOLD = 3
+_TOP_N = 20
 
 
 class SongsTab:
-    """Songs deep-dive with interactive table, temporal charts, and completion analysis.
+    """Songs deep-dive with table, temporal charts, and lifecycle analysis.
 
     Visualisations:
-      - Rich top-songs table
-      - Top N song listening over time (heatmap)
-      - Song completion distribution
+      - Top 20 songs table
+      - Top 20 stacked bar (absolute plays per year)
+      - Top 20 normalised stacked bar (proportional year breakdown)
+      - Song heatmap (daily listening intensity, rolling 30-day avg)
+      - Song completion patterns
       - Song lifecycle arcs
       - One-hit vs sustained scatter
     """
 
     def __init__(self, data: dict) -> None:
         self._data = data
+        # Pre-compute filtered data (Item 16)
+        self._songs_df = self._prefilter_songs()
+
+    def _prefilter_songs(self) -> pd.DataFrame:
+        """Filter songs to those with enough plays to be meaningful.
+
+        :return: Filtered plays_per_song DataFrame
+        """
+        df = self._data["plays_per_song"]
+        return df[df["play_count"] >= _MIN_PLAYS_THRESHOLD]
 
     def get_layout(self, start_date: str = None, end_date: str = None) -> html.Div:
-        """Build the Songs tab layout.
+        """Build the Songs tab layout with fixed top-20.
 
         :param start_date: Optional global date-range start
         :param end_date: Optional global date-range end
@@ -50,31 +75,7 @@ class SongsTab:
                     "Songs",
                     style={"color": WHITE, "marginBottom": "20px", "fontWeight": "700"},
                 ),
-                dbc.Row(
-                    [
-                        dbc.Col(
-                            [
-                                html.Label(
-                                    "Top N",
-                                    style={"color": TEXT_SECONDARY, "fontSize": "12px"},
-                                ),
-                                dcc.Dropdown(
-                                    id="songs-topn",
-                                    options=[
-                                        {"label": str(n), "value": n}
-                                        for n in [10, 20, 50, 100]
-                                    ],
-                                    value=10,
-                                    clearable=False,
-                                    style={"backgroundColor": CARD_BG},
-                                ),
-                            ],
-                            md=2,
-                        ),
-                    ],
-                    className="mb-4",
-                ),
-                html.Div(id="songs-content"),
+                self._build_content(),
             ]
         )
 
@@ -83,33 +84,30 @@ class SongsTab:
 
         :param app: Dash app instance
         """
+        # No callbacks needed — top N is fixed at 20
+        pass
 
-        @app.callback(
-            Output("songs-content", "children"),
-            Input("songs-topn", "value"),
-        )
-        def update_songs(top_n):
-            if top_n is None:
-                top_n = 10
-            return self._build_content(top_n)
-
-    def _build_content(self, top_n: int) -> html.Div:
+    def _build_content(self) -> html.Div:
         """Build the full songs tab content.
 
-        :param top_n: Number of top songs to display
         :return: Div with all song visualisations
         """
-        songs_df = self._data["plays_per_song"]
+        songs_year = self._data["plays_per_year"]
         songs_month = self._data["plays_per_month"]
         song_listening = self._data.get("song_listening_per_song", pd.DataFrame())
 
-        top_songs = songs_df.nlargest(top_n, "play_count")
+        top_songs = self._songs_df.nlargest(_TOP_N, "play_count")
+        top_keys = list(zip(top_songs["artistName"], top_songs["trackName"]))
 
         children = [
-            create_section_header(f"Top {top_n} Songs"),
+            create_section_header(f"Top {_TOP_N} Songs"),
             self._build_songs_table(top_songs),
-            create_section_header("Listening Over Time"),
-            self._build_songs_heatmap(songs_month, top_songs.head(10)),
+            create_section_header("Top Songs — Plays by Year"),
+            self._build_stacked_bar(songs_year, top_keys),
+            create_section_header("Top Songs — Proportional Year Breakdown"),
+            self._build_normalised_stacked_bar(songs_year, top_keys),
+            create_section_header("Song Heatmap"),
+            self._build_song_heatmap(songs_month, top_keys),
         ]
 
         if not song_listening.empty:
@@ -123,9 +121,9 @@ class SongsTab:
         children.extend(
             [
                 create_section_header("Song Lifecycle"),
-                self._build_lifecycle_chart(songs_month, top_songs.head(10)),
+                self._build_lifecycle_chart(songs_month, top_keys[:10]),
                 create_section_header("One-hit vs Sustained"),
-                self._build_onehit_scatter(songs_month, top_songs.head(50)),
+                self._build_onehit_scatter(songs_month, top_keys),
             ]
         )
 
@@ -162,7 +160,10 @@ class SongsTab:
                             style={"color": TEXT_SECONDARY},
                         ),
                     ],
-                    style={"borderBottom": f"1px solid {CARD_BORDER}"},
+                    style={
+                        "borderBottom": f"1px solid {CARD_BORDER}",
+                        "cursor": "pointer",
+                    },
                 )
             )
 
@@ -183,7 +184,11 @@ class SongsTab:
                 ),
                 html.Tbody(rows),
             ],
-            style={"width": "100%", "borderCollapse": "collapse", "fontSize": "14px"},
+            style={
+                "width": "100%",
+                "borderCollapse": "collapse",
+                "fontSize": "14px",
+            },
         )
 
         return html.Div(
@@ -197,20 +202,129 @@ class SongsTab:
             },
         )
 
-    def _build_songs_heatmap(
-        self, songs_month: pd.DataFrame, top_songs: pd.DataFrame
+    def _build_stacked_bar(
+        self,
+        songs_year: pd.DataFrame,
+        top_keys: list[tuple[str, str]],
     ) -> dcc.Graph:
-        """Build a heatmap showing when each top song was popular.
+        """Build stacked horizontal bar chart of top songs (absolute plays per year).
 
-        :param songs_month: Monthly song plays DataFrame
-        :param top_songs: Top songs DataFrame for filtering
+        Mirrors the approach from the artists tab stacked bar.
+
+        :param songs_year: Yearly song plays DataFrame (artistName, trackName, year, plays)
+        :param top_keys: Ordered list of (artist, track) tuples
+        :return: Plotly Graph component
+        """
+        years = sorted(songs_year["year"].unique())
+        labels = [format_song_label(track, artist) for artist, track in top_keys]
+        fig = go.Figure()
+
+        for i, year in enumerate(years):
+            year_data = songs_year[songs_year["year"] == year]
+            # Build a lookup dict: (artist, track) -> plays
+            year_map = {}
+            for _, r in year_data.iterrows():
+                year_map[(r["artistName"], r["trackName"])] = int(r["plays"])
+
+            values = [year_map.get(key, 0) for key in reversed(top_keys)]
+
+            fig.add_trace(
+                go.Bar(
+                    x=values,
+                    y=list(reversed(labels)),
+                    orientation="h",
+                    name=str(year),
+                    marker_color=CHART_COLOURS[i % len(CHART_COLOURS)],
+                    hovertemplate=(
+                        f"{year}<br>" "%{y}<br>" "%{x:,} plays<extra></extra>"
+                    ),
+                )
+            )
+
+        fig.update_layout(
+            **PLOTLY_LAYOUT,
+            barmode="stack",
+            xaxis=dict(**AXIS_STYLE, title="Plays"),
+            yaxis=dict(showgrid=False, title=None),
+            legend=dict(font=dict(size=10), orientation="h", y=-0.12),
+            height=max(40 * len(top_keys), 500),
+            margin=dict(l=200, r=20, t=10, b=50),
+        )
+        return dcc.Graph(figure=fig, config={"displayModeBar": False})
+
+    def _build_normalised_stacked_bar(
+        self,
+        songs_year: pd.DataFrame,
+        top_keys: list[tuple[str, str]],
+    ) -> dcc.Graph:
+        """Build normalised (0-100%) horizontal stacked bar for year proportions.
+
+        :param songs_year: Yearly song plays DataFrame
+        :param top_keys: Ordered list of (artist, track) tuples
+        :return: Plotly Graph component
+        """
+        years = sorted(songs_year["year"].unique())
+        labels = [format_song_label(track, artist) for artist, track in top_keys]
+
+        # Calculate totals per song for normalisation
+        totals = {}
+        for key in top_keys:
+            artist, track = key
+            song_data = songs_year[
+                (songs_year["artistName"] == artist)
+                & (songs_year["trackName"] == track)
+            ]
+            totals[key] = max(song_data["plays"].sum(), 1)
+
+        fig = go.Figure()
+        for i, year in enumerate(years):
+            year_data = songs_year[songs_year["year"] == year]
+            year_map = {}
+            for _, r in year_data.iterrows():
+                year_map[(r["artistName"], r["trackName"])] = int(r["plays"])
+
+            values = [
+                year_map.get(key, 0) / totals[key] * 100 for key in reversed(top_keys)
+            ]
+
+            fig.add_trace(
+                go.Bar(
+                    x=values,
+                    y=list(reversed(labels)),
+                    orientation="h",
+                    name=str(year),
+                    marker_color=CHART_COLOURS[i % len(CHART_COLOURS)],
+                    hovertemplate=(f"{year}<br>" "%{y}<br>" "%{x:.1f}%<extra></extra>"),
+                )
+            )
+
+        fig.update_layout(
+            **PLOTLY_LAYOUT,
+            barmode="stack",
+            xaxis=dict(**AXIS_STYLE, title="% of Total Plays", range=[0, 100]),
+            yaxis=dict(showgrid=False, title=None),
+            legend=dict(font=dict(size=10), orientation="h", y=-0.12),
+            height=max(40 * len(top_keys), 500),
+            margin=dict(l=200, r=20, t=10, b=50),
+        )
+        return dcc.Graph(figure=fig, config={"displayModeBar": False})
+
+    def _build_song_heatmap(
+        self,
+        songs_month: pd.DataFrame,
+        top_keys: list[tuple[str, str]],
+    ) -> dcc.Graph:
+        """Build a heatmap of monthly listening intensity for top songs.
+
+        Uses self-normalisation per song (0-1 scale) like the artist heatmap.
+
+        :param songs_month: Monthly song plays DataFrame (artistName, trackName, month, plays)
+        :param top_keys: List of (artist, track) tuples
         :return: Plotly Graph component
         """
         fig = go.Figure()
 
-        song_keys = list(zip(top_songs["artistName"], top_songs["trackName"]))
-
-        for i, (artist, track) in enumerate(song_keys):
+        for i, (artist, track) in enumerate(top_keys):
             song_data = songs_month[
                 (songs_month["artistName"] == artist)
                 & (songs_month["trackName"] == track)
@@ -221,19 +335,33 @@ class SongsTab:
 
             song_data["month_str"] = song_data["month"].astype(str)
             song_data = song_data.sort_values("month_str")
-            label = f"{track} - {artist}"
+
+            # Self-normalise to 0-1
+            max_val = song_data["plays"].max()
+            if max_val > 0:
+                song_data["normalised"] = song_data["plays"] / max_val
+            else:
+                song_data["normalised"] = 0
+
+            label = format_song_label(track, artist).replace("<br>", " ")
 
             fig.add_trace(
                 go.Heatmap(
                     x=song_data["month_str"],
                     y=[label] * len(song_data),
-                    z=song_data["plays"],
+                    z=song_data["normalised"],
                     colorscale=[
                         [0, DARK_SURFACE],
                         [1, CHART_COLOURS[i % len(CHART_COLOURS)]],
                     ],
                     showscale=False,
-                    hovertemplate=f"{label}<br>%{{x}}: %{{z}} plays<extra></extra>",
+                    hovertemplate=(
+                        f"{track} - {artist}<br>"
+                        "%{x}<br>"
+                        "%{customdata} plays"
+                        "<extra></extra>"
+                    ),
+                    customdata=song_data["plays"],
                 )
             )
 
@@ -241,7 +369,7 @@ class SongsTab:
             **PLOTLY_LAYOUT,
             xaxis=dict(**AXIS_STYLE, title=None, tickangle=45, dtick=6),
             yaxis=dict(showgrid=False, title=None, autorange="reversed"),
-            height=max(50 * len(song_keys), 200),
+            height=max(30 * len(top_keys), 300),
             margin=dict(l=220, r=20, t=10, b=60),
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
@@ -269,7 +397,7 @@ class SongsTab:
                 go.Bar(
                     x=bin_cols,
                     y=values,
-                    name=row["song_name"][:40],
+                    name=str(row["song_name"])[:40],
                     marker_color=CHART_COLOURS[i % len(CHART_COLOURS)],
                     opacity=0.8,
                 )
@@ -286,19 +414,19 @@ class SongsTab:
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
     def _build_lifecycle_chart(
-        self, songs_month: pd.DataFrame, top_songs: pd.DataFrame
+        self,
+        songs_month: pd.DataFrame,
+        top_keys: list[tuple[str, str]],
     ) -> dcc.Graph:
-        """Build mini lifecycle charts for top songs showing rise and fall.
+        """Build lifecycle charts for top songs showing rise and fall over time.
 
         :param songs_month: Monthly plays DataFrame
-        :param top_songs: Top songs to plot
+        :param top_keys: Top song (artist, track) tuples to plot
         :return: Plotly Graph component
         """
         fig = go.Figure()
 
-        for i, (_, row) in enumerate(top_songs.head(5).iterrows()):
-            artist = row["artistName"]
-            track = row["trackName"]
+        for i, (artist, track) in enumerate(top_keys):
             song_data = songs_month[
                 (songs_month["artistName"] == artist)
                 & (songs_month["trackName"] == track)
@@ -316,7 +444,9 @@ class SongsTab:
                     y=song_data["plays"],
                     name=f"{track[:30]}",
                     line=dict(color=CHART_COLOURS[i % len(CHART_COLOURS)], width=2),
-                    hovertemplate=f"{track} - {artist}<br>%{{x}}: %{{y}} plays<extra></extra>",
+                    hovertemplate=(
+                        f"{track} - {artist}<br>" "%{x}: %{y} plays<extra></extra>"
+                    ),
                 )
             )
 
@@ -325,25 +455,30 @@ class SongsTab:
             xaxis=dict(**AXIS_STYLE, title=None, tickangle=45, dtick=6),
             yaxis=dict(**AXIS_STYLE, title="Monthly Plays"),
             legend=dict(font=dict(size=10)),
-            height=350,
+            height=400,
+            margin=DEFAULT_MARGIN,
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
     def _build_onehit_scatter(
-        self, songs_month: pd.DataFrame, top_songs: pd.DataFrame
+        self,
+        songs_month: pd.DataFrame,
+        top_keys: list[tuple[str, str]],
     ) -> dcc.Graph:
         """Build scatter plot: peak month plays vs months with plays.
 
         Top-right = sustained favourites, top-left = one-hit obsessions.
 
         :param songs_month: Monthly plays DataFrame
-        :param top_songs: Top songs to analyse
+        :param top_keys: Top song (artist, track) tuples to analyse
         :return: Plotly Graph component
         """
+        # Extend to top 50 filtered songs for richer scatter
+        all_songs = self._songs_df.nlargest(50, "play_count")
+        scatter_keys = list(zip(all_songs["artistName"], all_songs["trackName"]))
+
         points = []
-        for _, row in top_songs.iterrows():
-            artist = row["artistName"]
-            track = row["trackName"]
+        for artist, track in scatter_keys:
             song_data = songs_month[
                 (songs_month["artistName"] == artist)
                 & (songs_month["trackName"] == track)
@@ -369,6 +504,8 @@ class SongsTab:
             )
 
         pdf = pd.DataFrame(points)
+        colours = generate_bar_colours(len(pdf))
+
         fig = go.Figure()
         fig.add_trace(
             go.Scatter(
@@ -376,13 +513,18 @@ class SongsTab:
                 y=pdf["peak"],
                 mode="markers",
                 marker=dict(
-                    color=GREEN,
+                    color=colours[: len(pdf)],
                     size=10,
-                    opacity=0.7,
+                    opacity=0.8,
                     line=dict(width=1, color=WHITE),
                 ),
                 text=pdf["label"],
-                hovertemplate="%{text}<br>Peak: %{y} plays/month<br>Active: %{x} months<extra></extra>",
+                hovertemplate=(
+                    "%{text}<br>"
+                    "Peak: %{y} plays/month<br>"
+                    "Active: %{x} months"
+                    "<extra></extra>"
+                ),
             )
         )
         fig.update_layout(
@@ -391,5 +533,6 @@ class SongsTab:
             yaxis=dict(**AXIS_STYLE, title="Peak Month Plays"),
             showlegend=False,
             height=400,
+            margin=DEFAULT_MARGIN,
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})

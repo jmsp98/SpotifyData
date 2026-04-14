@@ -1,4 +1,10 @@
-"""Artists deep-dive tab — top artists, trends, rank progression, and diversity."""
+"""Artists deep-dive tab — top artists, trends, rank progression, and diversity.
+
+Implements Items 16-18 from Round 2 feedback:
+ 16. Performance fix — pre-filter to artists with 5+ plays
+ 17. Redesigned plots based on original notebooks (stacked bar, heatmap, bump)
+ 18. Fixed top N to 20 (removed dropdown selector)
+"""
 
 import numpy as np
 import pandas as pd
@@ -17,30 +23,47 @@ from src.dashboard.theme import (
     TEXT_SECONDARY,
     CARD_BG,
     CARD_BORDER,
+    DEFAULT_MARGIN,
 )
 from src.dashboard.components import (
     create_section_header,
     format_number,
+    generate_bar_colours,
 )
+
+# Minimum plays for an artist to appear in analysis (Item 16)
+_MIN_PLAYS_THRESHOLD = 5
+_TOP_N = 20
 
 
 class ArtistsTab:
-    """Artists deep-dive with interactive table, temporal charts, and diversity metrics.
+    """Artists deep-dive with table, temporal charts, and diversity metrics.
 
     Visualisations:
-      - Rich top-artists table with sparklines
-      - Top N artist listening over time (multi-line)
-      - Artist rank progression (bump chart)
-      - Artist heatmap (daily listening intensity)
+      - Top 20 artists table
+      - Top 20 stacked bar (absolute plays per year)
+      - Top 20 normalised stacked bar (proportional year breakdown)
+      - Artist heatmap (daily listening intensity, rolling 30-day avg)
+      - Rank progression (bump chart)
       - Role breakdown (primary / featured / remix)
       - Artist diversity over time (entropy)
     """
 
     def __init__(self, data: dict) -> None:
         self._data = data
+        # Pre-compute filtered data (Item 16)
+        self._artists_df = self._prefilter_artists()
+
+    def _prefilter_artists(self) -> pd.DataFrame:
+        """Filter artists to those with enough plays to be meaningful.
+
+        :return: Filtered plays_per_artist DataFrame
+        """
+        df = self._data["plays_per_artist"]
+        return df[df["play_count"] >= _MIN_PLAYS_THRESHOLD]
 
     def get_layout(self, start_date: str = None, end_date: str = None) -> html.Div:
-        """Build the Artists tab layout.
+        """Build the Artists tab layout with fixed top-20.
 
         :param start_date: Optional global date-range start
         :param end_date: Optional global date-range end
@@ -52,31 +75,7 @@ class ArtistsTab:
                     "Artists",
                     style={"color": WHITE, "marginBottom": "20px", "fontWeight": "700"},
                 ),
-                dbc.Row(
-                    [
-                        dbc.Col(
-                            [
-                                html.Label(
-                                    "Top N",
-                                    style={"color": TEXT_SECONDARY, "fontSize": "12px"},
-                                ),
-                                dcc.Dropdown(
-                                    id="artists-topn",
-                                    options=[
-                                        {"label": str(n), "value": n}
-                                        for n in [10, 20, 50, 100]
-                                    ],
-                                    value=10,
-                                    clearable=False,
-                                    style={"backgroundColor": CARD_BG},
-                                ),
-                            ],
-                            md=2,
-                        ),
-                    ],
-                    className="mb-4",
-                ),
-                html.Div(id="artists-content"),
+                self._build_content(),
             ]
         )
 
@@ -85,39 +84,32 @@ class ArtistsTab:
 
         :param app: Dash app instance
         """
+        # No callbacks needed — top N is fixed at 20
+        pass
 
-        @app.callback(
-            Output("artists-content", "children"),
-            Input("artists-topn", "value"),
-        )
-        def update_artists(top_n):
-            if top_n is None:
-                top_n = 10
-            return self._build_content(top_n)
+    def _build_content(self) -> html.Div:
+        """Build the full artists tab content.
 
-    def _build_content(self, top_n: int) -> html.Div:
-        """Build the full artists tab content for a given top-N.
-
-        :param top_n: Number of top artists to display
         :return: Div with all artist visualisations
         """
-        artists_df = self._data["plays_per_artist"]
         artists_year = self._data["plays_per_artist_year"]
         artists_month = self._data["plays_per_artist_month"]
         catalog = self._data.get("artist_catalog")
 
-        top_artists = artists_df.nlargest(top_n, "play_count")
+        top_artists = self._artists_df.nlargest(_TOP_N, "play_count")
         top_names = top_artists["artistName"].tolist()
 
         children = [
-            create_section_header(f"Top {top_n} Artists"),
+            create_section_header(f"Top {_TOP_N} Artists"),
             self._build_artists_table(top_artists),
-            create_section_header("Listening Over Time"),
-            self._build_listening_over_time(artists_month, top_names[:10]),
+            create_section_header("Top Artists — Plays by Year"),
+            self._build_stacked_bar(artists_year, top_names),
+            create_section_header("Top Artists — Proportional Year Breakdown"),
+            self._build_normalised_stacked_bar(artists_year, top_names),
+            create_section_header("Artist Heatmap"),
+            self._build_artist_heatmap(top_names),
             create_section_header("Rank Progression"),
             self._build_rank_progression(catalog, top_names[:10]),
-            create_section_header("Artist Heatmap"),
-            self._build_artist_heatmap(top_names[:10]),
         ]
 
         # Role breakdown if featured/remix data exists
@@ -225,37 +217,161 @@ class ArtistsTab:
             },
         )
 
-    def _build_listening_over_time(
-        self, artists_month: pd.DataFrame, top_names: list[str]
+    def _build_stacked_bar(
+        self, artists_year: pd.DataFrame, top_names: list[str]
     ) -> dcc.Graph:
-        """Build multi-line chart of monthly listening for top artists.
+        """Build stacked horizontal bar chart of top artists (absolute plays per year).
 
-        :param artists_month: Monthly artist plays DataFrame
-        :param top_names: List of artist names to plot
+        Mirrors the original BarchartPlotter from plotting_topn.py.
+
+        :param artists_year: Yearly artist plays DataFrame
+        :param top_names: Ordered list of top artist names
         :return: Plotly Graph component
         """
+        years = sorted(artists_year["year"].unique())
         fig = go.Figure()
-        for i, name in enumerate(top_names):
-            artist_data = artists_month[artists_month["artistName"] == name].copy()
-            artist_data["month_str"] = artist_data["month"].astype(str)
-            artist_data = artist_data.sort_values("month_str")
+
+        for i, year in enumerate(years):
+            year_data = artists_year[
+                (artists_year["year"] == year)
+                & (artists_year["artistName"].isin(top_names))
+            ]
+            year_map = dict(zip(year_data["artistName"], year_data["plays"]))
+            values = [int(year_map.get(name, 0)) for name in reversed(top_names)]
 
             fig.add_trace(
-                go.Scatter(
-                    x=artist_data["month_str"],
-                    y=artist_data["time_played_mins"] / 60,
-                    name=name,
-                    line=dict(color=CHART_COLOURS[i % len(CHART_COLOURS)], width=2),
-                    hovertemplate=f"{name}<br>%{{x}}: %{{y:.1f}} hours<extra></extra>",
+                go.Bar(
+                    x=values,
+                    y=list(reversed(top_names)),
+                    orientation="h",
+                    name=str(year),
+                    marker_color=CHART_COLOURS[i % len(CHART_COLOURS)],
+                    hovertemplate=(
+                        f"{year}<br>" "%{y}<br>" "%{x:,} plays<extra></extra>"
+                    ),
                 )
             )
 
         fig.update_layout(
             **PLOTLY_LAYOUT,
-            xaxis=dict(**AXIS_STYLE, title=None, tickangle=45, dtick=6),
-            yaxis=dict(**AXIS_STYLE, title="Hours"),
-            legend=dict(font=dict(size=11)),
-            height=400,
+            barmode="stack",
+            xaxis=dict(**AXIS_STYLE, title="Plays"),
+            yaxis=dict(showgrid=False, title=None),
+            legend=dict(font=dict(size=10), orientation="h", y=-0.12),
+            height=max(35 * len(top_names), 400),
+            margin=dict(l=150, r=20, t=10, b=50),
+        )
+        return dcc.Graph(figure=fig, config={"displayModeBar": False})
+
+    def _build_normalised_stacked_bar(
+        self, artists_year: pd.DataFrame, top_names: list[str]
+    ) -> dcc.Graph:
+        """Build normalised (0-100%) horizontal stacked bar for year proportions.
+
+        Mirrors the bottom subplot of the original BarchartPlotter.
+
+        :param artists_year: Yearly artist plays DataFrame
+        :param top_names: Ordered list of top artist names
+        :return: Plotly Graph component
+        """
+        years = sorted(artists_year["year"].unique())
+
+        # Calculate totals per artist for normalisation
+        totals = {}
+        for name in top_names:
+            artist_data = artists_year[artists_year["artistName"] == name]
+            totals[name] = max(artist_data["plays"].sum(), 1)
+
+        fig = go.Figure()
+        for i, year in enumerate(years):
+            year_data = artists_year[
+                (artists_year["year"] == year)
+                & (artists_year["artistName"].isin(top_names))
+            ]
+            year_map = dict(zip(year_data["artistName"], year_data["plays"]))
+            values = [
+                int(year_map.get(name, 0)) / totals[name] * 100
+                for name in reversed(top_names)
+            ]
+
+            fig.add_trace(
+                go.Bar(
+                    x=values,
+                    y=list(reversed(top_names)),
+                    orientation="h",
+                    name=str(year),
+                    marker_color=CHART_COLOURS[i % len(CHART_COLOURS)],
+                    hovertemplate=(f"{year}<br>" "%{y}<br>" "%{x:.1f}%<extra></extra>"),
+                )
+            )
+
+        fig.update_layout(
+            **PLOTLY_LAYOUT,
+            barmode="stack",
+            xaxis=dict(**AXIS_STYLE, title="% of Total Plays", range=[0, 100]),
+            yaxis=dict(showgrid=False, title=None),
+            legend=dict(font=dict(size=10), orientation="h", y=-0.12),
+            height=max(35 * len(top_names), 400),
+            margin=dict(l=150, r=20, t=10, b=50),
+        )
+        return dcc.Graph(figure=fig, config={"displayModeBar": False})
+
+    def _build_artist_heatmap(self, top_names: list[str]) -> dcc.Graph:
+        """Build a heatmap of daily listening intensity for top artists.
+
+        Uses 30-day rolling average like the original HeatmapPlotter.
+
+        :param top_names: List of artist names
+        :return: Plotly Graph component
+        """
+        artist_day = self._data["plays_per_artist_day"]
+        fig = go.Figure()
+
+        for i, name in enumerate(top_names):
+            artist_data = artist_day[artist_day["artistName"] == name].copy()
+            if artist_data.empty:
+                continue
+
+            artist_data["date"] = pd.to_datetime(artist_data["date"])
+            artist_data = artist_data.sort_values("date")
+
+            # 30-day rolling average (like original HeatmapPlotter)
+            artist_data["smoothed"] = (
+                artist_data["time_played_mins"].rolling(30, min_periods=1).mean()
+            )
+            # Self-normalise to 0-1
+            max_val = artist_data["smoothed"].max()
+            if max_val > 0:
+                artist_data["normalised"] = artist_data["smoothed"] / max_val
+            else:
+                artist_data["normalised"] = 0
+
+            fig.add_trace(
+                go.Heatmap(
+                    x=artist_data["date"],
+                    y=[name] * len(artist_data),
+                    z=artist_data["normalised"],
+                    colorscale=[
+                        [0, DARK_SURFACE],
+                        [1, CHART_COLOURS[i % len(CHART_COLOURS)]],
+                    ],
+                    showscale=False,
+                    hovertemplate=(
+                        f"{name}<br>"
+                        "%{x|%b %d, %Y}<br>"
+                        "%{customdata:.1f} min/day (30d avg)"
+                        "<extra></extra>"
+                    ),
+                    customdata=artist_data["smoothed"],
+                )
+            )
+
+        fig.update_layout(
+            **PLOTLY_LAYOUT,
+            xaxis=dict(**AXIS_STYLE, title=None),
+            yaxis=dict(showgrid=False, title=None, autorange="reversed"),
+            height=max(30 * len(top_names), 300),
+            margin=dict(l=150, r=20, t=10, b=40),
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
@@ -304,50 +420,7 @@ class ArtistsTab:
             ),
             legend=dict(font=dict(size=11)),
             height=400,
-        )
-        return dcc.Graph(figure=fig, config={"displayModeBar": False})
-
-    def _build_artist_heatmap(self, top_names: list[str]) -> dcc.Graph:
-        """Build a heatmap of daily listening intensity for top artists.
-
-        :param top_names: List of artist names
-        :return: Plotly Graph component
-        """
-        artist_day = self._data["plays_per_artist_day"]
-        fig = go.Figure()
-
-        for i, name in enumerate(top_names):
-            artist_data = artist_day[artist_day["artistName"] == name].copy()
-            if artist_data.empty:
-                continue
-
-            artist_data["date"] = pd.to_datetime(artist_data["date"])
-            # Rolling 7-day average
-            artist_data = artist_data.sort_values("date")
-            artist_data["smoothed"] = (
-                artist_data["time_played_mins"].rolling(7, min_periods=1).mean()
-            )
-
-            fig.add_trace(
-                go.Heatmap(
-                    x=artist_data["date"],
-                    y=[name] * len(artist_data),
-                    z=artist_data["smoothed"],
-                    colorscale=[
-                        [0, DARK_SURFACE],
-                        [1, CHART_COLOURS[i % len(CHART_COLOURS)]],
-                    ],
-                    showscale=False,
-                    hovertemplate=f"{name}<br>%{{x|%b %d, %Y}}<br>%{{z:.1f}} min/day (7d avg)<extra></extra>",
-                )
-            )
-
-        fig.update_layout(
-            **PLOTLY_LAYOUT,
-            xaxis=dict(**AXIS_STYLE, title=None),
-            yaxis=dict(showgrid=False, title=None, autorange="reversed"),
-            height=max(60 * len(top_names), 200),
-            margin=dict(l=120, r=20, t=10, b=40),
+            margin=DEFAULT_MARGIN,
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
@@ -387,7 +460,7 @@ class ArtistsTab:
             yaxis=dict(showgrid=False, title=None),
             legend=dict(font=dict(size=11)),
             height=350,
-            margin=dict(l=120, r=20, t=10, b=40),
+            margin=dict(l=150, r=20, t=10, b=40),
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
@@ -418,6 +491,8 @@ class ArtistsTab:
                 x=months,
                 y=entropies,
                 line=dict(color=GREEN, width=2),
+                fill="tozeroy",
+                fillcolor="rgba(29, 185, 84, 0.15)",
                 hovertemplate="%{x}<br>Diversity: %{y:.2f}<extra></extra>",
             )
         )
@@ -427,5 +502,6 @@ class ArtistsTab:
             yaxis=dict(**AXIS_STYLE, title="Shannon Entropy (bits)"),
             showlegend=False,
             height=300,
+            margin=DEFAULT_MARGIN,
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
