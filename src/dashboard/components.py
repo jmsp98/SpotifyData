@@ -290,6 +290,92 @@ def format_song_label(track_name: str, artist_name: str) -> str:
     return f"{track_name.strip()}<br>{artist_name.strip()}"
 
 
+def create_ranked_table(
+    headers: list[str],
+    rows_data: list[list[str]],
+    title: Optional[str] = None,
+) -> html.Div:
+    """Create a styled ranked table with optional title.
+
+    Each row in *rows_data* is a list of cell strings. The first cell is
+    treated as the rank column (green, bold).
+
+    :param headers: Column header strings
+    :param rows_data: List of rows, each a list of cell values
+    :param title: Optional title displayed above the table
+    :return: Styled Div containing the table
+    """
+    header_cells = [
+        html.Th(h, style={"color": TEXT_SECONDARY, "padding": "8px 12px"})
+        for h in headers
+    ]
+    thead = html.Thead(
+        html.Tr(header_cells, style={"borderBottom": f"2px solid {CARD_BORDER}"})
+    )
+
+    body_rows = []
+    for row in rows_data:
+        cells = []
+        for j, cell_val in enumerate(row):
+            if j == 0:
+                # Rank column
+                style = {
+                    "color": GREEN,
+                    "fontWeight": "700",
+                    "padding": "8px 12px",
+                    "width": "40px",
+                }
+            elif j == 1:
+                # Name column
+                style = {
+                    "color": WHITE,
+                    "fontWeight": "600",
+                    "padding": "8px 12px",
+                }
+            else:
+                style = {"color": TEXT_SECONDARY, "padding": "8px 12px"}
+            cells.append(html.Td(str(cell_val), style=style))
+        body_rows.append(
+            html.Tr(cells, style={"borderBottom": f"1px solid {CARD_BORDER}"})
+        )
+
+    table = html.Table(
+        [thead, html.Tbody(body_rows)],
+        style={
+            "width": "100%",
+            "borderCollapse": "collapse",
+            "fontSize": "14px",
+        },
+    )
+
+    children = []
+    if title:
+        children.append(
+            html.H5(
+                title,
+                style={
+                    "color": WHITE,
+                    "margin": "0 0 12px 0",
+                    "fontSize": "16px",
+                    "fontWeight": "600",
+                },
+            )
+        )
+    children.append(table)
+
+    return html.Div(
+        children,
+        style={
+            "backgroundColor": CARD_BG,
+            "borderRadius": "8px",
+            "padding": "16px",
+            "border": f"1px solid {CARD_BORDER}",
+            "overflowX": "auto",
+            "marginBottom": "16px",
+        },
+    )
+
+
 def generate_bar_colours(n: int) -> list[str]:
     """Generate a list of varied colours for bar charts.
 
