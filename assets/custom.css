@@ -120,6 +120,16 @@
     color: #FFFFFF !important;
 }
 
+/* ── Wrapped dropdown: green text only, no green bg on selected option ─── */
+.wrapped-dropdown .dash-dropdown-option[aria-selected="true"] {
+    background-color: #282828 !important;
+    color: #1DB954 !important;
+}
+
+.wrapped-dropdown .dash-dropdown-value {
+    color: #1DB954 !important;
+}
+
 /* ── Legacy .Select-* classes (kept for any non-dropdown dcc components) ─── */
 .Select-control {
     background-color: #282828 !important;
