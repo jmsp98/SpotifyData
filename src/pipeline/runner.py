@@ -99,6 +99,7 @@ class RunPipeline:
 
         self._plays_per_album = aggregator.plays_per_album_df
         self._plays_per_album_year = aggregator.plays_per_album_year_df
+        self._expanded_valid_plays = aggregator.expanded_valid_plays_df
 
     def _build_catalogs(self) -> None:
         """Build artist and song catalog entities from aggregations."""
@@ -382,6 +383,7 @@ class RunPipeline:
             "plays_per_artist_year": self._plays_per_artist_year,
             "plays_per_album": self._plays_per_album,
             "plays_per_album_year": self._plays_per_album_year,
+            "expanded_valid_plays": self._expanded_valid_plays,
             "listeningpattern_hourly": self._listeningpattern_hourly,
             "listeningpattern_daily": self._listeningpattern_daily,
             "artist_catalog": self._artist_catalog,

@@ -73,21 +73,33 @@ class LookupTab:
     def _precompute_lookup_data(self) -> dict:
         """Pre-compute per-artist and per-song aggregations for fast lookup.
 
-        Avoids filtering the full valid_plays DataFrame on every callback.
+        Uses the expanded DataFrame (with featured/remix artist rows) for
+        artist lookups so remix artists show all their remix songs.
+        Song lookups use regular valid_plays.
 
         :return: Dict with pre-computed artist and song data
         """
-        valid = self._data["valid_plays"].copy()
+        # Use expanded DF for artist data (includes featured/remix credits)
+        expanded = self._data.get("expanded_valid_plays")
+        if expanded is None:
+            expanded = self._data["valid_plays"]
+        artist_df = expanded.copy()
 
-        # Derive temporal columns once to avoid groupby name conflicts
-        ts = pd.to_datetime(valid["timestamp"])
-        valid["_month_period"] = ts.dt.to_period("M")
-        valid["_hour"] = ts.dt.hour
-        valid["_day_num"] = ts.dt.weekday
+        ts_a = pd.to_datetime(artist_df["timestamp"])
+        artist_df["_month_period"] = ts_a.dt.to_period("M")
+        artist_df["_hour"] = ts_a.dt.hour
+        artist_df["_day_num"] = ts_a.dt.weekday
+
+        # Use regular valid_plays for song data (no duplication needed)
+        song_df = self._data["valid_plays"].copy()
+        ts_s = pd.to_datetime(song_df["timestamp"])
+        song_df["_month_period"] = ts_s.dt.to_period("M")
+        song_df["_hour"] = ts_s.dt.hour
+        song_df["_day_num"] = ts_s.dt.weekday
 
         # Per-artist monthly plays
         artist_monthly = (
-            valid.groupby(["artistName", "_month_period"])
+            artist_df.groupby(["artistName", "_month_period"])
             .agg(plays=("msPlayed", "size"), total_ms=("msPlayed", "sum"))
             .reset_index()
         )
@@ -96,14 +108,14 @@ class LookupTab:
 
         # Per-artist yearly plays
         artist_yearly = (
-            valid.groupby(["artistName", "year"])
+            artist_df.groupby(["artistName", "year"])
             .agg(plays=("msPlayed", "size"), total_ms=("msPlayed", "sum"))
             .reset_index()
         )
 
         # Per-artist summary stats
         artist_summary = (
-            valid.groupby("artistName")
+            artist_df.groupby("artistName")
             .agg(
                 total_plays=("msPlayed", "size"),
                 total_ms=("msPlayed", "sum"),
@@ -116,7 +128,7 @@ class LookupTab:
 
         # Per-artist hourly/daily pattern
         artist_hour_day = (
-            valid.groupby(["artistName", "_hour", "_day_num"])
+            artist_df.groupby(["artistName", "_hour", "_day_num"])
             .size()
             .reset_index(name="plays")
         )
@@ -126,14 +138,14 @@ class LookupTab:
 
         # Per-artist top songs per year (for stacked bar, Item 21)
         artist_song_year = (
-            valid.groupby(["artistName", "trackName", "year"])
+            artist_df.groupby(["artistName", "trackName", "year"])
             .size()
             .reset_index(name="plays")
         )
 
         # Per-song monthly plays
         song_monthly = (
-            valid.groupby(["artistName", "trackName", "_month_period"])
+            song_df.groupby(["artistName", "trackName", "_month_period"])
             .agg(plays=("msPlayed", "size"), total_ms=("msPlayed", "sum"))
             .reset_index()
         )
@@ -142,14 +154,14 @@ class LookupTab:
 
         # Per-song yearly plays
         song_yearly = (
-            valid.groupby(["artistName", "trackName", "year"])
+            song_df.groupby(["artistName", "trackName", "year"])
             .agg(plays=("msPlayed", "size"), total_ms=("msPlayed", "sum"))
             .reset_index()
         )
 
         # Per-song summary stats
         song_summary = (
-            valid.groupby(["artistName", "trackName"])
+            song_df.groupby(["artistName", "trackName"])
             .agg(
                 total_plays=("msPlayed", "size"),
                 total_ms=("msPlayed", "sum"),
@@ -161,7 +173,7 @@ class LookupTab:
 
         # Per-song hourly/daily pattern
         song_hour_day = (
-            valid.groupby(["artistName", "trackName", "_hour", "_day_num"])
+            song_df.groupby(["artistName", "trackName", "_hour", "_day_num"])
             .size()
             .reset_index(name="plays")
         )
@@ -169,9 +181,9 @@ class LookupTab:
             columns={"_hour": "hour", "_day_num": "day_num"}, inplace=True
         )
 
-        # Global averages for comparison (Item 22)
-        total_plays = len(valid)
-        total_months = valid["_month_period"].nunique()
+        # Global averages for comparison (Item 22) — use song_df (non-expanded)
+        total_plays = len(song_df)
+        total_months = song_df["_month_period"].nunique()
         global_avg_plays_per_month = total_plays / max(total_months, 1)
 
         return {

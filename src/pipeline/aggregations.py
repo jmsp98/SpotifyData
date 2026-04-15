@@ -598,3 +598,8 @@ class Aggregator:
     def plays_per_album_year_df(self) -> pd.DataFrame | None:
         """Plays per album per year DataFrame."""
         return self._plays_per_album_year
+
+    @property
+    def expanded_valid_plays_df(self) -> pd.DataFrame | None:
+        """Expanded valid plays with featured/remix artist rows duplicated."""
+        return self._expanded_valid_plays
