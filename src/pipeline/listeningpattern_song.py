@@ -1,7 +1,7 @@
 # src/listeningpattern_song.py
 import pandas as pd
 import numpy as np
-from src.constants import (
+from src.pipeline.constants import (
     MIN_LISTENS_FOR_PATTERN,
     MIN_PLAY_MS,
     MIN_DURATION_OCCURRENCES,

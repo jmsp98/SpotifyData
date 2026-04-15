@@ -3,13 +3,13 @@ from typing import Optional
 
 import pandas as pd
 
-from src.constants import (
+from src.pipeline.constants import (
     REMIX_KEYWORDS,
     REMIX_COLUMNS,
     TRAILING_REMIX_PHRASES,
     SINGLE_ARTIST_EXCEPTIONS,
 )
-from src.text_utils import canonicalise_remixer, normalise_track_name
+from src.pipeline.text_utils import canonicalise_remixer, normalise_track_name
 
 
 _escaped_keywords = [

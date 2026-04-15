@@ -25,9 +25,15 @@ from threading import Timer
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+# Backward-compat alias: old pickle caches reference ``src.catalog``.
+# Register the new location so ``pickle.load`` can resolve the class.
+import src.pipeline.catalog as _catalog_compat  # noqa: E402
+
+sys.modules["src.catalog"] = _catalog_compat
+
 from src.dashboard.cache import is_cache_valid, load_cache, save_cache
 from src.dashboard.app import DashboardApp
-from src.run_pipeline import RunPipeline
+from src.pipeline.runner import RunPipeline
 
 logging.basicConfig(
     level=logging.INFO,

@@ -6,7 +6,7 @@ from pathlib import Path
 # Add parent directory to path
 sys.path.append(str(Path(__file__).resolve().parent.parent))
 
-from src.text_utils import extract_featured_artist, split_featured_artists
+from src.pipeline.text_utils import extract_featured_artist, split_featured_artists
 
 
 def test_extract_featured_artist():

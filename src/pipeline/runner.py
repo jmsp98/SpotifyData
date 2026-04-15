@@ -11,16 +11,16 @@ from typing import Optional
 
 import pandas as pd
 
-sys.path.append(str(Path(__file__).resolve().parent.parent))
+sys.path.append(str(Path(__file__).resolve().parent.parent.parent))
 
-from src.time_aggregation import TimeAggregator
-from src.loader import Loader
-from src.preprocessor import DataPreprocessor
-from src.aggregations import Aggregator
-from src.outputs import save_csv
-from src.constants import MIN_PLAYS
-from src.remix import Remixer
-from src.listeningpattern_song import compute_song_listening_patterns
+from src.pipeline.time_aggregation import TimeAggregator
+from src.pipeline.loader import Loader
+from src.pipeline.preprocessor import DataPreprocessor
+from src.pipeline.aggregations import Aggregator
+from src.pipeline.outputs import save_csv
+from src.pipeline.constants import MIN_PLAYS
+from src.pipeline.remix import Remixer
+from src.pipeline.listeningpattern_song import compute_song_listening_patterns
 
 logging.basicConfig(
     level=logging.INFO,
@@ -102,7 +102,7 @@ class RunPipeline:
 
     def _build_catalogs(self) -> None:
         """Build artist and song catalog entities from aggregations."""
-        from src.catalog import CatalogBuilder
+        from src.pipeline.catalog import CatalogBuilder
 
         # Build artist catalog from aggregated data
         self._artist_catalog = CatalogBuilder.build_artist_catalog(

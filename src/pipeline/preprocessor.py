@@ -2,9 +2,9 @@
 import logging
 import numpy as np
 import pandas as pd
-from src.constants import MIN_PLAY_MS, MAX_PLAY_MS
-from src.column_map import COLUMN_MAP
-from src.text_utils import (
+from src.pipeline.constants import MIN_PLAY_MS, MAX_PLAY_MS
+from src.pipeline.column_map import COLUMN_MAP
+from src.pipeline.text_utils import (
     normalise_remix_delimiters,
     extract_featured_artist,
     extract_remix_artist,

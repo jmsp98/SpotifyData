@@ -1,7 +1,7 @@
 import re
 import unicodedata
 from typing import Optional
-from src.constants import SINGLE_ARTIST_EXCEPTIONS
+from src.pipeline.constants import SINGLE_ARTIST_EXCEPTIONS
 
 
 def remove_remaster_parentheses(track_name: str) -> str:
@@ -316,7 +316,7 @@ def extract_remix_artist(
     :param sorted_artists_with_lower: List of (artist, artist_lower) tuples, pre-sorted by length descending
     :return: Matched remix artist name or None if no match found
     """
-    from src.constants import REMIX_KEYWORDS, WORD_SEPARATORS
+    from src.pipeline.constants import REMIX_KEYWORDS, WORD_SEPARATORS
 
     if not track_name or not sorted_artists_with_lower:
         return None

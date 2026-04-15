@@ -1,6 +1,6 @@
 import pandas as pd
 
-from src.remix import Remixer
+from src.pipeline.remix import Remixer
 
 
 def test_get_remixer_examples():

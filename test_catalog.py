@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Quick test of the catalog functionality."""
 
-from src.run_pipeline import RunPipeline
+from src.pipeline.runner import RunPipeline
 
 # Run pipeline to build catalog
 pipeline = RunPipeline()

@@ -1,5 +1,5 @@
 import pytest
-from src.text_utils import extract_remix_artist
+from src.pipeline.text_utils import extract_remix_artist
 
 
 class TestExtractRemixArtist:

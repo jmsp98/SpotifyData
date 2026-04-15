@@ -1,6 +1,6 @@
 import pandas as pd
 
-from src.constants import OUTPUT_DECIMAL_PLACES
+from src.pipeline.constants import OUTPUT_DECIMAL_PLACES
 
 
 class Aggregator:
@@ -255,7 +255,7 @@ class Aggregator:
         :param df: DataFrame with artistName and featuredArtist columns
         :return: Expanded DataFrame with additional rows for featured artists
         """
-        from src.text_utils import split_featured_artists
+        from src.pipeline.text_utils import split_featured_artists
 
         # Preserve original artist name before expansion
         df = df.copy()

@@ -1,6 +1,6 @@
 import pytest
-from src.remix import Remixer
-from src.text_utils import normalise_track_name, canonicalise_remixer
+from src.pipeline.remix import Remixer
+from src.pipeline.text_utils import normalise_track_name, canonicalise_remixer
 
 
 def test_normalize_basic():
