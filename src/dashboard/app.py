@@ -1,4 +1,10 @@
-"""Main dashboard application — creates the Dash app, sidebar, and tab routing."""
+"""Main dashboard application — creates the Dash app, sidebar, and tab routing.
+
+Tabs are rendered lazily: only the active tab's layout is built on first visit.
+Subsequent visits re-use the cached layout. Each tab's ``register_callbacks``
+is called at init time so Dash can resolve callback IDs upfront (required when
+``suppress_callback_exceptions=True``).
+"""
 
 import logging
 from typing import Optional
@@ -41,9 +47,9 @@ NAV_ITEMS = [
 class DashboardApp:
     """Spotify Listening History Dashboard.
 
-    Composes a Dash application with a collapsible sidebar, global date-range
-    filter, and six content tabs.  Delegates rendering and callback
-    registration to individual tab classes.
+    Composes a Dash application with a collapsible sidebar and six content
+    tabs.  Tab layouts are built lazily on first visit to minimise startup
+    time and reduce the initial payload sent to the browser.
 
     :param data: Dictionary of pipeline outputs (DataFrames and objects)
     """
@@ -64,7 +70,7 @@ class DashboardApp:
         )
         self._app.title = "Spotify Dashboard"
 
-        # Initialise tab objects
+        # Instantiate tab objects (lightweight — no chart building yet)
         self._tabs = {
             "overview": OverviewTab(data),
             "wrapped": WrappedTab(data),
@@ -80,20 +86,17 @@ class DashboardApp:
     # ── Layout ───────────────────────────────────────────────────────────
 
     def _setup_layout(self) -> None:
-        """Build the top-level Dash layout: sidebar + all tab panels.
+        """Build the top-level Dash layout with empty tab containers.
 
-        All tabs are rendered upfront and shown/hidden via CSS display
-        to preserve tab state across navigation (Item 4).
+        Tab panels start as empty divs. The ``_register_lazy_rendering``
+        callback populates them on first visit.
         """
-        # Pre-render all tab layouts
         tab_panels = []
-        for tab_id, tab_obj in self._tabs.items():
-            is_default = tab_id == "overview"
+        for tab_id in [item["id"] for item in NAV_ITEMS]:
             tab_panels.append(
                 html.Div(
-                    tab_obj.get_layout(),
                     id=f"tab-panel-{tab_id}",
-                    style={"display": "block" if is_default else "none"},
+                    style={"display": "block" if tab_id == "overview" else "none"},
                 )
             )
 
@@ -101,6 +104,8 @@ class DashboardApp:
             [
                 dcc.Store(id="sidebar-collapsed", data=False),
                 dcc.Store(id="active-tab", data="overview"),
+                # Track which tabs have been rendered to avoid re-building
+                dcc.Store(id="rendered-tabs", data=[]),
                 dcc.Location(id="url", refresh=False),
                 html.Div(
                     [
@@ -123,7 +128,7 @@ class DashboardApp:
         )
 
     def _build_sidebar(self) -> html.Div:
-        """Build the collapsible sidebar with navigation links and global filter.
+        """Build the collapsible sidebar with navigation links.
 
         :return: Sidebar Div component
         """
@@ -200,35 +205,8 @@ class DashboardApp:
             },
         )
 
-        # Global date-range filter
-        date_filter = html.Div(
-            [
-                html.P(
-                    "DATE RANGE",
-                    id="date-filter-label",
-                    style={
-                        "color": TEXT_SECONDARY,
-                        "fontSize": "11px",
-                        "letterSpacing": "1px",
-                        "margin": "0 0 6px 0",
-                    },
-                ),
-                dcc.DatePickerRange(
-                    id="global-date-range",
-                    style={"fontSize": "12px"},
-                    display_format="YYYY-MM-DD",
-                ),
-            ],
-            id="date-filter-container",
-            style={
-                "padding": "12px 16px",
-                "borderTop": f"1px solid {CARD_BORDER}",
-                "marginTop": "16px",
-            },
-        )
-
         sidebar = html.Div(
-            [brand, html.Div(nav_links), date_filter, collapse_btn],
+            [brand, html.Div(nav_links), collapse_btn],
             id="sidebar",
             style={
                 "position": "fixed",
@@ -253,8 +231,11 @@ class DashboardApp:
         """Register all application-level Dash callbacks."""
         self._register_sidebar_toggle()
         self._register_navigation()
-        self._register_tab_content()
+        self._register_tab_visibility()
+        self._register_lazy_rendering()
 
+        # Let each tab register its own callbacks (e.g. Wrapped year picker,
+        # Lookup search). This must happen at init so Dash knows the IDs.
         for tab in self._tabs.values():
             tab.register_callbacks(self._app)
 
@@ -324,7 +305,7 @@ class DashboardApp:
             return sidebar_style, content_style, icon, new_collapsed
 
     def _register_navigation(self) -> None:
-        """Register nav-link click → active-tab store callback."""
+        """Register nav-link click -> active-tab store callback."""
 
         nav_inputs = [Input(f"nav-{item['id']}", "n_clicks") for item in NAV_ITEMS]
 
@@ -361,12 +342,8 @@ class DashboardApp:
 
             return [active] + styles
 
-    def _register_tab_content(self) -> None:
-        """Toggle visibility of pre-rendered tab panels based on active tab.
-
-        All tabs are rendered once in the initial layout; this callback only
-        shows/hides them via CSS display property to preserve state (Item 4).
-        """
+    def _register_tab_visibility(self) -> None:
+        """Toggle visibility of tab panels based on active tab."""
         tab_ids = [item["id"] for item in NAV_ITEMS]
 
         @self._app.callback(
@@ -378,6 +355,38 @@ class DashboardApp:
                 {"display": "block"} if tid == active_tab else {"display": "none"}
                 for tid in tab_ids
             ]
+
+    def _register_lazy_rendering(self) -> None:
+        """Render tab content lazily on first visit.
+
+        When a tab becomes active for the first time, its ``get_layout()``
+        is called and the result is placed into the tab's panel div.
+        On subsequent visits the existing content is preserved (no re-render).
+        """
+        tab_ids = [item["id"] for item in NAV_ITEMS]
+
+        @self._app.callback(
+            [Output(f"tab-panel-{tid}", "children") for tid in tab_ids]
+            + [Output("rendered-tabs", "data")],
+            Input("active-tab", "data"),
+            [State(f"tab-panel-{tid}", "children") for tid in tab_ids]
+            + [State("rendered-tabs", "data")],
+        )
+        def render_active_tab(active_tab, *args):
+            # Split state args: first N are existing children, last is rendered list
+            existing_children = list(args[: len(tab_ids)])
+            rendered = list(args[len(tab_ids)] or [])
+
+            outputs = list(existing_children)  # default: keep existing
+
+            if active_tab not in rendered:
+                # First visit — build this tab's layout
+                idx = tab_ids.index(active_tab)
+                logger.info("Lazy-rendering tab: %s", active_tab)
+                outputs[idx] = self._tabs[active_tab].get_layout()
+                rendered.append(active_tab)
+
+            return outputs + [rendered]
 
     # ── Public API ───────────────────────────────────────────────────────
 

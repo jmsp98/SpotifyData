@@ -76,19 +76,6 @@
     background-color: #282828 !important;
 }
 
-/* DatePickerRange overrides */
-.DateRangePickerInput {
-    background-color: #282828 !important;
-    border-color: #333333 !important;
-}
-
-.DateInput_input {
-    background-color: #282828 !important;
-    color: #FFFFFF !important;
-    border-color: #333333 !important;
-    font-size: 12px !important;
-}
-
 /* ── Scrollbar styling ─────────────────────────────────────────────────────*/
 ::-webkit-scrollbar {
     width: 8px;

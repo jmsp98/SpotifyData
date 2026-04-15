@@ -190,11 +190,9 @@ class LookupTab:
 
     # ── Layout ───────────────────────────────────────────────────────────
 
-    def get_layout(self, start_date: str = None, end_date: str = None) -> html.Div:
+    def get_layout(self) -> html.Div:
         """Build the Lookup tab layout with search dropdowns and comparison toggle.
 
-        :param start_date: Unused
-        :param end_date: Unused
         :return: Div containing lookup tab content
         """
         return html.Div(

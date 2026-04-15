@@ -61,11 +61,9 @@ class WrappedTab:
         self._data = data
         self._years = self._get_available_years()
 
-    def get_layout(self, start_date: str = None, end_date: str = None) -> html.Div:
+    def get_layout(self) -> html.Div:
         """Build the Wrapped tab layout with year selectors and content area.
 
-        :param start_date: Unused (Wrapped is year-based)
-        :param end_date: Unused
         :return: Div containing wrapped tab components
         """
         year_options = [{"label": str(y), "value": y} for y in self._years]

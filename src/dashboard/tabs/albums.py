@@ -71,11 +71,9 @@ class AlbumsTab:
             return df
         return df[df["play_count"] >= _MIN_PLAYS_THRESHOLD]
 
-    def get_layout(self, start_date: str = None, end_date: str = None) -> html.Div:
+    def get_layout(self) -> html.Div:
         """Build the Albums tab layout with fixed top-20.
 
-        :param start_date: Optional global date-range start
-        :param end_date: Optional global date-range end
         :return: Div containing albums tab content
         """
         if self._albums_df.empty:

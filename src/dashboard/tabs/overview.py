@@ -64,11 +64,9 @@ class OverviewTab:
         """
         self._data = data
 
-    def get_layout(self, start_date: str = None, end_date: str = None) -> html.Div:
+    def get_layout(self) -> html.Div:
         """Build the complete Overview tab layout.
 
-        :param start_date: Optional global date-range start
-        :param end_date: Optional global date-range end
         :return: Div containing all overview components
         """
         summary = self._data["play_summary"]
@@ -81,8 +79,6 @@ class OverviewTab:
         albums = self._data.get("plays_per_album", pd.DataFrame())
         albums_year = self._data.get("plays_per_album_year", pd.DataFrame())
         all_plays = self._data["valid_plays"]
-
-        daily = self._apply_date_filter(daily, start_date, end_date)
 
         total_hours = float(summary.iloc[0]["total_time_hours"])
         total_plays = int(summary.iloc[0]["total_plays"])
@@ -880,24 +876,6 @@ class OverviewTab:
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
     # ── Helpers ──────────────────────────────────────────────────────────
-
-    def _apply_date_filter(
-        self, daily: pd.DataFrame, start_date: str, end_date: str
-    ) -> pd.DataFrame:
-        """Filter daily DataFrame by the global date range.
-
-        :param daily: Daily listening DataFrame
-        :param start_date: Start date string or None
-        :param end_date: End date string or None
-        :return: Filtered DataFrame
-        """
-        df = daily.copy()
-        df["date"] = pd.to_datetime(df["date"])
-        if start_date:
-            df = df[df["date"] >= pd.to_datetime(start_date)]
-        if end_date:
-            df = df[df["date"] <= pd.to_datetime(end_date)]
-        return df
 
     def _count_unique_albums(self, valid_plays: pd.DataFrame) -> int:
         """Count unique albums from the valid plays data.
