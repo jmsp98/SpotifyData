@@ -1,17 +1,13 @@
 """Wrapped tab — Spotify Wrapped-style yearly stats with interactive tables.
 
-Phase 3 redesign:
-  - Year selector (CSS-fixed for visibility) + optional compare year
-  - Row 1: 6 stat cards (with delta if compare year selected)
-  - Row 2: 3 highlight cards (top artist/song/album for year)
-  - Row 3: 2 highlight cards (most listened day / most played in a day)
-  - Top 10 interactive tables (artists/songs/albums, 3 columns)
-    - Click row to expand inline with details
-  - Top N artists stacked bar (subdivided by songs)
-  - Top songs / albums monthly stacked area charts
-  - Listening clock + monthly bars (side by side, 50/50)
-  - Seasonal 7x52 heatmap (hover: "Monday 1st Jan")
-  - New discoveries: first-year artists, clickable with stacked bar + multi-year chart
+Feedback round fixes:
+  - Top artists: Top 10 (not 15), per-artist colours + gradient shades,
+    no "Other", no legend, hover = song + plays.
+  - Monthly listening → weekly lines (not stacked areas), not stacked.
+  - Clock & monthly bars: separate titles, legend top right, polar bars
+    visually separated, green LEFT / purple RIGHT.
+  - Expandable rows: fully working with detail content.
+  - Discovery artist clicks: fully working with stacked bar + multi-year chart.
 """
 
 from datetime import date
@@ -44,12 +40,12 @@ from src.dashboard.components import (
     format_hours,
     format_number,
     format_song_label,
+    generate_gradient_colours,
 )
 
 _TOP_N = 10
-_TOP_N_ARTISTS_BAR = 15
-_STACKED_SONGS_PER_ARTIST = 5
-_OTHER_LABEL = "Other"
+_TOP_N_ARTISTS_BAR = 10
+_MIN_ALBUM_TRACKS = 5
 _MONTH_NAMES = [
     "Jan",
     "Feb",
@@ -75,10 +71,11 @@ class WrappedTab:
       - 3 highlight cards: top artist / song / album
       - 2 highlight cards: most listened day / most played in a day
       - Top 10 interactive tables (artists / songs / albums in 3 columns)
-      - Top N artists horizontal stacked bar (subdivided by songs)
-      - Top songs monthly stacked area
-      - Top albums monthly stacked area
-      - Listening clock (polar) + monthly bars (side by side)
+      - Top 10 artists horizontal stacked bar (per-artist colours)
+      - Top songs weekly lines
+      - Top albums weekly lines
+      - Listening clock (separate section)
+      - Monthly bars (separate section)
       - Seasonal 7x52 heatmap
       - New discoveries section
     """
@@ -127,10 +124,6 @@ class WrappedTab:
                                     options=year_options,
                                     value=default_year,
                                     clearable=False,
-                                    style={
-                                        "backgroundColor": CARD_BG,
-                                        "color": WHITE,
-                                    },
                                     className="wrapped-dropdown",
                                 ),
                             ],
@@ -150,10 +143,6 @@ class WrappedTab:
                                     options=compare_options,
                                     value=None,
                                     placeholder="None",
-                                    style={
-                                        "backgroundColor": CARD_BG,
-                                        "color": WHITE,
-                                    },
                                     className="wrapped-dropdown",
                                 ),
                             ],
@@ -168,6 +157,8 @@ class WrappedTab:
                 dcc.Store(id="wrapped-expanded-song", data=None),
                 dcc.Store(id="wrapped-expanded-album", data=None),
                 dcc.Store(id="wrapped-discovery-artist", data=None),
+                # Store for current year (used by detail callbacks)
+                dcc.Store(id="wrapped-current-year", data=default_year),
             ]
         )
 
@@ -178,7 +169,9 @@ class WrappedTab:
         """
         self._register_year_callback(app)
         self._register_table_expand_callbacks(app)
+        self._register_expand_detail_callbacks(app)
         self._register_discovery_callback(app)
+        self._register_discovery_detail_callback(app)
 
     # ── Callback registration ────────────────────────────────────────────
 
@@ -189,7 +182,10 @@ class WrappedTab:
         """
 
         @app.callback(
-            Output("wrapped-content", "children"),
+            [
+                Output("wrapped-content", "children"),
+                Output("wrapped-current-year", "data"),
+            ],
             [
                 Input("wrapped-year", "value"),
                 Input("wrapped-compare", "value"),
@@ -197,8 +193,8 @@ class WrappedTab:
         )
         def update_wrapped(year, compare):
             if year is None:
-                return html.Div()
-            return self._build_year_content(year, compare)
+                return html.Div(), None
+            return self._build_year_content(year, compare), year
 
     def _register_table_expand_callbacks(self, app) -> None:
         """Register pattern-matching callbacks for expandable table rows.
@@ -217,7 +213,7 @@ class WrappedTab:
                 return no_update
             clicked_idx = ctx.triggered_id["index"]
             if current_expanded == clicked_idx:
-                return None  # collapse
+                return None
             return clicked_idx
 
         @app.callback(
@@ -248,8 +244,50 @@ class WrappedTab:
                 return None
             return clicked_idx
 
+    def _register_expand_detail_callbacks(self, app) -> None:
+        """Register callbacks that render expanded row detail content.
+
+        :param app: Dash app instance
+        """
+
+        @app.callback(
+            Output("wrapped-artist-detail", "children"),
+            [
+                Input("wrapped-expanded-artist", "data"),
+                Input("wrapped-current-year", "data"),
+            ],
+        )
+        def render_artist_detail(artist_name, year):
+            if not artist_name or not year:
+                return html.Div()
+            return self._build_artist_detail(artist_name, int(year))
+
+        @app.callback(
+            Output("wrapped-song-detail", "children"),
+            [
+                Input("wrapped-expanded-song", "data"),
+                Input("wrapped-current-year", "data"),
+            ],
+        )
+        def render_song_detail(song_key, year):
+            if not song_key or not year:
+                return html.Div()
+            return self._build_song_detail(song_key, int(year))
+
+        @app.callback(
+            Output("wrapped-album-detail", "children"),
+            [
+                Input("wrapped-expanded-album", "data"),
+                Input("wrapped-current-year", "data"),
+            ],
+        )
+        def render_album_detail(album_name, year):
+            if not album_name or not year:
+                return html.Div()
+            return self._build_album_detail(album_name, int(year))
+
     def _register_discovery_callback(self, app) -> None:
-        """Register callback for clicking a discovered artist.
+        """Register callback for clicking a discovered artist badge.
 
         :param app: Dash app instance
         """
@@ -268,6 +306,402 @@ class WrappedTab:
                 return None
             return clicked
 
+    def _register_discovery_detail_callback(self, app) -> None:
+        """Register callback that renders discovery artist detail.
+
+        :param app: Dash app instance
+        """
+
+        @app.callback(
+            Output("wrapped-discovery-detail", "children"),
+            [
+                Input("wrapped-discovery-artist", "data"),
+                Input("wrapped-current-year", "data"),
+            ],
+        )
+        def render_discovery_detail(artist_name, year):
+            if not artist_name or not year:
+                return html.Div()
+            return self._build_discovery_detail(artist_name, int(year))
+
+    # ── Expanded row detail builders ─────────────────────────────────────
+
+    def _build_artist_detail(self, artist_name: str, year: int) -> html.Div:
+        """Build expanded detail for an artist: top 3 songs, monthly mini chart,
+        most played day.
+
+        :param artist_name: Artist name
+        :param year: Selected year
+        :return: Div with detail content
+        """
+        expanded = self._data.get("expanded_valid_plays", self._data["valid_plays"])
+        year_plays = expanded[
+            (expanded["year"] == year) & (expanded["artistName"] == artist_name)
+        ]
+
+        if year_plays.empty:
+            return html.Div(
+                html.P(
+                    f"No data for {artist_name} in {year}",
+                    style={"color": TEXT_SECONDARY, "fontSize": "12px"},
+                ),
+                style=_detail_container_style(),
+            )
+
+        # Top 3 songs
+        top_songs = (
+            year_plays.groupby("trackName")
+            .size()
+            .reset_index(name="plays")
+            .nlargest(3, "plays")
+        )
+        song_items = [
+            html.Li(
+                f"{row['trackName']} — {row['plays']} plays",
+                style={"color": WHITE, "fontSize": "12px"},
+            )
+            for _, row in top_songs.iterrows()
+        ]
+
+        # Monthly mini chart
+        year_plays_ts = year_plays.copy()
+        year_plays_ts["month_num"] = pd.to_datetime(year_plays_ts["timestamp"]).dt.month
+        monthly = (
+            year_plays_ts.groupby("month_num")
+            .size()
+            .reindex(range(1, 13), fill_value=0)
+        )
+
+        fig = go.Figure()
+        fig.add_trace(
+            go.Bar(
+                x=_MONTH_NAMES,
+                y=monthly.values,
+                marker_color=GREEN,
+                opacity=0.7,
+                hovertemplate="%{x}: %{y} plays<extra></extra>",
+            )
+        )
+        fig.update_layout(
+            **PLOTLY_LAYOUT,
+            showlegend=False,
+            height=120,
+            margin=dict(l=30, r=10, t=5, b=25),
+            xaxis=dict(showgrid=False, tickfont=dict(size=9)),
+            yaxis=dict(showgrid=False, showticklabels=False),
+        )
+
+        # Most played day
+        year_plays_ts["play_date"] = pd.to_datetime(year_plays_ts["timestamp"]).dt.date
+        day_counts = year_plays_ts.groupby("play_date").size()
+        if not day_counts.empty:
+            best_day = day_counts.idxmax()
+            best_day_str = f"{best_day.strftime('%d %b %Y')} — {day_counts.max()} plays"
+        else:
+            best_day_str = "N/A"
+
+        return html.Div(
+            [
+                html.P(
+                    f"Top songs for {artist_name}:",
+                    style={
+                        "color": GREEN,
+                        "fontSize": "12px",
+                        "fontWeight": "600",
+                        "margin": "0 0 4px 0",
+                    },
+                ),
+                html.Ul(
+                    song_items, style={"margin": "0 0 8px 0", "paddingLeft": "16px"}
+                ),
+                html.P(
+                    f"Most played day: {best_day_str}",
+                    style={
+                        "color": TEXT_SECONDARY,
+                        "fontSize": "11px",
+                        "margin": "0 0 6px 0",
+                    },
+                ),
+                dcc.Graph(figure=fig, config={"displayModeBar": False}),
+            ],
+            style=_detail_container_style(),
+        )
+
+    def _build_song_detail(self, song_key: str, year: int) -> html.Div:
+        """Build expanded detail for a song: monthly mini chart, most played day.
+
+        :param song_key: Track name (used as key)
+        :param year: Selected year
+        :return: Div with detail content
+        """
+        all_plays = self._data["valid_plays"]
+        year_plays = all_plays[
+            (all_plays["year"] == year) & (all_plays["trackName"] == song_key)
+        ]
+
+        if year_plays.empty:
+            return html.Div(
+                html.P(
+                    f"No data for this song in {year}",
+                    style={"color": TEXT_SECONDARY, "fontSize": "12px"},
+                ),
+                style=_detail_container_style(),
+            )
+
+        # Monthly mini chart
+        df = year_plays.copy()
+        df["month_num"] = pd.to_datetime(df["timestamp"]).dt.month
+        monthly = df.groupby("month_num").size().reindex(range(1, 13), fill_value=0)
+
+        fig = go.Figure()
+        fig.add_trace(
+            go.Bar(
+                x=_MONTH_NAMES,
+                y=monthly.values,
+                marker_color=GREEN,
+                opacity=0.7,
+                hovertemplate="%{x}: %{y} plays<extra></extra>",
+            )
+        )
+        fig.update_layout(
+            **PLOTLY_LAYOUT,
+            showlegend=False,
+            height=120,
+            margin=dict(l=30, r=10, t=5, b=25),
+            xaxis=dict(showgrid=False, tickfont=dict(size=9)),
+            yaxis=dict(showgrid=False, showticklabels=False),
+        )
+
+        # Most played day
+        df["play_date"] = pd.to_datetime(df["timestamp"]).dt.date
+        day_counts = df.groupby("play_date").size()
+        if not day_counts.empty:
+            best_day = day_counts.idxmax()
+            best_day_str = f"{best_day.strftime('%d %b %Y')} — {day_counts.max()} plays"
+        else:
+            best_day_str = "N/A"
+
+        # Artist info
+        artist = (
+            year_plays["artistName"].mode().iloc[0] if not year_plays.empty else "N/A"
+        )
+        total = len(year_plays)
+
+        return html.Div(
+            [
+                html.P(
+                    f"{song_key} by {artist} — {total} plays in {year}",
+                    style={
+                        "color": GREEN,
+                        "fontSize": "12px",
+                        "fontWeight": "600",
+                        "margin": "0 0 4px 0",
+                    },
+                ),
+                html.P(
+                    f"Most played day: {best_day_str}",
+                    style={
+                        "color": TEXT_SECONDARY,
+                        "fontSize": "11px",
+                        "margin": "0 0 6px 0",
+                    },
+                ),
+                dcc.Graph(figure=fig, config={"displayModeBar": False}),
+            ],
+            style=_detail_container_style(),
+        )
+
+    def _build_album_detail(self, album_name: str, year: int) -> html.Div:
+        """Build expanded detail for an album: top 3 songs, monthly mini chart.
+
+        :param album_name: Album name
+        :param year: Selected year
+        :return: Div with detail content
+        """
+        all_plays = self._data["valid_plays"]
+        year_plays = all_plays[
+            (all_plays["year"] == year) & (all_plays["albumName"] == album_name)
+        ]
+
+        if year_plays.empty:
+            return html.Div(
+                html.P(
+                    f"No data for {album_name} in {year}",
+                    style={"color": TEXT_SECONDARY, "fontSize": "12px"},
+                ),
+                style=_detail_container_style(),
+            )
+
+        # Top 3 songs
+        top_songs = (
+            year_plays.groupby(["trackName", "artistName"])
+            .size()
+            .reset_index(name="plays")
+            .nlargest(3, "plays")
+        )
+        song_items = [
+            html.Li(
+                f"{row['trackName']} — {row['artistName']} — {row['plays']} plays",
+                style={"color": WHITE, "fontSize": "12px"},
+            )
+            for _, row in top_songs.iterrows()
+        ]
+
+        # Monthly mini chart
+        df = year_plays.copy()
+        df["month_num"] = pd.to_datetime(df["timestamp"]).dt.month
+        monthly = df.groupby("month_num").size().reindex(range(1, 13), fill_value=0)
+
+        fig = go.Figure()
+        fig.add_trace(
+            go.Bar(
+                x=_MONTH_NAMES,
+                y=monthly.values,
+                marker_color=GREEN,
+                opacity=0.7,
+                hovertemplate="%{x}: %{y} plays<extra></extra>",
+            )
+        )
+        fig.update_layout(
+            **PLOTLY_LAYOUT,
+            showlegend=False,
+            height=120,
+            margin=dict(l=30, r=10, t=5, b=25),
+            xaxis=dict(showgrid=False, tickfont=dict(size=9)),
+            yaxis=dict(showgrid=False, showticklabels=False),
+        )
+
+        return html.Div(
+            [
+                html.P(
+                    f"Top songs from {album_name}:",
+                    style={
+                        "color": GREEN,
+                        "fontSize": "12px",
+                        "fontWeight": "600",
+                        "margin": "0 0 4px 0",
+                    },
+                ),
+                html.Ul(
+                    song_items, style={"margin": "0 0 8px 0", "paddingLeft": "16px"}
+                ),
+                dcc.Graph(figure=fig, config={"displayModeBar": False}),
+            ],
+            style=_detail_container_style(),
+        )
+
+    def _build_discovery_detail(self, artist_name: str, year: int) -> html.Div:
+        """Build detail view for a discovered artist: stacked bar of songs + multi-year chart.
+
+        :param artist_name: Discovered artist name
+        :param year: Discovery year
+        :return: Div with charts
+        """
+        expanded = self._data.get("expanded_valid_plays", self._data["valid_plays"])
+        artist_plays = expanded[expanded["artistName"] == artist_name]
+
+        if artist_plays.empty:
+            return html.Div(
+                html.P(
+                    f"No data for {artist_name}",
+                    style={"color": TEXT_SECONDARY, "fontSize": "12px"},
+                ),
+            )
+
+        # Song breakdown for discovery year
+        year_plays = artist_plays[artist_plays["year"] == year]
+        song_counts = (
+            year_plays.groupby("trackName")
+            .size()
+            .reset_index(name="plays")
+            .sort_values("plays", ascending=False)
+        )
+
+        songs_fig = go.Figure()
+        n_songs = len(song_counts)
+        shades = generate_gradient_colours(GREEN, max(n_songs, 1))
+        for j, (_, row) in enumerate(song_counts.iterrows()):
+            songs_fig.add_trace(
+                go.Bar(
+                    x=[row["plays"]],
+                    y=[artist_name],
+                    orientation="h",
+                    marker_color=shades[j % len(shades)],
+                    opacity=0.85,
+                    showlegend=False,
+                    hovertemplate=f"{row['trackName']}<br>%{{x}} plays<extra></extra>",
+                )
+            )
+        songs_fig.update_layout(
+            **PLOTLY_LAYOUT,
+            barmode="stack",
+            showlegend=False,
+            height=80,
+            margin=dict(l=120, r=10, t=5, b=5),
+            xaxis=dict(**AXIS_STYLE, title=None),
+            yaxis=dict(showgrid=False, title=None),
+        )
+
+        # Multi-year line chart
+        yearly = (
+            artist_plays.groupby("year")
+            .size()
+            .reset_index(name="plays")
+            .sort_values("year")
+        )
+        yearly_fig = go.Figure()
+        yearly_fig.add_trace(
+            go.Scatter(
+                x=yearly["year"],
+                y=yearly["plays"],
+                mode="lines+markers",
+                line=dict(color=GREEN, width=2),
+                marker=dict(size=6, color=GREEN),
+                hovertemplate="%{x}: %{y} plays<extra></extra>",
+            )
+        )
+        yearly_fig.update_layout(
+            **PLOTLY_LAYOUT,
+            showlegend=False,
+            height=160,
+            margin=dict(l=40, r=10, t=5, b=30),
+            xaxis=dict(**AXIS_STYLE, title=None, dtick=1),
+            yaxis=dict(**AXIS_STYLE, title="Plays"),
+        )
+
+        total_plays = len(artist_plays)
+        return html.Div(
+            [
+                html.P(
+                    f"{artist_name} — {total_plays} total plays",
+                    style={
+                        "color": GREEN,
+                        "fontSize": "13px",
+                        "fontWeight": "600",
+                        "margin": "8px 0 4px 0",
+                    },
+                ),
+                html.P(
+                    f"Songs in {year}:",
+                    style={
+                        "color": TEXT_SECONDARY,
+                        "fontSize": "12px",
+                        "margin": "0 0 4px 0",
+                    },
+                ),
+                dcc.Graph(figure=songs_fig, config={"displayModeBar": False}),
+                html.P(
+                    "Plays by year:",
+                    style={
+                        "color": TEXT_SECONDARY,
+                        "fontSize": "12px",
+                        "margin": "8px 0 4px 0",
+                    },
+                ),
+                dcc.Graph(figure=yearly_fig, config={"displayModeBar": False}),
+            ]
+        )
+
     # ── Year content builder ─────────────────────────────────────────────
 
     def _build_year_content(self, year: int, compare=None) -> html.Div:
@@ -278,13 +712,14 @@ class WrappedTab:
         :return: Div with year content
         """
         all_plays = self._data["valid_plays"]
+        expanded = self._data.get("expanded_valid_plays", all_plays)
         daily = self._data["listeningpattern_daily"]
         artists_year = self._data["plays_per_artist_year"]
         songs_year = self._data["plays_per_year"]
         albums_year = self._data.get("plays_per_album_year", pd.DataFrame())
-        artist_month = self._data.get("plays_per_artist_month", pd.DataFrame())
 
         year_plays = all_plays[all_plays["year"] == year]
+        year_expanded = expanded[expanded["year"] == year]
         year_daily = self._get_year_daily(daily, year)
 
         # Summary stats
@@ -298,7 +733,7 @@ class WrappedTab:
         unique_albums = self._count_unique_albums(year_plays)
         year_streak = self._calculate_year_streak(year_daily)
 
-        # Row 1 — stat cards (6)
+        # Row 1 — stat cards
         if compare is not None:
             cards = self._build_comparison_cards(
                 year,
@@ -355,9 +790,7 @@ class WrappedTab:
                 create_stat_card(
                     "Most Listened Song",
                     top_song_track,
-                    subtitle=(
-                        f"{top_song_artist} - " f"{format_number(top_song_plays)} plays"
-                    ),
+                    subtitle=f"{top_song_artist} - {format_number(top_song_plays)} plays",
                 ),
                 create_stat_card(
                     "Most Listened Album",
@@ -378,7 +811,7 @@ class WrappedTab:
                 create_stat_card(
                     "Most Listened Day",
                     most_day_date if most_day_date else "N/A",
-                    subtitle=(f"{most_day_hours:.1f} hours" if most_day_date else ""),
+                    subtitle=f"{most_day_hours:.1f} hours" if most_day_date else "",
                 ),
                 create_stat_card(
                     "Most Played In A Day",
@@ -392,7 +825,7 @@ class WrappedTab:
             ]
         )
 
-        # Top 10 interactive tables (3 columns)
+        # Top 10 interactive tables
         top10_artists = year_artists_top.nlargest(_TOP_N, "plays")
         top10_songs = year_songs_top.nlargest(_TOP_N, "plays")
         top10_albums = (
@@ -405,18 +838,22 @@ class WrappedTab:
             top10_artists, top10_songs, top10_albums, year
         )
 
-        # Top N artists stacked bar
-        top_n_artists = year_artists_top.nlargest(_TOP_N_ARTISTS_BAR, "plays")
+        # Top 10 artists stacked bar (using expanded DF)
+        top_n_artists_expanded = (
+            year_expanded.groupby("artistName")
+            .size()
+            .reset_index(name="plays")
+            .nlargest(_TOP_N_ARTISTS_BAR, "plays")
+        )
 
-        # Top songs and albums for area charts
-        top_songs_area = year_songs_top.nlargest(10, "plays")
-        top_albums_area = (
+        # Top songs and albums for weekly line charts
+        top_songs_lines = year_songs_top.nlargest(10, "plays")
+        top_albums_lines = (
             year_albums_top.nlargest(10, "plays")
             if not year_albums_top.empty
             else pd.DataFrame()
         )
 
-        # Build children
         children = [
             stat_row,
             highlight_row,
@@ -424,13 +861,17 @@ class WrappedTab:
             create_section_header(f"Top 10 — {year}"),
             tables_section,
             create_section_header(f"Top {_TOP_N_ARTISTS_BAR} Artists"),
-            self._build_top_artists_stacked(top_n_artists, year_plays, year),
-            create_section_header("Top Songs — Monthly Listening"),
-            self._build_monthly_area(top_songs_area, year_plays, "song"),
-            create_section_header("Top Albums — Monthly Listening"),
-            self._build_monthly_area(top_albums_area, year_plays, "album"),
-            create_section_header("Listening Clock & Monthly Bars"),
-            self._build_clock_and_monthly(year_plays, year, compare),
+            self._build_top_artists_stacked(
+                top_n_artists_expanded, year_expanded, year
+            ),
+            create_section_header("Top Songs — Weekly Listening"),
+            self._build_weekly_lines(top_songs_lines, year_plays, "song"),
+            create_section_header("Top Albums — Weekly Listening"),
+            self._build_weekly_lines(top_albums_lines, year_plays, "album"),
+            create_section_header("Listening Clock"),
+            self._build_listening_clock(year_plays, year, compare),
+            create_section_header("Monthly Listening"),
+            self._build_monthly_bars(year_plays, year, compare),
             create_section_header("Seasonal Listening Pattern"),
             self._build_seasonal_heatmap(year_plays, year),
             create_section_header(f"New Discoveries — {year}"),
@@ -448,7 +889,7 @@ class WrappedTab:
         albums: pd.DataFrame,
         year: int,
     ) -> dbc.Row:
-        """Build 3-column layout of top 10 interactive tables.
+        """Build 3-column layout of top 10 interactive tables with detail areas.
 
         :param artists: Top 10 artists DataFrame
         :param songs: Top 10 songs DataFrame
@@ -461,7 +902,6 @@ class WrappedTab:
             "artistName",
             "plays",
             "wrapped-artist-row",
-            "wrapped-expanded-artist",
             "Artists",
             year,
         )
@@ -470,7 +910,6 @@ class WrappedTab:
             "trackName",
             "plays",
             "wrapped-song-row",
-            "wrapped-expanded-song",
             "Songs",
             year,
             artist_col="artistName",
@@ -480,19 +919,26 @@ class WrappedTab:
             "albumName",
             "plays",
             "wrapped-album-row",
-            "wrapped-expanded-album",
             "Albums",
             year,
             artist_col="artistName",
         )
 
-        return dbc.Row(
+        return html.Div(
             [
-                dbc.Col(artist_table, md=4),
-                dbc.Col(song_table, md=4),
-                dbc.Col(album_table, md=4),
-            ],
-            className="g-3",
+                dbc.Row(
+                    [
+                        dbc.Col(artist_table, md=4),
+                        dbc.Col(song_table, md=4),
+                        dbc.Col(album_table, md=4),
+                    ],
+                    className="g-3",
+                ),
+                # Detail areas below the tables
+                html.Div(id="wrapped-artist-detail", style={"marginTop": "8px"}),
+                html.Div(id="wrapped-song-detail", style={"marginTop": "8px"}),
+                html.Div(id="wrapped-album-detail", style={"marginTop": "8px"}),
+            ]
         )
 
     def _build_interactive_table(
@@ -501,7 +947,6 @@ class WrappedTab:
         name_col: str,
         value_col: str,
         row_type: str,
-        store_id: str,
         title: str,
         year: int,
         artist_col: str | None = None,
@@ -512,7 +957,6 @@ class WrappedTab:
         :param name_col: Column for item name
         :param value_col: Column for play count
         :param row_type: Pattern-matching type string
-        :param store_id: ID of the expansion tracking store
         :param title: Table title
         :param year: Selected year
         :param artist_col: Optional column for artist name subtitle
@@ -530,10 +974,7 @@ class WrappedTab:
                             "marginBottom": "8px",
                         },
                     ),
-                    html.P(
-                        "No data available",
-                        style={"color": TEXT_SECONDARY},
-                    ),
+                    html.P("No data available", style={"color": TEXT_SECONDARY}),
                 ],
                 style={
                     "backgroundColor": CARD_BG,
@@ -658,10 +1099,12 @@ class WrappedTab:
         year_plays: pd.DataFrame,
         year: int,
     ) -> dcc.Graph:
-        """Build horizontal stacked bars for top artists subdivided by songs.
+        """Build top 10 artists with per-artist colours and gradient shades for songs.
 
-        :param top_artists: Top N artists for the year
-        :param year_plays: All plays for the year
+        No "Other", no legend. Hover = song + plays.
+
+        :param top_artists: Top N artists for the year (from expanded DF)
+        :param year_plays: All expanded plays for the year
         :param year: Selected year
         :return: Plotly Graph component
         """
@@ -670,7 +1113,7 @@ class WrappedTab:
 
         top_names = top_artists["artistName"].tolist()
 
-        # Get per-artist per-song play counts for this year
+        # Get per-artist per-song play counts
         artist_songs = (
             year_plays[year_plays["artistName"].isin(top_names)]
             .groupby(["artistName", "trackName"])
@@ -678,80 +1121,61 @@ class WrappedTab:
             .reset_index(name="plays")
         )
 
-        all_song_labels: set[str] = set()
-        artist_song_map: dict[str, dict[str, int]] = {}
-        for artist in top_names:
-            a_songs = artist_songs[artist_songs["artistName"] == artist].sort_values(
-                "plays", ascending=False
-            )
-            top_songs = a_songs.head(_STACKED_SONGS_PER_ARTIST)
-            other_plays = a_songs.iloc[_STACKED_SONGS_PER_ARTIST:]["plays"].sum()
-            song_dict = dict(zip(top_songs["trackName"], top_songs["plays"]))
-            if other_plays > 0:
-                song_dict[_OTHER_LABEL] = int(other_plays)
-            artist_song_map[artist] = song_dict
-            all_song_labels.update(song_dict.keys())
-
-        sorted_labels = sorted(all_song_labels - {_OTHER_LABEL})
-        colour_map = {
-            label: CHART_COLOURS[i % len(CHART_COLOURS)]
-            for i, label in enumerate(sorted_labels)
+        # Assign unique colour per artist
+        artist_colours = {
+            name: CHART_COLOURS[i % len(CHART_COLOURS)]
+            for i, name in enumerate(top_names)
         }
-        colour_map[_OTHER_LABEL] = "#555555"
 
         reversed_names = list(reversed(top_names))
         fig = go.Figure()
-        shown_labels: set[str] = set()
 
-        for label in sorted_labels + [_OTHER_LABEL]:
-            values = [
-                artist_song_map.get(artist, {}).get(label, 0)
-                for artist in reversed_names
-            ]
-            if sum(values) == 0:
+        for artist in reversed_names:
+            a_songs = artist_songs[artist_songs["artistName"] == artist].sort_values(
+                "plays", ascending=False
+            )
+
+            if a_songs.empty:
                 continue
 
-            fig.add_trace(
-                go.Bar(
-                    x=values,
-                    y=reversed_names,
-                    orientation="h",
-                    name=(label[:30] if label != _OTHER_LABEL else _OTHER_LABEL),
-                    marker_color=colour_map[label],
-                    showlegend=label not in shown_labels,
-                    legendgroup=label,
-                    hovertemplate=(
-                        f"{label}<br>" "%{y}<br>" "%{x:,} plays<extra></extra>"
-                    ),
+            base_colour = artist_colours[artist]
+            n_songs = len(a_songs)
+            shades = generate_gradient_colours(base_colour, n_songs)
+
+            for j, (_, song_row) in enumerate(a_songs.iterrows()):
+                track = str(song_row["trackName"])
+                plays = int(song_row["plays"])
+
+                fig.add_trace(
+                    go.Bar(
+                        x=[plays],
+                        y=[artist],
+                        orientation="h",
+                        marker_color=shades[j],
+                        opacity=0.85,
+                        showlegend=False,
+                        hovertemplate=f"{track}<br>%{{x:,}} plays<extra></extra>",
+                    )
                 )
-            )
-            shown_labels.add(label)
 
         fig.update_layout(
             **PLOTLY_LAYOUT,
             barmode="stack",
             xaxis=dict(**AXIS_STYLE, title="Plays"),
             yaxis=dict(showgrid=False, title=None, ticksuffix="  "),
-            legend=dict(
-                font=dict(size=9),
-                orientation="v",
-                yanchor="top",
-                y=1,
-                xanchor="left",
-                x=1.02,
-            ),
+            showlegend=False,
             height=max(40 * _TOP_N_ARTISTS_BAR, 400),
-            margin=dict(l=160, r=200, t=10, b=40),
+            margin=dict(l=160, r=20, t=10, b=40),
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
-    def _build_monthly_area(
+    def _build_weekly_lines(
         self,
         top_items: pd.DataFrame,
         year_plays: pd.DataFrame,
         item_type: str,
     ) -> dcc.Graph:
-        """Build monthly stacked area chart for top songs or albums.
+        """Build weekly line chart (not stacked, not areas) for top songs or albums.
 
         :param top_items: Top N items for the year
         :param year_plays: All plays for the year
@@ -762,35 +1186,38 @@ class WrappedTab:
             return self._empty_chart()
 
         df = year_plays.copy()
-        df["month_num"] = pd.to_datetime(df["timestamp"]).dt.month
+        df["timestamp_dt"] = pd.to_datetime(df["timestamp"])
+        df["week"] = df["timestamp_dt"].dt.isocalendar().week.astype(int)
+        # Use date of Monday of each week for x-axis
+        df["week_start"] = df["timestamp_dt"] - pd.to_timedelta(
+            df["timestamp_dt"].dt.dayofweek, unit="D"
+        )
+        df["week_start"] = df["week_start"].dt.date
 
         fig = go.Figure()
 
         if item_type == "song":
             items = list(zip(top_items["artistName"], top_items["trackName"]))
             for i, (artist, track) in enumerate(items):
-                monthly = (
+                weekly = (
                     df[(df["artistName"] == artist) & (df["trackName"] == track)]
-                    .groupby("month_num")
+                    .groupby("week_start")
                     .size()
-                    .reindex(range(1, 13), fill_value=0)
+                    .reset_index(name="plays")
+                    .sort_values("week_start")
                 )
-                label = f"{track[:25]} — {artist[:20]}"
+                label = f"{track[:30]} — {artist[:20]}"
+                colour = CHART_COLOURS[i % len(CHART_COLOURS)]
                 fig.add_trace(
                     go.Scatter(
-                        x=_MONTH_NAMES,
-                        y=monthly.values,
+                        x=weekly["week_start"],
+                        y=weekly["plays"],
                         name=label,
-                        stackgroup="one",
-                        line=dict(
-                            width=0.5,
-                            color=CHART_COLOURS[i % len(CHART_COLOURS)],
-                        ),
-                        fillcolor=_rgba(CHART_COLOURS[i % len(CHART_COLOURS)], 0.6),
+                        mode="lines",
+                        line=dict(width=2, color=colour),
                         hovertemplate=(
-                            f"{track}<br>"
-                            f"{artist}<br>"
-                            "%{x}: %{y} plays<extra></extra>"
+                            f"{track}<br>{artist}<br>"
+                            "Week of %{x}: %{y} plays<extra></extra>"
                         ),
                     )
                 )
@@ -802,26 +1229,24 @@ class WrappedTab:
                 )
             )
             for i, (album, artist) in enumerate(items):
-                monthly = (
+                weekly = (
                     df[df["albumName"] == album]
-                    .groupby("month_num")
+                    .groupby("week_start")
                     .size()
-                    .reindex(range(1, 13), fill_value=0)
+                    .reset_index(name="plays")
+                    .sort_values("week_start")
                 )
                 label = f"{album[:30]}"
+                colour = CHART_COLOURS[i % len(CHART_COLOURS)]
                 fig.add_trace(
                     go.Scatter(
-                        x=_MONTH_NAMES,
-                        y=monthly.values,
+                        x=weekly["week_start"],
+                        y=weekly["plays"],
                         name=label,
-                        stackgroup="one",
-                        line=dict(
-                            width=0.5,
-                            color=CHART_COLOURS[i % len(CHART_COLOURS)],
-                        ),
-                        fillcolor=_rgba(CHART_COLOURS[i % len(CHART_COLOURS)], 0.6),
+                        mode="lines",
+                        line=dict(width=2, color=colour),
                         hovertemplate=(
-                            f"{album}<br>" "%{x}: %{y} plays<extra></extra>"
+                            f"{album}<br>" "Week of %{x}: %{y} plays<extra></extra>"
                         ),
                     )
                 )
@@ -836,29 +1261,24 @@ class WrappedTab:
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
-    def _build_clock_and_monthly(
+    def _build_listening_clock(
         self,
         year_plays: pd.DataFrame,
         year: int,
         compare=None,
-    ) -> dbc.Row:
-        """Build listening clock (polar) + monthly bars side by side.
+    ) -> dcc.Graph:
+        """Build listening clock as polar chart with visually separated bars.
 
-        Left: Polar chart comparing selected year vs comparison year.
-        Right: Clustered monthly bars (12 months).
+        Legend in top right.
 
         :param year_plays: Plays for the selected year
         :param year: Selected year
         :param compare: Comparison target or None
-        :return: Row with two charts
+        :return: Plotly Graph component
         """
         all_plays = self._data["valid_plays"]
 
-        # ── Hourly data for polar ────────────────────────────────────────
-        year_hours = pd.to_datetime(year_plays["timestamp"]).dt.hour
-        year_by_hour = (
-            year_hours.value_counts().reindex(range(24), fill_value=0).sort_index()
-        )
+        # Hourly data for selected year
         n_days_year = max(
             (
                 pd.to_datetime(year_plays["timestamp"]).dt.date.nunique()
@@ -878,10 +1298,12 @@ class WrappedTab:
         )
 
         hours_labels = [f"{h}:00" for h in range(24)]
+        year_theta = [h * 15 + 3 for h in range(24)]
+        comp_theta = [h * 15 - 3 for h in range(24)]
 
-        polar_fig = go.Figure()
+        fig = go.Figure()
 
-        # Comparison period (behind, purple)
+        # Comparison period behind (purple)
         if compare is not None:
             comp_plays = self._get_compare_plays(all_plays, compare)
             if not comp_plays.empty:
@@ -899,36 +1321,40 @@ class WrappedTab:
                     / n_days_comp
                 )
                 comp_label = str(compare) if compare != "avg" else "All-Time Avg"
-                polar_fig.add_trace(
+                fig.add_trace(
                     go.Barpolar(
                         r=comp_avg_mins.values,
-                        theta=hours_labels,
+                        theta=comp_theta,
+                        width=[5] * 24,
                         name=comp_label,
                         marker_color=PURPLE,
-                        opacity=0.4,
+                        opacity=0.5,
                         hovertemplate=(
-                            f"%{{theta}}<br>"
-                            f"%{{r:.1f}} min/day"
+                            "%{customdata}<br>"
+                            "%{r:.1f} min/day"
                             f"<extra>{comp_label}</extra>"
                         ),
+                        customdata=hours_labels,
                     )
                 )
 
         # Selected year (front, green)
-        polar_fig.add_trace(
+        fig.add_trace(
             go.Barpolar(
                 r=year_avg_mins.values,
-                theta=hours_labels,
+                theta=year_theta,
+                width=[5] * 24,
                 name=str(year),
                 marker_color=GREEN,
-                opacity=0.7,
+                opacity=0.75,
                 hovertemplate=(
-                    f"%{{theta}}<br>" f"%{{r:.1f}} min/day" f"<extra>{year}</extra>"
+                    "%{customdata}<br>" "%{r:.1f} min/day" f"<extra>{year}</extra>"
                 ),
+                customdata=hours_labels,
             )
         )
 
-        polar_fig.update_layout(
+        fig.update_layout(
             **PLOTLY_LAYOUT,
             polar=dict(
                 bgcolor=DARK_SURFACE,
@@ -941,15 +1367,43 @@ class WrappedTab:
                     tickfont=dict(color=WHITE, size=10),
                     gridcolor="#333333",
                     direction="clockwise",
-                    period=24,
+                    period=360,
+                    tickmode="array",
+                    tickvals=[h * 15 for h in range(24)],
+                    ticktext=hours_labels,
                 ),
             ),
-            legend=dict(font=dict(size=11), orientation="h", y=-0.05, x=0.1),
+            barmode="overlay",
+            legend=dict(
+                font=dict(size=11),
+                orientation="v",
+                yanchor="top",
+                y=1.0,
+                xanchor="right",
+                x=1.0,
+            ),
             height=420,
             margin=dict(l=40, r=40, t=30, b=50),
         )
+        return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
-        # ── Monthly bars ────────────────────────────────────────────────
+    def _build_monthly_bars(
+        self,
+        year_plays: pd.DataFrame,
+        year: int,
+        compare=None,
+    ) -> dcc.Graph:
+        """Build monthly clustered bar chart. Green LEFT, purple RIGHT.
+
+        Legend in top right.
+
+        :param year_plays: Plays for the selected year
+        :param year: Selected year
+        :param compare: Comparison target or None
+        :return: Plotly Graph component
+        """
+        all_plays = self._data["valid_plays"]
+
         df = year_plays.copy()
         df["month_num"] = pd.to_datetime(df["timestamp"]).dt.month
         year_monthly = (
@@ -959,8 +1413,21 @@ class WrappedTab:
             / 3600000
         )
 
-        monthly_fig = go.Figure()
+        fig = go.Figure()
 
+        # Green LEFT (year first)
+        fig.add_trace(
+            go.Bar(
+                x=_MONTH_NAMES,
+                y=year_monthly.values,
+                name=str(year),
+                marker_color=GREEN,
+                opacity=0.85,
+                hovertemplate=f"%{{x}}<br>%{{y:.1f}} hours<extra>{year}</extra>",
+            )
+        )
+
+        # Purple RIGHT (compare second)
         if compare is not None:
             comp_plays = self._get_compare_plays(all_plays, compare)
             if not comp_plays.empty:
@@ -973,7 +1440,7 @@ class WrappedTab:
                     / 3600000
                 )
                 comp_label = str(compare) if compare != "avg" else "All-Time Avg"
-                monthly_fig.add_trace(
+                fig.add_trace(
                     go.Bar(
                         x=_MONTH_NAMES,
                         y=comp_monthly.values,
@@ -981,71 +1448,39 @@ class WrappedTab:
                         marker_color=PURPLE,
                         opacity=0.7,
                         hovertemplate=(
-                            f"%{{x}}<br>"
-                            f"%{{y:.1f}} hours"
-                            f"<extra>{comp_label}</extra>"
+                            f"%{{x}}<br>%{{y:.1f}} hours<extra>{comp_label}</extra>"
                         ),
                     )
                 )
 
-        monthly_fig.add_trace(
-            go.Bar(
-                x=_MONTH_NAMES,
-                y=year_monthly.values,
-                name=str(year),
-                marker_color=GREEN,
-                opacity=0.85,
-                hovertemplate=(
-                    f"%{{x}}<br>" f"%{{y:.1f}} hours" f"<extra>{year}</extra>"
-                ),
-            )
-        )
-
-        monthly_fig.update_layout(
+        fig.update_layout(
             **PLOTLY_LAYOUT,
             barmode="group",
             xaxis=dict(**AXIS_STYLE, title=None),
             yaxis=dict(**AXIS_STYLE, title="Hours"),
-            legend=dict(font=dict(size=11), orientation="h", y=-0.12, x=0.2),
-            height=420,
+            legend=dict(
+                font=dict(size=11),
+                orientation="v",
+                yanchor="top",
+                y=1.0,
+                xanchor="right",
+                x=1.0,
+            ),
+            height=380,
             margin=dict(l=50, r=20, t=30, b=60),
         )
-
-        return dbc.Row(
-            [
-                dbc.Col(
-                    dcc.Graph(
-                        figure=polar_fig,
-                        config={"displayModeBar": False},
-                    ),
-                    md=6,
-                ),
-                dbc.Col(
-                    dcc.Graph(
-                        figure=monthly_fig,
-                        config={"displayModeBar": False},
-                    ),
-                    md=6,
-                ),
-            ]
-        )
+        return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
     def _build_seasonal_heatmap(self, year_plays: pd.DataFrame, year: int) -> dcc.Graph:
         """Build 7x52 heatmap grid for the year.
-
-        Hover format: "Monday 1st Jan". Grey cells for dates outside year.
-        No legend.
 
         :param year_plays: Plays for the selected year
         :param year: Selected year
         :return: Plotly Graph component
         """
-        # Build full year date range
         start = date(year, 1, 1)
         end = date(year, 12, 31)
-        all_dates = pd.date_range(start, end)
 
-        # Daily listening hours
         df = year_plays.copy()
         df["date"] = pd.to_datetime(df["timestamp"]).dt.date
         daily = df.groupby("date")["msPlayed"].sum().reset_index()
@@ -1055,8 +1490,6 @@ class WrappedTab:
 
         day_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
-        # Build week-aligned grid
-        # ISO week starts on Monday
         first_monday = start - pd.Timedelta(days=start.weekday())
         last_sunday = end + pd.Timedelta(days=6 - end.weekday())
         grid_dates = pd.date_range(first_monday, last_sunday)
@@ -1065,13 +1498,13 @@ class WrappedTab:
         z_matrix = []
         hover_text = []
 
-        for d in range(7):  # 0=Mon, 6=Sun
+        for d in range(7):
             row = []
             text_row = []
             for w in range(n_weeks):
                 dt = grid_dates[w * 7 + d].date()
                 if dt.year != year:
-                    row.append(None)  # grey cells
+                    row.append(None)
                     text_row.append("")
                 else:
                     hours = daily_dict.get(dt, 0)
@@ -1085,7 +1518,6 @@ class WrappedTab:
             z_matrix.append(row)
             hover_text.append(text_row)
 
-        # Week labels (use month start markers)
         week_labels = []
         for w in range(n_weeks):
             dt = grid_dates[w * 7].date()
@@ -1126,11 +1558,7 @@ class WrappedTab:
                 ticktext=[label for label in week_labels if label != ""],
                 side="top",
             ),
-            yaxis=dict(
-                title=None,
-                showgrid=False,
-                autorange="reversed",
-            ),
+            yaxis=dict(title=None, showgrid=False, autorange="reversed"),
             height=180,
             margin=dict(l=40, r=20, t=30, b=10),
         )
@@ -1158,10 +1586,7 @@ class WrappedTab:
             badges.append(
                 html.Span(
                     name,
-                    id={
-                        "type": "wrapped-discovery-badge",
-                        "index": name,
-                    },
+                    id={"type": "wrapped-discovery-badge", "index": name},
                     n_clicks=0,
                     style={
                         "display": "inline-block",
@@ -1235,7 +1660,6 @@ class WrappedTab:
                 )
                 .mean()
             )
-            # Avg streak
             comp_streak = 0
             for y in years:
                 yd = self._get_year_daily(daily, y)
@@ -1279,7 +1703,10 @@ class WrappedTab:
                 highlight=True,
             ),
             create_stat_card_with_delta(
-                "Total Plays", format_number(total_plays), p_d, p_p
+                "Total Plays",
+                format_number(total_plays),
+                p_d,
+                p_p,
             ),
             create_stat_card_with_delta(
                 "Unique Artists",
@@ -1288,7 +1715,10 @@ class WrappedTab:
                 a_p,
             ),
             create_stat_card_with_delta(
-                "Unique Songs", format_number(unique_songs), s_d, s_p
+                "Unique Songs",
+                format_number(unique_songs),
+                s_d,
+                s_p,
             ),
             create_stat_card_with_delta(
                 "Unique Albums",
@@ -1296,7 +1726,12 @@ class WrappedTab:
                 al_d,
                 al_p,
             ),
-            create_stat_card_with_delta("Longest Streak", f"{streak} days", st_d, st_p),
+            create_stat_card_with_delta(
+                "Longest Streak",
+                f"{streak} days",
+                st_d,
+                st_p,
+            ),
         ]
 
     def _get_compare_plays(self, all_plays: pd.DataFrame, compare) -> pd.DataFrame:
@@ -1307,7 +1742,7 @@ class WrappedTab:
         :return: Filtered DataFrame
         """
         if compare == "avg":
-            return all_plays  # use full dataset, divide by n_years where needed
+            return all_plays
         return all_plays[all_plays["year"] == int(compare)]
 
     # ── Data helpers ─────────────────────────────────────────────────────
@@ -1363,9 +1798,7 @@ class WrappedTab:
         return (str(row[name_col]), int(row[value_col]))
 
     @staticmethod
-    def _get_top_song(
-        songs: pd.DataFrame,
-    ) -> tuple[str, str, int]:
+    def _get_top_song(songs: pd.DataFrame) -> tuple[str, str, int]:
         """Get top song track name, artist, and play count.
 
         :param songs: Songs DataFrame with artistName, trackName, plays
@@ -1374,11 +1807,7 @@ class WrappedTab:
         if songs.empty:
             return ("N/A", "N/A", 0)
         row = songs.nlargest(1, "plays").iloc[0]
-        return (
-            str(row["trackName"]),
-            str(row["artistName"]),
-            int(row["plays"]),
-        )
+        return (str(row["trackName"]), str(row["artistName"]), int(row["plays"]))
 
     @staticmethod
     def _find_most_listened_day(
@@ -1394,9 +1823,7 @@ class WrappedTab:
         idx = year_daily["hours_listened"].idxmax()
         row = year_daily.loc[idx]
         dt = pd.to_datetime(row["date"])
-        date_str = (
-            f"{dt.strftime('%A')} " f"{_ordinal(dt.day)} " f"{dt.strftime('%b %Y')}"
-        )
+        date_str = f"{dt.strftime('%A')} {_ordinal(dt.day)} {dt.strftime('%b %Y')}"
         return date_str, float(row["hours_listened"])
 
     @staticmethod
@@ -1422,11 +1849,7 @@ class WrappedTab:
             return None, None, 0
         idx = day_song["plays"].idxmax()
         row = day_song.loc[idx]
-        return (
-            str(row["trackName"]),
-            str(row["artistName"]),
-            int(row["plays"]),
-        )
+        return (str(row["trackName"]), str(row["artistName"]), int(row["plays"]))
 
     @staticmethod
     def _calculate_year_streak(year_daily: pd.DataFrame) -> int:
@@ -1516,3 +1939,17 @@ def _rgba(hex_colour: str, alpha: float) -> str:
     g = int(hex_colour[2:4], 16)
     b = int(hex_colour[4:6], 16)
     return f"rgba({r}, {g}, {b}, {alpha})"
+
+
+def _detail_container_style() -> dict:
+    """Return standard style dict for expanded detail containers.
+
+    :return: CSS style dict
+    """
+    return {
+        "backgroundColor": DARK_SURFACE,
+        "borderRadius": "6px",
+        "padding": "10px 14px",
+        "margin": "4px 0 8px 0",
+        "border": f"1px solid {CARD_BORDER}",
+    }

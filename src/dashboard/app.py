@@ -361,7 +361,9 @@ class DashboardApp:
 
         When a tab becomes active for the first time, its ``get_layout()``
         is called and the result is placed into the tab's panel div.
-        On subsequent visits the existing content is preserved (no re-render).
+        On subsequent visits ``dash.no_update`` is returned for all tabs
+        to avoid serialising large existing layouts over the wire (which
+        caused 1s+ lag on every tab switch).
         """
         tab_ids = [item["id"] for item in NAV_ITEMS]
 
@@ -369,22 +371,21 @@ class DashboardApp:
             [Output(f"tab-panel-{tid}", "children") for tid in tab_ids]
             + [Output("rendered-tabs", "data")],
             Input("active-tab", "data"),
-            [State(f"tab-panel-{tid}", "children") for tid in tab_ids]
-            + [State("rendered-tabs", "data")],
+            State("rendered-tabs", "data"),
         )
-        def render_active_tab(active_tab, *args):
-            # Split state args: first N are existing children, last is rendered list
-            existing_children = list(args[: len(tab_ids)])
-            rendered = list(args[len(tab_ids)] or [])
+        def render_active_tab(active_tab, rendered):
+            rendered = list(rendered or [])
 
-            outputs = list(existing_children)  # default: keep existing
+            if active_tab in rendered:
+                # Already rendered — skip all updates (no serialisation cost)
+                return [dash.no_update] * len(tab_ids) + [dash.no_update]
 
-            if active_tab not in rendered:
-                # First visit — build this tab's layout
-                idx = tab_ids.index(active_tab)
-                logger.info("Lazy-rendering tab: %s", active_tab)
-                outputs[idx] = self._tabs[active_tab].get_layout()
-                rendered.append(active_tab)
+            # First visit — build only this tab's layout
+            logger.info("Lazy-rendering tab: %s", active_tab)
+            outputs = [dash.no_update] * len(tab_ids)
+            idx = tab_ids.index(active_tab)
+            outputs[idx] = self._tabs[active_tab].get_layout()
+            rendered.append(active_tab)
 
             return outputs + [rendered]
 

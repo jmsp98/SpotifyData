@@ -278,32 +278,16 @@ def format_number(value: int) -> str:
 
 
 def format_song_label(track_name: str, artist_name: str) -> str:
-    """Format a song label with multi-line wrapping for bar chart axes.
+    """Format a song label as two lines for bar chart axes.
 
-    Splits into "Song Name<br>(Remix)<br>Artist" when applicable.
+    Returns "Song Name (Remix Info)<br>Artist Name" — parenthetical info
+    stays with the song title on the first line.
 
     :param track_name: Track name string
     :param artist_name: Artist name string
-    :return: HTML-formatted multi-line label
+    :return: HTML-formatted two-line label
     """
-    # Detect remix/version suffix in parentheses or brackets
-    import re
-
-    base = track_name.strip()
-    suffix = ""
-
-    # Extract trailing parenthetical (e.g., "(Remix)", "(feat. X)")
-    match = re.search(r"(\s*[\(\[].*[\)\]])$", base)
-    if match:
-        suffix = match.group(1).strip()
-        base = base[: match.start()].strip()
-
-    parts = [base]
-    if suffix:
-        parts.append(suffix)
-    parts.append(artist_name)
-
-    return "<br>".join(parts)
+    return f"{track_name.strip()}<br>{artist_name.strip()}"
 
 
 def generate_bar_colours(n: int) -> list[str]:

@@ -13,7 +13,7 @@ TEXT_SECONDARY = "#B3B3B3"
 TEXT_MUTED = "#727272"
 
 # ── Multi-series chart colours ───────────────────────────────────────────────
-# Ordered for maximum contrast on a dark background.
+# 20 colours ordered for maximum contrast on a dark background.
 CHART_COLOURS = [
     GREEN,  # Spotify green
     "#B026FF",  # purple
@@ -25,6 +25,16 @@ CHART_COLOURS = [
     "#EF476F",  # coral red
     "#06D6A0",  # mint
     "#118AB2",  # cerulean
+    "#E040FB",  # bright magenta
+    "#00BCD4",  # cyan
+    "#FF9800",  # amber
+    "#8BC34A",  # light green
+    "#7C4DFF",  # deep purple
+    "#F44336",  # red
+    "#26C6DA",  # light cyan
+    "#FFAB40",  # orange accent
+    "#CE93D8",  # lavender
+    "#4DD0E1",  # aqua
 ]
 
 # ── Delta / comparison indicators ────────────────────────────────────────────
