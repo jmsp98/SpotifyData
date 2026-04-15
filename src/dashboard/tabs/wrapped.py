@@ -50,6 +50,7 @@ from src.dashboard.components import (
 )
 
 _TOP_N = 10
+_DISCOVERY_N = 20
 _MIN_ALBUM_TRACKS = 5
 _MONTH_NAMES = [
     "Jan",
@@ -689,8 +690,11 @@ class WrappedTab:
         )
 
     def _build_discovery_detail(self, artist_name: str, year: int) -> html.Div:
-        """Build detail for a discovered artist: color-by-rank song bar
-        (no artist label), all-time songs bar, plays-by-year chart (y=0).
+        """Build detail for a discovered artist: two separate card boxes —
+        one for year songs (color by rank), one for all-time songs (color
+        by rank). Below: plays-by-year line chart (y starts at 0).
+
+        Box titles use subtitle styling, replacing what was the y-axis label.
 
         :param artist_name: Discovered artist name
         :param year: Discovery year
@@ -722,7 +726,7 @@ class WrappedTab:
             songs_fig.add_trace(
                 go.Bar(
                     x=[row["plays"]],
-                    y=[f"Songs in {year}"],
+                    y=[""],
                     orientation="h",
                     marker_color=colour,
                     opacity=0.85,
@@ -734,10 +738,10 @@ class WrappedTab:
             **PLOTLY_LAYOUT,
             barmode="stack",
             showlegend=False,
-            height=80,
-            margin=dict(l=100, r=10, t=5, b=5),
+            height=70,
+            margin=dict(l=10, r=10, t=5, b=5),
             xaxis=dict(**AXIS_STYLE, title=None),
-            yaxis=dict(showgrid=False, title=None),
+            yaxis=dict(showgrid=False, title=None, showticklabels=False),
         )
 
         # All-time song breakdown — color by rank
@@ -754,7 +758,7 @@ class WrappedTab:
             alltime_fig.add_trace(
                 go.Bar(
                     x=[row["plays"]],
-                    y=["All-Time Songs"],
+                    y=[""],
                     orientation="h",
                     marker_color=colour,
                     opacity=0.85,
@@ -766,10 +770,10 @@ class WrappedTab:
             **PLOTLY_LAYOUT,
             barmode="stack",
             showlegend=False,
-            height=80,
-            margin=dict(l=100, r=10, t=5, b=5),
+            height=70,
+            margin=dict(l=10, r=10, t=5, b=5),
             xaxis=dict(**AXIS_STYLE, title=None),
-            yaxis=dict(showgrid=False, title=None),
+            yaxis=dict(showgrid=False, title=None, showticklabels=False),
         )
 
         # Multi-year plays chart — y starts at 0
@@ -799,6 +803,16 @@ class WrappedTab:
             yaxis=dict(**AXIS_STYLE, title="Plays", rangemode="tozero"),
         )
 
+        subtitle_style = {
+            "color": TEXT_SECONDARY,
+            "fontSize": "11px",
+            "fontWeight": "600",
+            "margin": "0 0 4px 0",
+            "textTransform": "uppercase",
+            "letterSpacing": "0.05em",
+        }
+        box_style = _detail_container_style()
+
         total_plays = len(artist_plays)
         return html.Div(
             [
@@ -811,14 +825,26 @@ class WrappedTab:
                         "margin": "8px 0 4px 0",
                     },
                 ),
-                dcc.Graph(figure=songs_fig, config={"displayModeBar": False}),
-                dcc.Graph(figure=alltime_fig, config={"displayModeBar": False}),
+                html.Div(
+                    [
+                        html.P(f"Songs in {year}", style=subtitle_style),
+                        dcc.Graph(figure=songs_fig, config={"displayModeBar": False}),
+                    ],
+                    style=box_style,
+                ),
+                html.Div(
+                    [
+                        html.P("All-Time Songs", style=subtitle_style),
+                        dcc.Graph(figure=alltime_fig, config={"displayModeBar": False}),
+                    ],
+                    style={**box_style, "marginTop": "6px"},
+                ),
                 html.P(
                     "Plays by year:",
                     style={
                         "color": TEXT_SECONDARY,
                         "fontSize": "12px",
-                        "margin": "8px 0 4px 0",
+                        "margin": "10px 0 4px 0",
                     },
                 ),
                 dcc.Graph(figure=yearly_fig, config={"displayModeBar": False}),
@@ -967,10 +993,18 @@ class WrappedTab:
             top10_artists, "artistName", "wrapped-artist-btn", "Top 10 Artists"
         )
         song_buttons = self._build_button_row(
-            top10_songs, "trackName", "wrapped-song-btn", "Top 10 Songs"
+            top10_songs,
+            "trackName",
+            "wrapped-song-btn",
+            "Top 10 Songs",
+            artist_col="artistName",
         )
         album_buttons = self._build_button_row(
-            top10_albums, "albumName", "wrapped-album-btn", "Top 10 Albums"
+            top10_albums,
+            "albumName",
+            "wrapped-album-btn",
+            "Top 10 Albums",
+            artist_col="artistName",
         )
 
         children = [
@@ -1077,13 +1111,15 @@ class WrappedTab:
         name_col: str,
         btn_type: str,
         title: str,
+        artist_col: str | None = None,
     ) -> html.Div:
         """Build a row of clickable buttons for top items.
 
         :param df: DataFrame with items
-        :param name_col: Column for item name
+        :param name_col: Column for item name (used as button index)
         :param btn_type: Pattern-matching type string
         :param title: Section title
+        :param artist_col: Optional column to append as "- artist" in button label
         :return: Div with button row
         """
         if df.empty:
@@ -1092,9 +1128,12 @@ class WrappedTab:
         buttons = []
         for _, row in df.iterrows():
             name = str(row[name_col])
+            label = name
+            if artist_col and artist_col in df.columns:
+                label = f"{name} - {row[artist_col]}"
             buttons.append(
                 html.Span(
-                    name,
+                    label,
                     id={"type": btn_type, "index": name},
                     n_clicks=0,
                     style=_BTN_BASE_STYLE,
@@ -1147,12 +1186,42 @@ class WrappedTab:
         hours_labels = [f"{h}:00" for h in range(24)]
         theta_vals = [h * 15 for h in range(24)]
 
+        # Compute comparison series first so we can set shared radial max
+        if compare is not None:
+            comp_plays = self._get_compare_plays(all_plays, compare)
+            comp_label = str(compare) if compare != "avg" else "All-Time Avg"
+        else:
+            comp_plays = all_plays
+            comp_label = "All Time"
+
+        n_days_comp = max(
+            (
+                pd.to_datetime(comp_plays["timestamp"]).dt.date.nunique()
+                if not comp_plays.empty
+                else 1
+            ),
+            1,
+        )
+        comp_avg_mins = (
+            comp_plays.groupby(pd.to_datetime(comp_plays["timestamp"]).dt.hour)[
+                "msPlayed"
+            ]
+            .sum()
+            .reindex(range(24), fill_value=0)
+            / 60000
+            / n_days_comp
+        )
+
+        # Shared radial max with 10% headroom
+        shared_r_max = max(float(year_avg_mins.max()), float(comp_avg_mins.max())) * 1.1
+
         polar_layout = dict(
             bgcolor=DARK_SURFACE,
             radialaxis=dict(
                 showticklabels=True,
                 tickfont=dict(color=TEXT_SECONDARY, size=9),
                 gridcolor="#333333",
+                range=[0, shared_r_max],
             ),
             angularaxis=dict(
                 tickfont=dict(color=WHITE, size=10),
@@ -1194,30 +1263,7 @@ class WrappedTab:
         )
 
         # Right chart — comparison or all-time (purple)
-        if compare is not None:
-            comp_plays = self._get_compare_plays(all_plays, compare)
-            comp_label = str(compare) if compare != "avg" else "All-Time Avg"
-        else:
-            comp_plays = all_plays
-            comp_label = "All Time"
-
-        n_days_comp = max(
-            (
-                pd.to_datetime(comp_plays["timestamp"]).dt.date.nunique()
-                if not comp_plays.empty
-                else 1
-            ),
-            1,
-        )
-        comp_avg_mins = (
-            comp_plays.groupby(pd.to_datetime(comp_plays["timestamp"]).dt.hour)[
-                "msPlayed"
-            ]
-            .sum()
-            .reindex(range(24), fill_value=0)
-            / 60000
-            / n_days_comp
-        )
+        # comp_plays, comp_label, comp_avg_mins computed above for shared_r_max
 
         fig_comp = go.Figure()
         fig_comp.add_trace(
@@ -1538,7 +1584,7 @@ class WrappedTab:
             )
 
         buttons = []
-        for name in new_artists[:_TOP_N]:
+        for name in new_artists[:_DISCOVERY_N]:
             buttons.append(
                 html.Span(
                     name,
@@ -1854,16 +1900,32 @@ class WrappedTab:
     def _find_new_discoveries(
         all_plays: pd.DataFrame, expanded: pd.DataFrame, year: int
     ) -> list[str]:
-        """Find artists first listened to in a given year, ranked by
-        ALL-TIME total listening time from expanded_valid_plays.
+        """Find artists whose discovery year is the given year, ranked by
+        ALL-TIME total plays from expanded_valid_plays.
 
-        :param all_plays: Full valid plays DataFrame
+        Discovery year = first year in which an artist has >5 plays
+        (counted from expanded_valid_plays). Artists with ≤5 plays in every
+        year they appear are excluded.
+
+        :param all_plays: Full valid plays DataFrame (unused, kept for compat)
         :param expanded: Full expanded_valid_plays DataFrame
         :param year: Year to check
-        :return: List of newly discovered artist names
+        :return: List of newly discovered artist names (up to _DISCOVERY_N)
         """
-        first_year = all_plays.groupby("artistName")["year"].min()
-        new_names = set(first_year[first_year == year].index)
+        # Count plays per artist per year from expanded DF
+        plays_per_year = (
+            expanded.groupby(["artistName", "year"]).size().reset_index(name="plays")
+        )
+
+        # For each artist, find the first year they have >5 plays
+        discovery_years = {}
+        for artist, grp in plays_per_year.groupby("artistName"):
+            above = grp[grp["plays"] > 5].sort_values("year")
+            if not above.empty:
+                discovery_years[artist] = int(above.iloc[0]["year"])
+
+        # Artists whose discovery year matches the requested year
+        new_names = {a for a, dy in discovery_years.items() if dy == year}
 
         # Rank by all-time total plays from expanded DF
         all_time_counts = (

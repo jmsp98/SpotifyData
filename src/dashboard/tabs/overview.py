@@ -321,12 +321,22 @@ class OverviewTab:
         hours_labels = [f"{h}:00" for h in range(24)]
         theta_vals = [h * 15 for h in range(24)]
 
+        # Compute shared radial max so both clocks use the same scale
+        shared_r_max = (
+            max(
+                float(l12m_avg["avg_minutes"].max()),
+                float(all_time_avg["avg_minutes_listened"].max()),
+            )
+            * 1.1
+        )  # 10% headroom
+
         polar_layout = dict(
             bgcolor=DARK_SURFACE,
             radialaxis=dict(
                 showticklabels=True,
                 tickfont=dict(color=TEXT_SECONDARY, size=9),
                 gridcolor="#333333",
+                range=[0, shared_r_max],
             ),
             angularaxis=dict(
                 tickfont=dict(color=WHITE, size=10),
@@ -525,12 +535,20 @@ class OverviewTab:
         top = artist_counts.nlargest(_TOP_N, "play_count")
         top_names = top["artistName"].tolist()
 
-        # Get per-artist per-song play counts
+        # Get per-artist per-song play counts, keeping original artist for hover
+        subset = expanded[expanded["artistName"].isin(top_names)].copy()
+        # originalArtistName is the song's creator; use it for hover text
         artist_songs = (
-            expanded[expanded["artistName"].isin(top_names)]
-            .groupby(["artistName", "trackName"])
+            subset.groupby(["artistName", "trackName", "originalArtistName"])
             .size()
             .reset_index(name="plays")
+        )
+        # Where multiple originalArtistName values exist per (artist, track),
+        # keep the one with the most plays (should be consistent, but guard it)
+        artist_songs = (
+            artist_songs.sort_values("plays", ascending=False)
+            .drop_duplicates(subset=["artistName", "trackName"])
+            .reset_index(drop=True)
         )
 
         # For each artist, rank songs by plays and assign rank position
@@ -572,8 +590,9 @@ class OverviewTab:
                     row = a_songs.iloc[0]
                     x_values.append(int(row["plays"]))
                     y_values.append(artist)
+                    orig_artist = str(row["originalArtistName"])
                     hover_texts.append(
-                        f"{row['trackName']} - {artist}<br>{int(row['plays'])} plays"
+                        f"{row['trackName']} - {orig_artist}<br>{int(row['plays'])} plays"
                     )
                 else:
                     x_values.append(0)
@@ -670,7 +689,12 @@ class OverviewTab:
             fig.update_layout(
                 **PLOTLY_LAYOUT,
                 xaxis=dict(**AXIS_STYLE, title="Plays"),
-                yaxis=dict(showgrid=False, title=None, ticksuffix="  "),
+                yaxis=dict(
+                    showgrid=False,
+                    title=None,
+                    ticksuffix="  ",
+                    tickfont=dict(size=10),
+                ),
                 showlegend=False,
                 height=max(36 * _TOP_N, 400),
                 margin=dict(l=260, r=20, t=10, b=40),
@@ -717,7 +741,12 @@ class OverviewTab:
             **PLOTLY_LAYOUT,
             barmode="stack",
             xaxis=dict(**AXIS_STYLE, title="Plays"),
-            yaxis=dict(showgrid=False, title=None, ticksuffix="  "),
+            yaxis=dict(
+                showgrid=False,
+                title=None,
+                ticksuffix="  ",
+                tickfont=dict(size=10),
+            ),
             showlegend=True,
             legend=dict(
                 font=dict(size=11),
@@ -870,7 +899,12 @@ class OverviewTab:
             **PLOTLY_LAYOUT,
             barmode="stack",
             xaxis=dict(**AXIS_STYLE, title="Plays"),
-            yaxis=dict(showgrid=False, title=None, ticksuffix="  "),
+            yaxis=dict(
+                showgrid=False,
+                title=None,
+                ticksuffix="  ",
+                tickfont=dict(size=10),
+            ),
             showlegend=False,
             height=max(30 * _TOP_N, 400),
             margin=dict(l=260, r=20, t=10, b=40),

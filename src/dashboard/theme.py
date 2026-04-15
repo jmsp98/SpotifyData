@@ -47,7 +47,11 @@ DEFAULT_MARGIN = dict(l=40, r=20, t=40, b=40)
 PLOTLY_LAYOUT = dict(
     paper_bgcolor=DARK_SURFACE,
     plot_bgcolor=DARK_SURFACE,
-    font=dict(color=WHITE, family="Circular, Helvetica, Arial, sans-serif"),
+    font=dict(
+        color=WHITE,
+        family="Circular, Helvetica, Arial, sans-serif",
+        size=11,
+    ),
     hoverlabel=dict(
         bgcolor=CARD_BG,
         font_size=13,
@@ -63,6 +67,7 @@ AXIS_STYLE = dict(
     zerolinecolor="#444444",
     showgrid=True,
     gridwidth=1,
+    tickfont=dict(size=11),
 )
 
 # ── Sidebar dimensions ──────────────────────────────────────────────────────
