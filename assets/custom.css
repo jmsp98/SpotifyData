@@ -76,6 +76,23 @@
     background-color: #282828 !important;
 }
 
+/* Dash 4.x dropdown overrides — ensures selected value text is visible */
+.dash-dropdown .Select-value-label,
+.dash-dropdown .Select--single > .Select-control .Select-value .Select-value-label,
+.dash-dropdown .Select-value {
+    color: #FFFFFF !important;
+}
+
+.dash-dropdown .Select-input > input {
+    color: #FFFFFF !important;
+}
+
+/* Wrapped tab dropdown specific fix */
+.wrapped-dropdown .Select-value-label {
+    color: #FFFFFF !important;
+    font-weight: 500;
+}
+
 /* ── Scrollbar styling ─────────────────────────────────────────────────────*/
 ::-webkit-scrollbar {
     width: 8px;
