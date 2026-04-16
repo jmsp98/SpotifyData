@@ -92,12 +92,12 @@
 .dash-dropdown-option[data-state="checked"],
 .dash-dropdown-option[data-highlighted] {
     background-color: #333333 !important;
-    color: #1DB954 !important;
+    color: #FFFFFF !important;
 }
 
 /* Selected option highlight */
 .dash-dropdown-option[aria-selected="true"] {
-    background-color: #1DB954 !important;
+    background-color: #333333 !important;
     color: #FFFFFF !important;
 }
 
@@ -112,7 +112,7 @@
 }
 
 .dash-dropdown-action-button:hover {
-    color: #1DB954 !important;
+    color: #FFFFFF !important;
 }
 
 /* Wrapper */
@@ -120,14 +120,14 @@
     color: #FFFFFF !important;
 }
 
-/* ── Wrapped dropdown: green text only, no green bg on selected option ─── */
+/* ── Wrapped dropdown: white text only, no green ─────────────────────── */
 .wrapped-dropdown .dash-dropdown-option[aria-selected="true"] {
-    background-color: #282828 !important;
-    color: #1DB954 !important;
+    background-color: #333333 !important;
+    color: #FFFFFF !important;
 }
 
 .wrapped-dropdown .dash-dropdown-value {
-    color: #1DB954 !important;
+    color: #FFFFFF !important;
 }
 
 /* ── Legacy .Select-* classes (kept for any non-dropdown dcc components) ─── */

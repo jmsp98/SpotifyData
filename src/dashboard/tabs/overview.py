@@ -50,6 +50,19 @@ _MIN_ALBUM_TRACKS = 5
 _OTHER_THRESHOLD = 5
 
 
+def _ordinal(n: int) -> str:
+    """Return the ordinal suffix string for an integer.
+
+    :param n: Integer to format
+    :return: String like "1st", "2nd", "3rd", "4th", etc.
+    """
+    if 11 <= (n % 100) <= 13:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
 class OverviewTab:
     """Renders the Overview tab with all-time summary statistics and patterns.
 
@@ -156,6 +169,24 @@ class OverviewTab:
             ]
         )
 
+        # Row 4 — week highlights
+        week_start, week_end, week_plays = self._get_most_listened_week(all_plays)
+
+        week_highlight_row = create_stat_cards_row(
+            [
+                create_stat_card(
+                    "Most Listened Week",
+                    week_start,
+                    subtitle=week_end,
+                ),
+                create_stat_card(
+                    "Most Played In A Week",
+                    format_number(week_plays),
+                    subtitle="plays",
+                ),
+            ]
+        )
+
         return html.Div(
             [
                 html.H2(
@@ -168,14 +199,15 @@ class OverviewTab:
                 ),
                 stat_cards,
                 highlight_row,
-                day_highlight_row,
                 create_section_header("Listening Over Time"),
                 self._build_listening_over_time(daily),
                 create_section_header("Cumulative Listening by Year"),
                 self._build_cumulative_by_year(daily),
                 create_section_header("Daily Listening Behaviour"),
+                day_highlight_row,
                 self._build_listening_clock(hourly, all_plays),
                 create_section_header("Weekly Listening Behaviour"),
+                week_highlight_row,
                 self._build_day_of_week(daily, all_plays),
                 create_section_header("Top 20 Artists"),
                 self._build_top_artists(expanded),
@@ -216,7 +248,7 @@ class OverviewTab:
                 fillcolor="rgba(29, 185, 84, 0.3)",
                 name="Weekly",
                 showlegend=False,
-                hovertemplate="%{x|%b %d, %Y}<br>%{y:.1f} hours<extra></extra>",
+                hovertemplate="%{x|%B %d, %Y}<br>%{y:.1f} hours<extra></extra>",
             )
         )
         fig.update_layout(
@@ -267,18 +299,18 @@ class OverviewTab:
                 title=None,
                 tickvals=[1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335],
                 ticktext=[
-                    "Jan",
-                    "Feb",
-                    "Mar",
-                    "Apr",
+                    "January",
+                    "February",
+                    "March",
+                    "April",
                     "May",
-                    "Jun",
-                    "Jul",
-                    "Aug",
-                    "Sep",
-                    "Oct",
-                    "Nov",
-                    "Dec",
+                    "June",
+                    "July",
+                    "August",
+                    "September",
+                    "October",
+                    "November",
+                    "December",
                 ],
             ),
             yaxis=dict(**AXIS_STYLE, title="Cumulative Hours"),
@@ -623,9 +655,7 @@ class OverviewTab:
                 plays = other_data.get(artist, 0)
                 x_values.append(plays)
                 y_values.append(artist)
-                hover_texts.append(
-                    f"Other - {artist}<br>{plays} plays" if plays > 0 else ""
-                )
+                hover_texts.append(f"Other<br>{plays} plays" if plays > 0 else "")
 
             fig.add_trace(
                 go.Bar(
@@ -879,9 +909,7 @@ class OverviewTab:
                 plays = other_data.get(album, 0)
                 x_values.append(plays)
                 y_values.append(reversed_labels[i])
-                hover_texts.append(
-                    f"Other - {artist}<br>{plays} plays" if plays > 0 else ""
-                )
+                hover_texts.append(f"Other<br>{plays} plays" if plays > 0 else "")
 
             fig.add_trace(
                 go.Bar(
@@ -968,6 +996,36 @@ class OverviewTab:
         return (str(row["albumName"]), str(row["artistName"]), int(row["play_count"]))
 
     @staticmethod
+    def _get_most_listened_week(
+        all_plays: pd.DataFrame,
+    ) -> tuple[str, str, int]:
+        """Find the Monday-Sunday week with the most plays.
+
+        :param all_plays: Valid plays DataFrame
+        :return: Tuple of (monday_formatted, sunday_formatted, play_count)
+        """
+        df = all_plays.copy()
+        df["date"] = pd.to_datetime(df["timestamp"]).dt.date
+        df["date_dt"] = pd.to_datetime(df["date"])
+        # Monday-based week start
+        df["week_start"] = df["date_dt"] - pd.to_timedelta(
+            df["date_dt"].dt.dayofweek, unit="D"
+        )
+
+        weekly_counts = df.groupby("week_start").size().reset_index(name="plays")
+        if weekly_counts.empty:
+            return ("N/A", "", 0)
+
+        best = weekly_counts.loc[weekly_counts["plays"].idxmax()]
+        monday = best["week_start"]
+        sunday = monday + timedelta(days=6)
+
+        def _fmt_date(dt: pd.Timestamp) -> str:
+            return f"{dt.strftime('%A')} {_ordinal(dt.day)} " f"{dt.strftime('%B %Y')}"
+
+        return (_fmt_date(monday), _fmt_date(sunday), int(best["plays"]))
+
+    @staticmethod
     def _get_most_listened_day(daily: pd.DataFrame) -> tuple[str, float]:
         """Find the day with the most listening hours.
 
@@ -980,7 +1038,7 @@ class OverviewTab:
             return ("N/A", 0.0)
         idx = df["hours_listened"].idxmax()
         row = df.loc[idx]
-        date_str = row["date"].strftime("%A %d %b %Y")
+        date_str = f"{row['date'].strftime('%A')} {_ordinal(row['date'].day)} {row['date'].strftime('%B %Y')}"
         return (date_str, float(row["hours_listened"]))
 
     @staticmethod

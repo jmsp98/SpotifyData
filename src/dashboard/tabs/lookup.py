@@ -378,7 +378,7 @@ class LookupTab:
                 create_stat_card("Top Year", f"{top_year}", f"{top_year_count} plays"),
                 create_stat_card(
                     "First Listen",
-                    first_listen.strftime("%b %Y"),
+                    first_listen.strftime("%B %Y"),
                 ),
             ]
         )
@@ -464,7 +464,7 @@ class LookupTab:
                 create_stat_card("Top Year", f"{top_year}"),
                 create_stat_card(
                     "First Listen",
-                    first_listen.strftime("%b %Y"),
+                    first_listen.strftime("%B %Y"),
                 ),
             ]
         )

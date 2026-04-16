@@ -14,6 +14,7 @@ from src.dashboard.components import (
     create_ranked_table,
     create_section_header,
     format_number,
+    rank_top_songs,
 )
 
 _TOP_N = 10
@@ -159,7 +160,7 @@ class SongsTab:
 
         :return: Styled table Div
         """
-        top = self._plays_per_song.nlargest(_TOP_N, "play_count")
+        top = rank_top_songs(self._plays_per_year, self._plays_per_song, n=_TOP_N)
 
         # Most played year per song
         year_df = self._plays_per_year.copy()
@@ -179,7 +180,7 @@ class SongsTab:
         for rank, (_, row) in enumerate(top.iterrows(), 1):
             artist = row["artistName"]
             track = row["trackName"]
-            plays = format_number(int(row["play_count"]))
+            plays = format_number(int(row["plays"]))
             yr = str(best_year.get((artist, track), "—"))
             rows.append([str(rank), track, artist, plays, yr])
 
@@ -196,9 +197,9 @@ class SongsTab:
         :param year: The year to filter on
         :return: Styled table Div
         """
-        year_songs = self._plays_per_year[
-            self._plays_per_year["year"] == year
-        ].nlargest(_TOP_N, "plays")
+        year_songs = rank_top_songs(
+            self._plays_per_year, self._plays_per_song, n=_TOP_N, year=year
+        )
 
         # Compute hours from valid_plays for each top song this year
         vp = self._valid_plays[self._valid_plays["year"] == year].copy()
@@ -238,7 +239,7 @@ class SongsTab:
             hrs = hours_map.get((artist, track), 0.0)
             hours_str = f"{hrs:.1f}h"
             day_val = best_day.get((artist, track))
-            day_str = day_val.strftime("%b %d") if pd.notna(day_val) else "—"
+            day_str = day_val.strftime("%B %d") if pd.notna(day_val) else "—"
             rows.append([str(rank), track, artist, plays, hours_str, day_str])
 
         return create_ranked_table(

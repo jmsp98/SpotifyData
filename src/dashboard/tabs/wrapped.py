@@ -47,24 +47,27 @@ from src.dashboard.components import (
     create_ranked_table,
     format_hours,
     format_number,
+    rank_top_artists,
+    rank_top_songs,
+    rank_top_albums,
 )
 
 _TOP_N = 10
 _DISCOVERY_N = 20
 _MIN_ALBUM_TRACKS = 5
 _MONTH_NAMES = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
+    "January",
+    "February",
+    "March",
+    "April",
     "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ]
 
 _BTN_BASE_STYLE: dict = {
@@ -441,7 +444,7 @@ class WrappedTab:
         day_counts = year_plays_ts.groupby("play_date").size()
         if not day_counts.empty:
             best_day = day_counts.idxmax()
-            best_day_str = f"{best_day.strftime('%d %b %Y')} — {day_counts.max()} plays"
+            best_day_str = f"{best_day.strftime('%d %B %Y')} — {day_counts.max()} plays"
         else:
             best_day_str = "N/A"
 
@@ -527,7 +530,7 @@ class WrappedTab:
         day_counts = df.groupby("play_date").size()
         if not day_counts.empty:
             best_day = day_counts.idxmax()
-            best_day_str = f"{best_day.strftime('%d %b %Y')} — {day_counts.max()} plays"
+            best_day_str = f"{best_day.strftime('%d %B %Y')} — {day_counts.max()} plays"
         else:
             best_day_str = "N/A"
 
@@ -634,7 +637,7 @@ class WrappedTab:
         day_counts = df.groupby("play_date").size()
         if not day_counts.empty:
             best_day = day_counts.idxmax()
-            best_day_str = f"{best_day.strftime('%d %b %Y')} — {day_counts.max()} plays"
+            best_day_str = f"{best_day.strftime('%d %B %Y')} — {day_counts.max()} plays"
         else:
             best_day_str = "N/A"
 
@@ -738,8 +741,8 @@ class WrappedTab:
             **PLOTLY_LAYOUT,
             barmode="stack",
             showlegend=False,
-            height=70,
-            margin=dict(l=10, r=10, t=5, b=5),
+            height=80,
+            margin=dict(l=10, r=10, t=5, b=20),
             xaxis=dict(**AXIS_STYLE, title=None),
             yaxis=dict(showgrid=False, title=None, showticklabels=False),
         )
@@ -770,19 +773,25 @@ class WrappedTab:
             **PLOTLY_LAYOUT,
             barmode="stack",
             showlegend=False,
-            height=70,
-            margin=dict(l=10, r=10, t=5, b=5),
+            height=80,
+            margin=dict(l=10, r=10, t=5, b=20),
             xaxis=dict(**AXIS_STYLE, title=None),
             yaxis=dict(showgrid=False, title=None, showticklabels=False),
         )
 
-        # Multi-year plays chart — y starts at 0
+        # Multi-year plays chart — y starts at 0, fill zeros after first year
         yearly = (
             artist_plays.groupby("year")
             .size()
             .reset_index(name="plays")
             .sort_values("year")
         )
+        if not yearly.empty:
+            first_year = int(yearly["year"].min())
+            current_year = int(self._data["valid_plays"]["year"].max())
+            full_range = pd.DataFrame({"year": range(first_year, current_year + 1)})
+            yearly = full_range.merge(yearly, on="year", how="left").fillna(0)
+            yearly["plays"] = yearly["plays"].astype(int)
         yearly_fig = go.Figure()
         yearly_fig.add_trace(
             go.Scatter(
@@ -803,12 +812,11 @@ class WrappedTab:
             yaxis=dict(**AXIS_STYLE, title="Plays", rangemode="tozero"),
         )
 
-        subtitle_style = {
+        title_style = {
             "color": TEXT_SECONDARY,
             "fontSize": "11px",
             "fontWeight": "600",
-            "margin": "0 0 4px 0",
-            "textTransform": "uppercase",
+            "margin": "8px 0 4px 0",
             "letterSpacing": "0.05em",
         }
         box_style = _detail_container_style()
@@ -825,19 +833,19 @@ class WrappedTab:
                         "margin": "8px 0 4px 0",
                     },
                 ),
+                html.P(f"Songs in {year}", style=title_style),
                 html.Div(
                     [
-                        html.P(f"Songs in {year}", style=subtitle_style),
                         dcc.Graph(figure=songs_fig, config={"displayModeBar": False}),
                     ],
                     style=box_style,
                 ),
+                html.P("All-Time Songs", style=title_style),
                 html.Div(
                     [
-                        html.P("All-Time Songs", style=subtitle_style),
                         dcc.Graph(figure=alltime_fig, config={"displayModeBar": False}),
                     ],
-                    style={**box_style, "marginTop": "6px"},
+                    style={**box_style, "marginTop": "2px"},
                 ),
                 html.P(
                     "Plays by year:",
@@ -911,23 +919,28 @@ class WrappedTab:
 
         stat_row = create_stat_cards_row(cards)
 
-        # Row 2 — top highlights
-        year_artists_top = artists_year[artists_year["year"] == year]
-        year_songs_top = songs_year[songs_year["year"] == year]
-        year_albums_top = (
-            albums_year[albums_year["year"] == year]
-            if not albums_year.empty
-            else pd.DataFrame()
+        # Row 2 — top highlights (use shared ranking helpers)
+        top10_artists = rank_top_artists(expanded, n=_TOP_N, year=year)
+        top10_songs = rank_top_songs(
+            songs_year, self._data["plays_per_song"], n=_TOP_N, year=year
+        )
+        top10_albums = rank_top_albums(
+            albums_year,
+            albums_df,
+            all_plays,
+            n=_TOP_N,
+            year=year,
+            min_tracks=_MIN_ALBUM_TRACKS,
         )
 
         top_artist_name, top_artist_plays = self._get_top_item(
-            year_artists_top, "artistName", "plays"
+            top10_artists, "artistName", "plays"
         )
         top_song_track, top_song_artist, top_song_plays = self._get_top_song(
-            year_songs_top
+            top10_songs
         )
         top_album_name, top_album_artist, top_album_plays = self._get_top_album(
-            year_albums_top, albums_df
+            top10_albums, albums_df
         )
 
         highlight_row = create_stat_cards_row(
@@ -973,15 +986,6 @@ class WrappedTab:
                     ),
                 ),
             ]
-        )
-
-        # Top 10 tables (no expand)
-        top10_artists = year_artists_top.nlargest(_TOP_N, "plays")
-        top10_songs = year_songs_top.nlargest(_TOP_N, "plays")
-        top10_albums = (
-            year_albums_top.nlargest(_TOP_N, "plays")
-            if not year_albums_top.empty
-            else pd.DataFrame()
         )
 
         tables_section = self._build_top10_tables(
@@ -1155,7 +1159,7 @@ class WrappedTab:
     ) -> html.Div:
         """Build two separate polar charts side by side.
 
-        Left: Selected year (green). Right: Compare period (purple) or All Time.
+        Left: Selected year (green). Right: Compare period (purple) or blank.
 
         :param year_plays: Plays for the selected year
         :param year: Selected year
@@ -1186,34 +1190,34 @@ class WrappedTab:
         hours_labels = [f"{h}:00" for h in range(24)]
         theta_vals = [h * 15 for h in range(24)]
 
-        # Compute comparison series first so we can set shared radial max
+        # Compute comparison series if comparison selected
         if compare is not None:
             comp_plays = self._get_compare_plays(all_plays, compare)
             comp_label = str(compare) if compare != "avg" else "All-Time Avg"
+
+            n_days_comp = max(
+                (
+                    pd.to_datetime(comp_plays["timestamp"]).dt.date.nunique()
+                    if not comp_plays.empty
+                    else 1
+                ),
+                1,
+            )
+            comp_avg_mins = (
+                comp_plays.groupby(pd.to_datetime(comp_plays["timestamp"]).dt.hour)[
+                    "msPlayed"
+                ]
+                .sum()
+                .reindex(range(24), fill_value=0)
+                / 60000
+                / n_days_comp
+            )
+            # Shared radial max with 10% headroom
+            shared_r_max = (
+                max(float(year_avg_mins.max()), float(comp_avg_mins.max())) * 1.1
+            )
         else:
-            comp_plays = all_plays
-            comp_label = "All Time"
-
-        n_days_comp = max(
-            (
-                pd.to_datetime(comp_plays["timestamp"]).dt.date.nunique()
-                if not comp_plays.empty
-                else 1
-            ),
-            1,
-        )
-        comp_avg_mins = (
-            comp_plays.groupby(pd.to_datetime(comp_plays["timestamp"]).dt.hour)[
-                "msPlayed"
-            ]
-            .sum()
-            .reindex(range(24), fill_value=0)
-            / 60000
-            / n_days_comp
-        )
-
-        # Shared radial max with 10% headroom
-        shared_r_max = max(float(year_avg_mins.max()), float(comp_avg_mins.max())) * 1.1
+            shared_r_max = float(year_avg_mins.max()) * 1.1
 
         polar_layout = dict(
             bgcolor=DARK_SURFACE,
@@ -1262,35 +1266,44 @@ class WrappedTab:
             margin=dict(l=40, r=40, t=50, b=40),
         )
 
-        # Right chart — comparison or all-time (purple)
-        # comp_plays, comp_label, comp_avg_mins computed above for shared_r_max
-
-        fig_comp = go.Figure()
-        fig_comp.add_trace(
-            go.Barpolar(
-                r=comp_avg_mins.values,
-                theta=theta_vals,
-                width=[12] * 24,
-                name=comp_label,
-                marker_color=PURPLE,
-                opacity=0.6,
-                hovertemplate=("%{customdata}<br>%{r:.1f} min/day<extra></extra>"),
-                customdata=hours_labels,
+        # Right side — comparison chart or blank dark box
+        if compare is not None:
+            fig_comp = go.Figure()
+            fig_comp.add_trace(
+                go.Barpolar(
+                    r=comp_avg_mins.values,
+                    theta=theta_vals,
+                    width=[12] * 24,
+                    name=comp_label,
+                    marker_color=PURPLE,
+                    opacity=0.6,
+                    hovertemplate=("%{customdata}<br>%{r:.1f} min/day<extra></extra>"),
+                    customdata=hours_labels,
+                )
             )
-        )
-        fig_comp.update_layout(
-            **PLOTLY_LAYOUT,
-            polar=polar_layout,
-            showlegend=False,
-            title=dict(
-                text=comp_label,
-                font=dict(color=WHITE, size=14),
-                x=0.5,
-                xanchor="center",
-            ),
-            height=400,
-            margin=dict(l=40, r=40, t=50, b=40),
-        )
+            fig_comp.update_layout(
+                **PLOTLY_LAYOUT,
+                polar=polar_layout,
+                showlegend=False,
+                title=dict(
+                    text=comp_label,
+                    font=dict(color=WHITE, size=14),
+                    x=0.5,
+                    xanchor="center",
+                ),
+                height=400,
+                margin=dict(l=40, r=40, t=50, b=40),
+            )
+            right_content = dcc.Graph(figure=fig_comp, config={"displayModeBar": False})
+        else:
+            right_content = html.Div(
+                style={
+                    "backgroundColor": DARK_SURFACE,
+                    "borderRadius": "8px",
+                    "height": "400px",
+                    "width": "100%",
+                },
+            )
 
         return html.Div(
             [
@@ -1299,7 +1312,7 @@ class WrappedTab:
                     style={"flex": "1", "minWidth": "0"},
                 ),
                 html.Div(
-                    dcc.Graph(figure=fig_comp, config={"displayModeBar": False}),
+                    right_content,
                     style={"flex": "1", "minWidth": "0"},
                 ),
             ],
@@ -1511,7 +1524,7 @@ class WrappedTab:
                     text_row.append(
                         f"{dt.strftime('%A')} "
                         f"{_ordinal(dt.day)} "
-                        f"{dt.strftime('%b')}<br>"
+                        f"{dt.strftime('%B')}<br>"
                         f"{hours:.1f} hours"
                     )
             z_matrix.append(row)
@@ -1521,7 +1534,7 @@ class WrappedTab:
         for w in range(n_weeks):
             dt = grid_dates[w * 7].date()
             if dt.day <= 7 and dt.year == year:
-                week_labels.append(dt.strftime("%b"))
+                week_labels.append(dt.strftime("%B"))
             else:
                 week_labels.append("")
 
@@ -1837,7 +1850,7 @@ class WrappedTab:
         idx = year_daily["hours_listened"].idxmax()
         row = year_daily.loc[idx]
         dt = pd.to_datetime(row["date"])
-        date_str = f"{dt.strftime('%A')} {_ordinal(dt.day)} {dt.strftime('%b %Y')}"
+        date_str = f"{dt.strftime('%A')} {_ordinal(dt.day)} {dt.strftime('%B %Y')}"
         return date_str, float(row["hours_listened"])
 
     @staticmethod

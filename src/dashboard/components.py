@@ -418,3 +418,102 @@ def generate_gradient_colours(
         colours.append(f"#{int(r2 * 255):02x}{int(g2 * 255):02x}{int(b2 * 255):02x}")
 
     return colours
+
+
+# ── Shared ranking helpers ───────────────────────────────────────────────────
+
+
+def rank_top_artists(
+    expanded: "pd.DataFrame",
+    n: int = 10,
+    year: int | None = None,
+) -> "pd.DataFrame":
+    """Rank top N artists by play count from expanded_valid_plays.
+
+    :param expanded: expanded_valid_plays DataFrame
+    :param n: Number of artists to return
+    :param year: If given, filter to this year first
+    :return: DataFrame with columns [artistName, plays, mins]
+    """
+    import pandas as pd
+
+    df = expanded[expanded["year"] == year] if year is not None else expanded
+    agg = (
+        df.groupby("artistName")
+        .agg(plays=("artistName", "size"), mins=("msPlayed", "sum"))
+        .reset_index()
+    )
+    return agg.nlargest(n, "plays")
+
+
+def rank_top_songs(
+    plays_per_year: "pd.DataFrame",
+    plays_per_song: "pd.DataFrame",
+    n: int = 10,
+    year: int | None = None,
+) -> "pd.DataFrame":
+    """Rank top N songs by play count.
+
+    :param plays_per_year: Per-song-per-year DataFrame (artistName, trackName, year, plays)
+    :param plays_per_song: All-time per-song DataFrame (artistName, trackName, play_count)
+    :param n: Number of songs to return
+    :param year: If given, use plays_per_year filtered to this year
+    :return: DataFrame with columns [artistName, trackName, plays]
+    """
+    if year is not None:
+        df = plays_per_year[plays_per_year["year"] == year]
+        return df.nlargest(n, "plays")
+    else:
+        top = plays_per_song.nlargest(n, "play_count").copy()
+        top = top.rename(columns={"play_count": "plays"})
+        return top
+
+
+def rank_top_albums(
+    albums_year: "pd.DataFrame",
+    albums_all: "pd.DataFrame",
+    valid_plays: "pd.DataFrame",
+    n: int = 10,
+    year: int | None = None,
+    min_tracks: int = 5,
+) -> "pd.DataFrame":
+    """Rank top N albums by play count, filtered to min unique tracks.
+
+    When *year* is given, the unique-tracks filter is applied per-year
+    (only tracks listened to in that year count).
+
+    :param albums_year: Per-album-per-year DataFrame
+    :param albums_all: All-time plays_per_album DataFrame (with unique_tracks)
+    :param valid_plays: Valid plays DataFrame (for per-year track counting)
+    :param n: Number of albums to return
+    :param year: If given, filter to this year
+    :param min_tracks: Minimum unique tracks threshold
+    :return: DataFrame with top albums
+    """
+    import pandas as pd
+
+    if year is not None:
+        year_albums = (
+            albums_year[albums_year["year"] == year]
+            if not albums_year.empty
+            else pd.DataFrame()
+        )
+        if year_albums.empty:
+            return pd.DataFrame()
+        # Per-year unique track count
+        year_plays = valid_plays[valid_plays["year"] == year]
+        track_counts = (
+            year_plays.groupby("albumName")["trackName"]
+            .nunique()
+            .reset_index(name="year_unique_tracks")
+        )
+        qualified = set(
+            track_counts[track_counts["year_unique_tracks"] >= min_tracks]["albumName"]
+        )
+        filtered = year_albums[year_albums["albumName"].isin(qualified)]
+        return filtered.nlargest(n, "plays")
+    else:
+        if albums_all.empty:
+            return pd.DataFrame()
+        filtered = albums_all[albums_all["unique_tracks"] >= min_tracks]
+        return filtered.nlargest(n, "play_count")

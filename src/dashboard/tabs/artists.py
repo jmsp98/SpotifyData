@@ -15,6 +15,7 @@ from src.dashboard.components import (
     create_ranked_table,
     create_section_header,
     format_number,
+    rank_top_artists,
 )
 
 _TOP_N = 10
@@ -165,12 +166,7 @@ class ArtistsTab:
 
         :return: Styled table Div
         """
-        agg = (
-            self._expanded.groupby("artistName")
-            .agg(plays=("artistName", "size"), mins=("msPlayed", "sum"))
-            .reset_index()
-            .nlargest(_TOP_N, "plays")
-        )
+        agg = rank_top_artists(self._expanded, n=_TOP_N)
 
         # Most played year per artist
         top_names = agg["artistName"].tolist()
@@ -203,12 +199,7 @@ class ArtistsTab:
         :return: Styled table Div
         """
         year_plays = self._expanded[self._expanded["year"] == year]
-        agg = (
-            year_plays.groupby("artistName")
-            .agg(plays=("artistName", "size"), mins=("msPlayed", "sum"))
-            .reset_index()
-            .nlargest(_TOP_N, "plays")
-        )
+        agg = rank_top_artists(self._expanded, n=_TOP_N, year=year)
 
         top_names = agg["artistName"].tolist()
 
@@ -244,7 +235,7 @@ class ArtistsTab:
             hours = f"{row['mins'] / 60_000 / 60:.1f}h"
             song = str(best_song.get(name, "—"))
             day_val = best_day.get(name)
-            day_str = day_val.strftime("%b %d") if pd.notna(day_val) else "—"
+            day_str = day_val.strftime("%B %d") if pd.notna(day_val) else "—"
             rows.append([str(rank), name, plays, hours, song, day_str])
 
         return create_ranked_table(

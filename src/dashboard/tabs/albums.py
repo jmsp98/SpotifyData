@@ -15,6 +15,7 @@ from src.dashboard.components import (
     create_ranked_table,
     create_section_header,
     format_number,
+    rank_top_albums,
 )
 
 _TOP_N = 10
@@ -203,7 +204,13 @@ class AlbumsTab:
 
         :return: Styled table Div
         """
-        top = self._albums_df.nlargest(_TOP_N, "play_count")
+        top = rank_top_albums(
+            self._albums_year,
+            self._albums_df,
+            self._valid_plays,
+            n=_TOP_N,
+            min_tracks=_MIN_ALBUM_TRACKS,
+        )
 
         # Most played year per album
         top_album_names = set(top["albumName"])
@@ -249,12 +256,16 @@ class AlbumsTab:
         :param year: The year to filter on
         :return: Styled table Div
         """
-        year_albums = self._albums_year[self._albums_year["year"] == year].copy()
+        top = rank_top_albums(
+            self._albums_year,
+            self._albums_df,
+            self._valid_plays,
+            n=_TOP_N,
+            year=year,
+            min_tracks=_MIN_ALBUM_TRACKS,
+        )
 
-        # Apply 5+ tracks filter
-        year_albums = year_albums[year_albums["albumName"].isin(self._qualified_albums)]
-
-        if year_albums.empty:
+        if top.empty:
             return html.Div(
                 html.P(
                     "No qualifying albums this year.",
@@ -262,8 +273,6 @@ class AlbumsTab:
                 ),
                 style={"marginBottom": "16px"},
             )
-
-        top = year_albums.nlargest(_TOP_N, "plays")
 
         # Most played day per album this year
         vp = self._valid_plays[self._valid_plays["year"] == year].copy()
@@ -289,7 +298,7 @@ class AlbumsTab:
             hours = f"{row['time_played_mins'] / 60:.1f}h"
             tracks = str(self._album_tracks.get(album, 0))
             day_val = best_day.get(album)
-            day_str = day_val.strftime("%b %d") if pd.notna(day_val) else "—"
+            day_str = day_val.strftime("%B %d") if pd.notna(day_val) else "—"
             rows.append([str(rank), album, artist, plays, hours, tracks, day_str])
 
         return create_ranked_table(
