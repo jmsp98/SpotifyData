@@ -225,11 +225,11 @@ class AlbumsTab:
                 lambda r: (r["albumName"], r["artistName"]) in top_keys, axis=1
             )
         ]
-        best_year = (
-            year_filtered.sort_values("plays", ascending=False)
-            .drop_duplicates(["albumName", "artistName"])
-            .set_index(["albumName", "artistName"])["year"]
-        )
+        best_year_df = year_filtered.sort_values(
+            "plays", ascending=False
+        ).drop_duplicates(["albumName", "artistName"])
+        best_year = best_year_df.set_index(["albumName", "artistName"])["year"]
+        best_year_plays = best_year_df.set_index(["albumName", "artistName"])["plays"]
 
         # Most played song per album (all-time)
         vp_filtered = self._valid_plays[
@@ -242,11 +242,11 @@ class AlbumsTab:
             .size()
             .reset_index(name="plays")
         )
-        best_song = (
-            song_counts.sort_values("plays", ascending=False)
-            .drop_duplicates(["albumName", "artistName"])
-            .set_index(["albumName", "artistName"])["trackName"]
-        )
+        best_song_df = song_counts.sort_values(
+            "plays", ascending=False
+        ).drop_duplicates(["albumName", "artistName"])
+        best_song = best_song_df.set_index(["albumName", "artistName"])["trackName"]
+        best_song_plays = best_song_df.set_index(["albumName", "artistName"])["plays"]
 
         rows = []
         for rank, (_, row) in enumerate(top.iterrows(), 1):
@@ -255,9 +255,19 @@ class AlbumsTab:
             plays = format_number(int(row["play_count"]))
             hours = f"{row['time_played_mins'] / 60:.1f}h"
             tracks = str(int(row.get("unique_tracks", 0)))
-            song = str(best_song.get((album, artist), "—"))
-            yr = str(best_year.get((album, artist), "—"))
-            rows.append([str(rank), album, artist, plays, hours, tracks, song, yr])
+            song_name = str(best_song.get((album, artist), "—"))
+            if song_name != "—":
+                sp = int(best_song_plays.get((album, artist), 0))
+                song_name = f"{song_name} — {sp} plays"
+            yr_val = best_year.get((album, artist))
+            if yr_val is not None:
+                yp = int(best_year_plays.get((album, artist), 0))
+                yr_str = f"{int(yr_val)} — {format_number(yp)} plays"
+            else:
+                yr_str = "—"
+            rows.append(
+                [str(rank), album, artist, plays, hours, tracks, song_name, yr_str]
+            )
 
         return create_ranked_table(
             headers=[
@@ -313,11 +323,49 @@ class AlbumsTab:
             .size()
             .reset_index(name="plays")
         )
-        best_day = (
-            day_counts.sort_values("plays", ascending=False)
-            .drop_duplicates(["albumName", "artistName"])
-            .set_index(["albumName", "artistName"])["date"]
+        best_day_df = day_counts.sort_values("plays", ascending=False).drop_duplicates(
+            ["albumName", "artistName"]
         )
+        best_day = best_day_df.set_index(["albumName", "artistName"])["date"]
+        best_day_plays = best_day_df.set_index(["albumName", "artistName"])["plays"]
+
+        # Most played song per album this year
+        song_counts = (
+            vp_filtered.groupby(["albumName", "artistName", "trackName"])
+            .size()
+            .reset_index(name="plays")
+        )
+        best_song_df = song_counts.sort_values(
+            "plays", ascending=False
+        ).drop_duplicates(["albumName", "artistName"])
+        best_song = best_song_df.set_index(["albumName", "artistName"])["trackName"]
+        best_song_plays = best_song_df.set_index(["albumName", "artistName"])["plays"]
+
+        rows = []
+        for rank, (_, row) in enumerate(top.iterrows(), 1):
+            album = row["albumName"]
+            artist = self._album_artist.get(
+                (album, row.get("artistName", "")),
+                row.get("artistName", "—"),
+            )
+            plays = format_number(int(row["plays"]))
+            hours = f"{row['time_played_mins'] / 60:.1f}h"
+            tracks = str(self._album_tracks.get((album, artist), 0))
+            song_name = str(best_song.get((album, artist), "—"))
+            if song_name != "—":
+                sp = int(best_song_plays.get((album, artist), 0))
+                song_name = f"{song_name} — {sp} plays"
+            day_val = best_day.get((album, artist))
+            if day_val is None:
+                day_val = best_day.get((album, row.get("artistName", "")))
+            if day_val is not None and pd.notna(day_val):
+                dp = int(best_day_plays.get((album, artist), 0))
+                day_str = f"{day_val.strftime('%B %d')} — {dp} plays"
+            else:
+                day_str = "—"
+            rows.append(
+                [str(rank), album, artist, plays, hours, tracks, song_name, day_str]
+            )
 
         # Most played song per album this year
         song_counts = (

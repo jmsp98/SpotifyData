@@ -844,13 +844,12 @@ class WrappedTab:
             height=160,
             margin=dict(l=40, r=10, t=5, b=30),
             xaxis=dict(**AXIS_STYLE, title=None, dtick=1),
-            yaxis=dict(**AXIS_STYLE, title="Plays", rangemode="tozero"),
+            yaxis=dict(**AXIS_STYLE, title=None, rangemode="tozero"),
         )
 
         title_style = {
             "color": TEXT_SECONDARY,
             "fontSize": "11px",
-            "fontWeight": "600",
             "margin": "8px 0 4px 0",
             "letterSpacing": "0.05em",
         }
@@ -883,11 +882,12 @@ class WrappedTab:
                     style={**box_style, "marginTop": "2px"},
                 ),
                 html.P(
-                    "Plays by year:",
+                    "Plays by Year",
                     style={
                         "color": TEXT_SECONDARY,
-                        "fontSize": "12px",
+                        "fontSize": "11px",
                         "margin": "10px 0 4px 0",
+                        "letterSpacing": "0.05em",
                     },
                 ),
                 dcc.Graph(figure=yearly_fig, config={"displayModeBar": False}),

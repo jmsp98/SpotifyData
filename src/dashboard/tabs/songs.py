@@ -170,11 +170,11 @@ class SongsTab:
                 lambda r: (r["artistName"], r["trackName"]) in top_keys, axis=1
             )
         ]
-        best_year = (
-            year_filtered.sort_values("plays", ascending=False)
-            .drop_duplicates(["artistName", "trackName"])
-            .set_index(["artistName", "trackName"])["year"]
-        )
+        best_year_df = year_filtered.sort_values(
+            "plays", ascending=False
+        ).drop_duplicates(["artistName", "trackName"])
+        best_year = best_year_df.set_index(["artistName", "trackName"])["year"]
+        best_year_plays = best_year_df.set_index(["artistName", "trackName"])["plays"]
 
         # Most played day per song (all-time)
         vp = self._valid_plays.copy()
@@ -187,11 +187,11 @@ class SongsTab:
             .size()
             .reset_index(name="plays")
         )
-        best_day = (
-            day_counts.sort_values("plays", ascending=False)
-            .drop_duplicates(["artistName", "trackName"])
-            .set_index(["artistName", "trackName"])["date"]
+        best_day_df = day_counts.sort_values("plays", ascending=False).drop_duplicates(
+            ["artistName", "trackName"]
         )
+        best_day = best_day_df.set_index(["artistName", "trackName"])["date"]
+        best_day_plays = best_day_df.set_index(["artistName", "trackName"])["plays"]
 
         rows = []
         for rank, (_, row) in enumerate(top.iterrows(), 1):
@@ -199,9 +199,18 @@ class SongsTab:
             track = row["trackName"]
             plays = format_number(int(row["plays"]))
             day_val = best_day.get((artist, track))
-            day_str = day_val.strftime("%B %d, %Y") if pd.notna(day_val) else "—"
-            yr = str(best_year.get((artist, track), "—"))
-            rows.append([str(rank), track, artist, plays, day_str, yr])
+            if day_val is not None and pd.notna(day_val):
+                dp = int(best_day_plays.get((artist, track), 0))
+                day_str = f"{day_val.strftime('%B %d, %Y')} — {dp} plays"
+            else:
+                day_str = "—"
+            yr_val = best_year.get((artist, track))
+            if yr_val is not None:
+                yp = int(best_year_plays.get((artist, track), 0))
+                yr_str = f"{int(yr_val)} — {format_number(yp)} plays"
+            else:
+                yr_str = "—"
+            rows.append([str(rank), track, artist, plays, day_str, yr_str])
 
         return create_ranked_table(
             headers=[
@@ -251,11 +260,11 @@ class SongsTab:
             .size()
             .reset_index(name="plays")
         )
-        best_day = (
-            day_counts.sort_values("plays", ascending=False)
-            .drop_duplicates(["artistName", "trackName"])
-            .set_index(["artistName", "trackName"])["date"]
+        best_day_df = day_counts.sort_values("plays", ascending=False).drop_duplicates(
+            ["artistName", "trackName"]
         )
+        best_day = best_day_df.set_index(["artistName", "trackName"])["date"]
+        best_day_plays = best_day_df.set_index(["artistName", "trackName"])["plays"]
 
         rows = []
         for rank, (_, row) in enumerate(year_songs.iterrows(), 1):
@@ -265,7 +274,11 @@ class SongsTab:
             hrs = hours_map.get((artist, track), 0.0)
             hours_str = f"{hrs:.1f}h"
             day_val = best_day.get((artist, track))
-            day_str = day_val.strftime("%B %d") if pd.notna(day_val) else "—"
+            if day_val is not None and pd.notna(day_val):
+                dp = int(best_day_plays.get((artist, track), 0))
+                day_str = f"{day_val.strftime('%B %d')} — {dp} plays"
+            else:
+                day_str = "—"
             rows.append([str(rank), track, artist, plays, hours_str, day_str])
 
         return create_ranked_table(

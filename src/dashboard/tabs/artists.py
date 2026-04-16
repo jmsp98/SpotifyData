@@ -178,27 +178,64 @@ class ArtistsTab:
             .set_index("artistName")["year"]
         )
 
-        # Most played song per artist (all-time)
+        # Most played song per artist (all-time) — with play count and main artist
+        artist_songs = self._expanded[self._expanded["artistName"].isin(top_names)]
         song_counts = (
-            self._expanded[self._expanded["artistName"].isin(top_names)]
-            .groupby(["artistName", "trackName"])
+            artist_songs.groupby(["artistName", "trackName"])
             .size()
             .reset_index(name="song_plays")
         )
-        best_song = (
-            song_counts.sort_values("song_plays", ascending=False)
-            .drop_duplicates("artistName")
-            .set_index("artistName")["trackName"]
-        )
+        best_song_df = song_counts.sort_values(
+            "song_plays", ascending=False
+        ).drop_duplicates("artistName")
+        best_song = best_song_df.set_index("artistName")["trackName"]
+        best_song_plays = best_song_df.set_index("artistName")["song_plays"]
+
+        # For each best song, find if artist is featured/remix and get main artist
+        best_song_main_artist: dict[str, str] = {}
+        for _, brow in best_song_df.iterrows():
+            aname = brow["artistName"]
+            tname = brow["trackName"]
+            matches = artist_songs[
+                (artist_songs["artistName"] == aname)
+                & (artist_songs["trackName"] == tname)
+            ]
+            if not matches.empty:
+                first = matches.iloc[0]
+                role = first.get("artist_role", "main")
+                orig = first.get("originalArtistName", "")
+                if role != "main" and orig and orig != aname:
+                    best_song_main_artist[aname] = orig
 
         rows = []
         for rank, (_, row) in enumerate(agg.iterrows(), 1):
             name = row["artistName"]
             plays = format_number(int(row["plays"]))
             hours = f"{row['mins'] / 60_000 / 60:.1f}h"
-            song = str(best_song.get(name, "—"))
-            yr = str(best_year.get(name, "—"))
-            rows.append([str(rank), name, plays, hours, song, yr])
+            song_name = str(best_song.get(name, "—"))
+            song_pl = int(best_song_plays.get(name, 0))
+            if song_name != "—":
+                main_art = best_song_main_artist.get(name)
+                if main_art:
+                    song_name = f"{song_name} — {main_art} — {song_pl} plays"
+                else:
+                    song_name = f"{song_name} — {song_pl} plays"
+            yr_val = best_year.get(name)
+            yr_plays = (
+                int(
+                    year_df[
+                        (year_df["artistName"] == name) & (year_df["year"] == yr_val)
+                    ]["plays"].sum()
+                )
+                if yr_val is not None
+                else 0
+            )
+            yr_str = (
+                f"{int(yr_val)} — {format_number(yr_plays)} plays"
+                if yr_val is not None
+                else "—"
+            )
+            rows.append([str(rank), name, plays, hours, song_name, yr_str])
 
         return create_ranked_table(
             headers=[
@@ -225,18 +262,34 @@ class ArtistsTab:
 
         top_names = agg["artistName"].tolist()
 
-        # Most played song per artist for this year
+        # Most played song per artist for this year — with play count and main artist
+        artist_year_plays = year_plays[year_plays["artistName"].isin(top_names)]
         song_counts = (
-            year_plays[year_plays["artistName"].isin(top_names)]
-            .groupby(["artistName", "trackName"])
+            artist_year_plays.groupby(["artistName", "trackName"])
             .size()
             .reset_index(name="song_plays")
         )
-        best_song = (
-            song_counts.sort_values("song_plays", ascending=False)
-            .drop_duplicates("artistName")
-            .set_index("artistName")["trackName"]
-        )
+        best_song_df = song_counts.sort_values(
+            "song_plays", ascending=False
+        ).drop_duplicates("artistName")
+        best_song = best_song_df.set_index("artistName")["trackName"]
+        best_song_plays = best_song_df.set_index("artistName")["song_plays"]
+
+        # For each best song, find if artist is featured/remix and get main artist
+        best_song_main_artist: dict[str, str] = {}
+        for _, brow in best_song_df.iterrows():
+            aname = brow["artistName"]
+            tname = brow["trackName"]
+            matches = artist_year_plays[
+                (artist_year_plays["artistName"] == aname)
+                & (artist_year_plays["trackName"] == tname)
+            ]
+            if not matches.empty:
+                first = matches.iloc[0]
+                role = first.get("artist_role", "main")
+                orig = first.get("originalArtistName", "")
+                if role != "main" and orig and orig != aname:
+                    best_song_main_artist[aname] = orig
 
         # Most played day per artist for this year
         day_df = self._artist_day[
@@ -255,10 +308,30 @@ class ArtistsTab:
             name = row["artistName"]
             plays = format_number(int(row["plays"]))
             hours = f"{row['mins'] / 60_000 / 60:.1f}h"
-            song = str(best_song.get(name, "—"))
+            song_name = str(best_song.get(name, "—"))
+            song_pl = int(best_song_plays.get(name, 0))
+            if song_name != "—":
+                main_art = best_song_main_artist.get(name)
+                if main_art:
+                    song_name = f"{song_name} — {main_art} — {song_pl} plays"
+                else:
+                    song_name = f"{song_name} — {song_pl} plays"
             day_val = best_day.get(name)
-            day_str = day_val.strftime("%B %d") if pd.notna(day_val) else "—"
-            rows.append([str(rank), name, plays, hours, song, day_str])
+            day_plays = (
+                int(
+                    day_df[
+                        (day_df["artistName"] == name) & (day_df["date"] == day_val)
+                    ]["plays"].sum()
+                )
+                if day_val is not None and pd.notna(day_val)
+                else 0
+            )
+            day_str = (
+                f"{day_val.strftime('%B %d')} — {format_number(day_plays)} plays"
+                if pd.notna(day_val)
+                else "—"
+            )
+            rows.append([str(rank), name, plays, hours, song_name, day_str])
 
         return create_ranked_table(
             headers=[
