@@ -176,16 +176,42 @@ class SongsTab:
             .set_index(["artistName", "trackName"])["year"]
         )
 
+        # Most played day per song (all-time)
+        vp = self._valid_plays.copy()
+        vp["date"] = pd.to_datetime(vp["date"])
+        vp_filtered = vp[
+            vp.apply(lambda r: (r["artistName"], r["trackName"]) in top_keys, axis=1)
+        ]
+        day_counts = (
+            vp_filtered.groupby(["artistName", "trackName", "date"])
+            .size()
+            .reset_index(name="plays")
+        )
+        best_day = (
+            day_counts.sort_values("plays", ascending=False)
+            .drop_duplicates(["artistName", "trackName"])
+            .set_index(["artistName", "trackName"])["date"]
+        )
+
         rows = []
         for rank, (_, row) in enumerate(top.iterrows(), 1):
             artist = row["artistName"]
             track = row["trackName"]
             plays = format_number(int(row["plays"]))
+            day_val = best_day.get((artist, track))
+            day_str = day_val.strftime("%B %d, %Y") if pd.notna(day_val) else "—"
             yr = str(best_year.get((artist, track), "—"))
-            rows.append([str(rank), track, artist, plays, yr])
+            rows.append([str(rank), track, artist, plays, day_str, yr])
 
         return create_ranked_table(
-            headers=["#", "Song", "Artist", "Plays", "Most Played Year"],
+            headers=[
+                "#",
+                "Song",
+                "Artist",
+                "Plays",
+                "Most Played Day",
+                "Most Played Year",
+            ],
             rows_data=rows,
         )
 

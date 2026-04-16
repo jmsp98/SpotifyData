@@ -89,8 +89,13 @@
 
 /* Hovered / focused option */
 .dash-dropdown-option:hover,
-.dash-dropdown-option[data-state="checked"],
 .dash-dropdown-option[data-highlighted] {
+    background-color: #1DB954 !important;
+    color: #FFFFFF !important;
+}
+
+/* Selected option highlight (checked but not hovered) */
+.dash-dropdown-option[data-state="checked"] {
     background-color: #333333 !important;
     color: #FFFFFF !important;
 }
@@ -120,13 +125,20 @@
     color: #FFFFFF !important;
 }
 
-/* ── Wrapped dropdown: white text only, no green ─────────────────────── */
+/* ── Wrapped dropdown: white trigger text, no green highlight on selected value ── */
 .wrapped-dropdown .dash-dropdown-option[aria-selected="true"] {
     background-color: #333333 !important;
     color: #FFFFFF !important;
 }
 
 .wrapped-dropdown .dash-dropdown-value {
+    color: #FFFFFF !important;
+    background-color: transparent !important;
+}
+
+.wrapped-dropdown .dash-dropdown-value-item {
+    background-color: transparent !important;
+    border-color: transparent !important;
     color: #FFFFFF !important;
 }
 

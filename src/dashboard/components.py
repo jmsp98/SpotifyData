@@ -479,6 +479,7 @@ def rank_top_albums(
 ) -> "pd.DataFrame":
     """Rank top N albums by play count, filtered to min unique tracks.
 
+    Albums are uniquely identified by (albumName, artistName) pairs.
     When *year* is given, the unique-tracks filter is applied per-year
     (only tracks listened to in that year count).
 
@@ -500,17 +501,28 @@ def rank_top_albums(
         )
         if year_albums.empty:
             return pd.DataFrame()
-        # Per-year unique track count
+        # Per-year unique track count by (albumName, artistName)
         year_plays = valid_plays[valid_plays["year"] == year]
         track_counts = (
-            year_plays.groupby("albumName")["trackName"]
+            year_plays.groupby(["albumName", "artistName"])["trackName"]
             .nunique()
             .reset_index(name="year_unique_tracks")
         )
         qualified = set(
-            track_counts[track_counts["year_unique_tracks"] >= min_tracks]["albumName"]
+            zip(
+                track_counts[track_counts["year_unique_tracks"] >= min_tracks][
+                    "albumName"
+                ],
+                track_counts[track_counts["year_unique_tracks"] >= min_tracks][
+                    "artistName"
+                ],
+            )
         )
-        filtered = year_albums[year_albums["albumName"].isin(qualified)]
+        filtered = year_albums[
+            year_albums.apply(
+                lambda r: (r["albumName"], r["artistName"]) in qualified, axis=1
+            )
+        ]
         return filtered.nlargest(n, "plays")
     else:
         if albums_all.empty:

@@ -609,12 +609,12 @@ class WrappedTab:
                 style=_detail_container_style(),
             )
 
-        # Get canonical artist from plays_per_album
-        album_artist = "Unknown"
-        if not albums_df.empty:
-            match = albums_df[albums_df["albumName"] == album_name]
-            if not match.empty:
-                album_artist = str(match.iloc[0]["artistName"])
+        # Get canonical artist — use the most common artist for this album in year
+        album_artist = (
+            year_plays["artistName"].mode().iloc[0]
+            if not year_plays.empty
+            else "Unknown"
+        )
 
         # Top 3 songs
         top_songs = (
@@ -697,7 +697,9 @@ class WrappedTab:
         one for year songs (color by rank), one for all-time songs (color
         by rank). Below: plays-by-year line chart (y starts at 0).
 
-        Box titles use subtitle styling, replacing what was the y-axis label.
+        Color map is defined from all-time songs and reused for year songs.
+        Songs with only 1 play in the all-time chart are aggregated into
+        a grey "Other" bar.
 
         :param artist_name: Discovered artist name
         :param year: Discovery year
@@ -714,7 +716,25 @@ class WrappedTab:
                 ),
             )
 
-        # Song breakdown for discovery year — color by rank
+        # All-time song breakdown (defines the color map)
+        all_time_songs = (
+            artist_plays.groupby("trackName")
+            .size()
+            .reset_index(name="plays")
+            .sort_values("plays", ascending=False)
+        )
+
+        # Build color map from all-time songs (excluding 1-play "Other")
+        song_color_map: dict[str, str] = {}
+        color_idx = 0
+        for _, row in all_time_songs.iterrows():
+            if row["plays"] > 1:
+                song_color_map[row["trackName"]] = CHART_COLOURS[
+                    color_idx % len(CHART_COLOURS)
+                ]
+                color_idx += 1
+
+        # Song breakdown for discovery year — use same color map
         year_plays = artist_plays[artist_plays["year"] == year]
         song_counts = (
             year_plays.groupby("trackName")
@@ -724,8 +744,14 @@ class WrappedTab:
         )
 
         songs_fig = go.Figure()
-        for j, (_, row) in enumerate(song_counts.iterrows()):
-            colour = CHART_COLOURS[j % len(CHART_COLOURS)]
+        for _, row in song_counts.iterrows():
+            colour = song_color_map.get(
+                row["trackName"],
+                CHART_COLOURS[color_idx % len(CHART_COLOURS)],
+            )
+            if row["trackName"] not in song_color_map:
+                song_color_map[row["trackName"]] = colour
+                color_idx += 1
             songs_fig.add_trace(
                 go.Bar(
                     x=[row["plays"]],
@@ -747,17 +773,14 @@ class WrappedTab:
             yaxis=dict(showgrid=False, title=None, showticklabels=False),
         )
 
-        # All-time song breakdown — color by rank
-        all_time_songs = (
-            artist_plays.groupby("trackName")
-            .size()
-            .reset_index(name="plays")
-            .sort_values("plays", ascending=False)
-        )
-
+        # All-time chart — aggregate 1-play songs into "Other"
         alltime_fig = go.Figure()
-        for j, (_, row) in enumerate(all_time_songs.iterrows()):
-            colour = CHART_COLOURS[j % len(CHART_COLOURS)]
+        other_plays = 0
+        for _, row in all_time_songs.iterrows():
+            if row["plays"] <= 1:
+                other_plays += int(row["plays"])
+                continue
+            colour = song_color_map.get(row["trackName"], CHART_COLOURS[0])
             alltime_fig.add_trace(
                 go.Bar(
                     x=[row["plays"]],
@@ -767,6 +790,18 @@ class WrappedTab:
                     opacity=0.85,
                     showlegend=False,
                     hovertemplate=f"{row['trackName']}<br>%{{x}} plays<extra></extra>",
+                )
+            )
+        if other_plays > 0:
+            alltime_fig.add_trace(
+                go.Bar(
+                    x=[other_plays],
+                    y=[""],
+                    orientation="h",
+                    marker_color="rgba(150, 150, 150, 0.5)",
+                    opacity=0.85,
+                    showlegend=False,
+                    hovertemplate=f"Other<br>{other_plays} plays<extra></extra>",
                 )
             )
         alltime_fig.update_layout(
@@ -965,7 +1000,7 @@ class WrappedTab:
 
         # Row 3 — day highlights
         most_day_date, most_day_hours = self._find_most_listened_day(year_daily)
-        most_played_song, most_played_artist, most_played_count = (
+        most_played_song, most_played_artist, most_played_count, most_played_date = (
             self._find_most_played_in_a_day(year_plays)
         )
 
@@ -980,7 +1015,7 @@ class WrappedTab:
                     "Most Played In A Day",
                     most_played_song if most_played_song else "N/A",
                     subtitle=(
-                        f"{most_played_artist} - {most_played_count} plays"
+                        f"{most_played_artist} - {most_played_count} plays - {most_played_date}"
                         if most_played_song
                         else ""
                     ),
@@ -1828,12 +1863,7 @@ class WrappedTab:
             return ("N/A", "N/A", 0)
         row = year_albums.nlargest(1, "plays").iloc[0]
         album_name = str(row["albumName"])
-        # Look up canonical artist
         artist = str(row.get("artistName", ""))
-        if not albums_df.empty:
-            match = albums_df[albums_df["albumName"] == album_name]
-            if not match.empty:
-                artist = str(match.iloc[0]["artistName"])
         return (album_name, artist, int(row["plays"]))
 
     @staticmethod
@@ -1856,14 +1886,14 @@ class WrappedTab:
     @staticmethod
     def _find_most_played_in_a_day(
         year_plays: pd.DataFrame,
-    ) -> tuple[str | None, str | None, int]:
+    ) -> tuple[str | None, str | None, int, str]:
         """Find the song played most times in a single day.
 
         :param year_plays: Plays DataFrame for one year
-        :return: (track_name, artist_name, count) or (None, None, 0)
+        :return: (track_name, artist_name, count, formatted_date) or (None, None, 0, "")
         """
         if year_plays.empty:
-            return None, None, 0
+            return None, None, 0, ""
 
         df = year_plays.copy()
         df["play_date"] = pd.to_datetime(df["timestamp"]).dt.date
@@ -1873,10 +1903,17 @@ class WrappedTab:
             .reset_index(name="plays")
         )
         if day_song.empty:
-            return None, None, 0
+            return None, None, 0, ""
         idx = day_song["plays"].idxmax()
         row = day_song.loc[idx]
-        return (str(row["trackName"]), str(row["artistName"]), int(row["plays"]))
+        dt = pd.Timestamp(row["play_date"])
+        date_str = f"{dt.strftime('%A')} {_ordinal(dt.day)} {dt.strftime('%B %Y')}"
+        return (
+            str(row["trackName"]),
+            str(row["artistName"]),
+            int(row["plays"]),
+            date_str,
+        )
 
     @staticmethod
     def _calculate_year_streak(year_daily: pd.DataFrame) -> int:
@@ -1916,9 +1953,11 @@ class WrappedTab:
         """Find artists whose discovery year is the given year, ranked by
         ALL-TIME total plays from expanded_valid_plays.
 
-        Discovery year = first year in which an artist has >5 plays
-        (counted from expanded_valid_plays). Artists with ≤5 plays in every
-        year they appear are excluded.
+        Discovery year = max(first_year_plays_over_5, first_year_95pct_cumulative).
+        The 95% cumulative rule catches artists you technically heard before
+        but only "properly" discovered later (e.g. hearing 40 plays over
+        5 years then 880 in one year). Artists with ≤5 plays in every year
+        are excluded.
 
         :param all_plays: Full valid plays DataFrame (unused, kept for compat)
         :param expanded: Full expanded_valid_plays DataFrame
@@ -1930,12 +1969,34 @@ class WrappedTab:
             expanded.groupby(["artistName", "year"]).size().reset_index(name="plays")
         )
 
-        # For each artist, find the first year they have >5 plays
-        discovery_years = {}
+        discovery_years: dict[str, int] = {}
         for artist, grp in plays_per_year.groupby("artistName"):
-            above = grp[grp["plays"] > 5].sort_values("year")
-            if not above.empty:
-                discovery_years[artist] = int(above.iloc[0]["year"])
+            grp = grp.sort_values("year")
+
+            # Method 1: first year with >5 plays
+            above = grp[grp["plays"] > 5]
+            if above.empty:
+                continue  # never had >5 plays in any year
+            first_above_5 = int(above.iloc[0]["year"])
+
+            # Method 2: first year where cumulative reaches 95% of total
+            total = grp["plays"].sum()
+            if total == 0:
+                continue
+            cumsum = grp["plays"].cumsum()
+            threshold = total * 0.05  # first year where cumsum >= 5% of total
+            # We want the first year where that year's listening represents
+            # a significant portion — find first year where cumulative from
+            # that year onward is >= 95% of total (i.e. cumulative up to
+            # previous year is < 5%)
+            first_95pct = int(grp.iloc[0]["year"])  # default to earliest
+            running = 0
+            for _, row in grp.iterrows():
+                if running < threshold:
+                    first_95pct = int(row["year"])
+                running += row["plays"]
+
+            discovery_years[artist] = max(first_above_5, first_95pct)
 
         # Artists whose discovery year matches the requested year
         new_names = {a for a, dy in discovery_years.items() if dy == year}

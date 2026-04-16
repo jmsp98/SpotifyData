@@ -44,6 +44,22 @@ tested visually before committing.
 |---|--------|--------|
 | 13 | **`.wrapped-dropdown` overhaul** | Remove green from `.dash-dropdown-value` and `[aria-selected="true"]` / `[data-state="checked"]`. Selected options = white text on `#333` bg. Trigger value = white text. |
 
+### Feedback Round 2 (items 14–24)
+
+| # | Change | Detail |
+|---|--------|--------|
+| 14 | **Most Played In A Week fix** | Changed from total plays to show the **song** most played in any single Mon–Sun week. New `_get_most_played_in_a_week()` method in Overview. |
+| 15 | **Date/date range on stat cards** | "Most Played In A Day" and "Most Played In A Week" subtitles now include the formatted date or date range in both Overview and Wrapped. |
+| 16 | **Wrapped dropdown CSS fix** | Hover restored to green bg + white text. Trigger value display uses transparent bg (no green highlight). |
+| 17 | **Discovery year formula** | New formula: `max(first_year_plays_over_5, first_year_95pct_cumulative)`. Updated `_find_new_discoveries` in wrapped.py. |
+| 18 | **Discovery bar transparency** | Verified `opacity=0.85` applied. |
+| 19 | **Discovery bar color matching** | Color map defined from all-time songs first, then reused for year songs chart. |
+| 20 | **All-time discovery "Other" aggregation** | Songs with ≤1 play aggregated into grey "Other" bar. |
+| 21 | **Album uniqueness fix** | All album rankings now key on `(albumName, artistName)` pair, not just `albumName`. Fixes compilation albums. Applied in `rank_top_albums`, `AlbumsTab`, Overview `_build_top_albums`, Wrapped album logic. |
+| 22 | **Artists tab: "Most Played Song" column** | Added to all-time table. |
+| 23 | **Albums tab: "Most Played Song" column** | Added to both all-time and year tables. |
+| 24 | **Songs tab: "Most Played Day" column** | Added to all-time table (year table already had it). |
+
 ---
 
 ## Phase 2 — Landing Page

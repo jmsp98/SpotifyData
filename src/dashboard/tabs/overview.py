@@ -150,7 +150,7 @@ class OverviewTab:
 
         # Row 3 — day highlights
         most_day_date, most_day_hours = self._get_most_listened_day(daily)
-        most_played_song, most_played_artist, most_played_count = (
+        most_played_song, most_played_artist, most_played_count, most_played_date = (
             self._get_most_played_in_a_day(all_plays)
         )
 
@@ -164,25 +164,32 @@ class OverviewTab:
                 create_stat_card(
                     "Most Played In A Day",
                     most_played_song,
-                    subtitle=f"{most_played_artist} - {most_played_count} plays",
+                    subtitle=f"{most_played_artist} - {most_played_count} plays - {most_played_date}",
                 ),
             ]
         )
 
         # Row 4 — week highlights
         week_start, week_end, week_plays = self._get_most_listened_week(all_plays)
+        (
+            week_song,
+            week_song_artist,
+            week_song_plays,
+            week_song_start,
+            week_song_end,
+        ) = self._get_most_played_in_a_week(all_plays)
 
         week_highlight_row = create_stat_cards_row(
             [
                 create_stat_card(
                     "Most Listened Week",
                     week_start,
-                    subtitle=week_end,
+                    subtitle=f"{week_end} - {format_number(week_plays)} plays",
                 ),
                 create_stat_card(
                     "Most Played In A Week",
-                    format_number(week_plays),
-                    subtitle="plays",
+                    week_song,
+                    subtitle=f"{week_song_artist} - {week_song_plays} plays - {week_song_start} to {week_song_end}",
                 ),
             ]
         )
@@ -824,37 +831,46 @@ class OverviewTab:
             labels.append(f"{album}<br>{artist}")
 
         top_album_names = [k[0] for k in top_album_keys]
+        top_album_artists = [k[1] for k in top_album_keys]
 
         # Get per-album per-song play counts from valid_plays
+        # Filter by (albumName, artistName) pairs to avoid cross-artist pooling
+        top_album_set = set(top_album_keys)
+        album_plays_subset = all_plays[
+            all_plays.apply(
+                lambda r: (r["albumName"], r["artistName"]) in top_album_set, axis=1
+            )
+        ]
         album_song_data = (
-            all_plays[all_plays["albumName"].isin(top_album_names)]
-            .groupby(["albumName", "trackName"])
+            album_plays_subset.groupby(["albumName", "artistName", "trackName"])
             .size()
             .reset_index(name="plays")
         )
 
-        # Assign rank within each album
+        # Assign rank within each (album, artist)
         album_song_data["rank"] = (
-            album_song_data.groupby("albumName")["plays"]
+            album_song_data.groupby(["albumName", "artistName"])["plays"]
             .rank(method="first", ascending=False)
             .astype(int)
         )
 
         reversed_labels = list(reversed(labels))
-        reversed_albums = list(reversed(top_album_names))
         reversed_keys = list(reversed(top_album_keys))
 
         # Find the max rank needed (songs above threshold)
         max_rank = 0
-        other_data: dict[str, int] = {}  # album -> total "Other" plays
-        for album in top_album_names:
-            a_songs = album_song_data[album_song_data["albumName"] == album]
+        other_data: dict[tuple[str, str], int] = {}  # (album, artist) -> total "Other"
+        for album, artist in top_album_keys:
+            a_songs = album_song_data[
+                (album_song_data["albumName"] == album)
+                & (album_song_data["artistName"] == artist)
+            ]
             above = a_songs[a_songs["plays"] > _OTHER_THRESHOLD]
             if not above.empty:
                 max_rank = max(max_rank, above["rank"].max())
             below = a_songs[a_songs["plays"] <= _OTHER_THRESHOLD]
             if not below.empty:
-                other_data[album] = int(below["plays"].sum())
+                other_data[(album, artist)] = int(below["plays"].sum())
 
         fig = go.Figure()
 
@@ -864,10 +880,10 @@ class OverviewTab:
             y_values = []
             hover_texts = []
 
-            for i, album in enumerate(reversed_albums):
-                artist = reversed_keys[i][1]
+            for i, (album, artist) in enumerate(reversed_keys):
                 a_songs = album_song_data[
                     (album_song_data["albumName"] == album)
+                    & (album_song_data["artistName"] == artist)
                     & (album_song_data["rank"] == rank)
                     & (album_song_data["plays"] > _OTHER_THRESHOLD)
                 ]
@@ -904,9 +920,8 @@ class OverviewTab:
             x_values = []
             y_values = []
             hover_texts = []
-            for i, album in enumerate(reversed_albums):
-                artist = reversed_keys[i][1]
-                plays = other_data.get(album, 0)
+            for i, (album, artist) in enumerate(reversed_keys):
+                plays = other_data.get((album, artist), 0)
                 x_values.append(plays)
                 y_values.append(reversed_labels[i])
                 hover_texts.append(f"Other<br>{plays} plays" if plays > 0 else "")
@@ -1026,6 +1041,45 @@ class OverviewTab:
         return (_fmt_date(monday), _fmt_date(sunday), int(best["plays"]))
 
     @staticmethod
+    def _get_most_played_in_a_week(
+        all_plays: pd.DataFrame,
+    ) -> tuple[str, str, int, str, str]:
+        """Find the song with the most plays in any single Mon-Sun week.
+
+        :param all_plays: Valid plays DataFrame
+        :return: Tuple of (track_name, artist_name, count, week_start_fmt, week_end_fmt)
+        """
+        df = all_plays.copy()
+        df["date_dt"] = pd.to_datetime(df["timestamp"]).dt.normalize()
+        df["week_start"] = df["date_dt"] - pd.to_timedelta(
+            df["date_dt"].dt.dayofweek, unit="D"
+        )
+
+        week_song = (
+            df.groupby(["week_start", "trackName", "artistName"])
+            .size()
+            .reset_index(name="plays")
+        )
+        if week_song.empty:
+            return ("N/A", "N/A", 0, "", "")
+
+        idx = week_song["plays"].idxmax()
+        row = week_song.loc[idx]
+        monday = row["week_start"]
+        sunday = monday + timedelta(days=6)
+
+        def _fmt_date(dt) -> str:
+            return f"{dt.strftime('%A')} {_ordinal(dt.day)} {dt.strftime('%B %Y')}"
+
+        return (
+            str(row["trackName"]),
+            str(row["artistName"]),
+            int(row["plays"]),
+            _fmt_date(monday),
+            _fmt_date(sunday),
+        )
+
+    @staticmethod
     def _get_most_listened_day(daily: pd.DataFrame) -> tuple[str, float]:
         """Find the day with the most listening hours.
 
@@ -1042,11 +1096,13 @@ class OverviewTab:
         return (date_str, float(row["hours_listened"]))
 
     @staticmethod
-    def _get_most_played_in_a_day(all_plays: pd.DataFrame) -> tuple[str, str, int]:
+    def _get_most_played_in_a_day(
+        all_plays: pd.DataFrame,
+    ) -> tuple[str, str, int, str]:
         """Find the song with the most plays in a single day.
 
         :param all_plays: Valid plays DataFrame
-        :return: Tuple of (track_name, artist_name, count)
+        :return: Tuple of (track_name, artist_name, count, formatted_date)
         """
         df = all_plays.copy()
         df["date"] = pd.to_datetime(df["timestamp"]).dt.date
@@ -1056,10 +1112,17 @@ class OverviewTab:
             .reset_index(name="plays")
         )
         if day_song.empty:
-            return ("N/A", "N/A", 0)
+            return ("N/A", "N/A", 0, "")
         idx = day_song["plays"].idxmax()
         row = day_song.loc[idx]
-        return (str(row["trackName"]), str(row["artistName"]), int(row["plays"]))
+        dt = pd.Timestamp(row["date"])
+        date_str = f"{dt.strftime('%A')} {_ordinal(dt.day)} {dt.strftime('%B %Y')}"
+        return (
+            str(row["trackName"]),
+            str(row["artistName"]),
+            int(row["plays"]),
+            date_str,
+        )
 
     @staticmethod
     def _count_unique_albums(valid_plays: pd.DataFrame) -> int:

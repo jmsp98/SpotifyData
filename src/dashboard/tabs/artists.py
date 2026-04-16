@@ -162,14 +162,15 @@ class ArtistsTab:
     def _build_all_time_table(self) -> html.Div:
         """Build the all-time top 10 artists table.
 
-        Columns: Rank, Artist, Plays, Hours, Most Played Year.
+        Columns: Rank, Artist, Plays, Hours, Most Played Song, Most Played Year.
 
         :return: Styled table Div
         """
         agg = rank_top_artists(self._expanded, n=_TOP_N)
 
-        # Most played year per artist
         top_names = agg["artistName"].tolist()
+
+        # Most played year per artist
         year_df = self._artist_year[self._artist_year["artistName"].isin(top_names)]
         best_year = (
             year_df.sort_values("plays", ascending=False)
@@ -177,16 +178,37 @@ class ArtistsTab:
             .set_index("artistName")["year"]
         )
 
+        # Most played song per artist (all-time)
+        song_counts = (
+            self._expanded[self._expanded["artistName"].isin(top_names)]
+            .groupby(["artistName", "trackName"])
+            .size()
+            .reset_index(name="song_plays")
+        )
+        best_song = (
+            song_counts.sort_values("song_plays", ascending=False)
+            .drop_duplicates("artistName")
+            .set_index("artistName")["trackName"]
+        )
+
         rows = []
         for rank, (_, row) in enumerate(agg.iterrows(), 1):
             name = row["artistName"]
             plays = format_number(int(row["plays"]))
             hours = f"{row['mins'] / 60_000 / 60:.1f}h"
+            song = str(best_song.get(name, "—"))
             yr = str(best_year.get(name, "—"))
-            rows.append([str(rank), name, plays, hours, yr])
+            rows.append([str(rank), name, plays, hours, song, yr])
 
         return create_ranked_table(
-            headers=["#", "Artist", "Plays", "Hours", "Most Played Year"],
+            headers=[
+                "#",
+                "Artist",
+                "Plays",
+                "Hours",
+                "Most Played Song",
+                "Most Played Year",
+            ],
             rows_data=rows,
         )
 

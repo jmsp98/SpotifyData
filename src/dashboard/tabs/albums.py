@@ -58,22 +58,28 @@ class AlbumsTab:
         self._albums_year = data.get("plays_per_album_year", pd.DataFrame())
         self._valid_plays = data["valid_plays"]
 
-        # Pre-compute set of qualifying album names (5+ tracks)
-        self._qualified_albums: set[str] = set()
+        # Pre-compute set of qualifying album keys (albumName, artistName) with 5+ tracks
+        self._qualified_albums: set[tuple[str, str]] = set()
         if not self._albums_df.empty:
-            self._qualified_albums = set(self._albums_df["albumName"])
+            self._qualified_albums = set(
+                zip(self._albums_df["albumName"], self._albums_df["artistName"])
+            )
 
         # Canonical artist lookup from plays_per_album
-        self._album_artist: dict[str, str] = {}
+        self._album_artist: dict[tuple[str, str], str] = {}
         if not self._albums_df.empty:
             for _, row in self._albums_df.iterrows():
-                self._album_artist[row["albumName"]] = row["artistName"]
+                self._album_artist[(row["albumName"], row["artistName"])] = row[
+                    "artistName"
+                ]
 
         # Tracks count lookup
-        self._album_tracks: dict[str, int] = {}
+        self._album_tracks: dict[tuple[str, str], int] = {}
         if not self._albums_df.empty:
             for _, row in self._albums_df.iterrows():
-                self._album_tracks[row["albumName"]] = int(row.get("unique_tracks", 0))
+                self._album_tracks[(row["albumName"], row["artistName"])] = int(
+                    row.get("unique_tracks", 0)
+                )
 
         self._years: list[int] = []
         if not self._albums_year.empty:
@@ -200,7 +206,7 @@ class AlbumsTab:
     def _build_all_time_table(self) -> html.Div:
         """Build the all-time top 10 albums table.
 
-        Columns: Rank, Album, Artist, Plays, Hours, Tracks, Most Played Year.
+        Columns: Rank, Album, Artist, Plays, Hours, Tracks, Most Played Song, Most Played Year.
 
         :return: Styled table Div
         """
@@ -212,15 +218,34 @@ class AlbumsTab:
             min_tracks=_MIN_ALBUM_TRACKS,
         )
 
-        # Most played year per album
-        top_album_names = set(top["albumName"])
+        # Most played year per album (by albumName + artistName)
+        top_keys = set(zip(top["albumName"], top["artistName"]))
         year_filtered = self._albums_year[
-            self._albums_year["albumName"].isin(top_album_names)
+            self._albums_year.apply(
+                lambda r: (r["albumName"], r["artistName"]) in top_keys, axis=1
+            )
         ]
         best_year = (
             year_filtered.sort_values("plays", ascending=False)
-            .drop_duplicates("albumName")
-            .set_index("albumName")["year"]
+            .drop_duplicates(["albumName", "artistName"])
+            .set_index(["albumName", "artistName"])["year"]
+        )
+
+        # Most played song per album (all-time)
+        vp_filtered = self._valid_plays[
+            self._valid_plays.apply(
+                lambda r: (r["albumName"], r["artistName"]) in top_keys, axis=1
+            )
+        ]
+        song_counts = (
+            vp_filtered.groupby(["albumName", "artistName", "trackName"])
+            .size()
+            .reset_index(name="plays")
+        )
+        best_song = (
+            song_counts.sort_values("plays", ascending=False)
+            .drop_duplicates(["albumName", "artistName"])
+            .set_index(["albumName", "artistName"])["trackName"]
         )
 
         rows = []
@@ -230,8 +255,9 @@ class AlbumsTab:
             plays = format_number(int(row["play_count"]))
             hours = f"{row['time_played_mins'] / 60:.1f}h"
             tracks = str(int(row.get("unique_tracks", 0)))
-            yr = str(best_year.get(album, "—"))
-            rows.append([str(rank), album, artist, plays, hours, tracks, yr])
+            song = str(best_song.get((album, artist), "—"))
+            yr = str(best_year.get((album, artist), "—"))
+            rows.append([str(rank), album, artist, plays, hours, tracks, song, yr])
 
         return create_ranked_table(
             headers=[
@@ -241,6 +267,7 @@ class AlbumsTab:
                 "Plays",
                 "Hours",
                 "Tracks",
+                "Most Played Song",
                 "Most Played Year",
             ],
             rows_data=rows,
@@ -249,8 +276,7 @@ class AlbumsTab:
     def _build_year_table(self, year: int) -> html.Div:
         """Build the top 10 albums table for a single year.
 
-        Only albums with 5+ tracks globally are shown. Uses canonical
-        artist from plays_per_album.
+        Only albums with 5+ tracks (per-year) are shown.
         Columns: Rank, Album, Artist, Plays, Hours, Tracks, Most Played Day.
 
         :param year: The year to filter on
@@ -274,32 +300,53 @@ class AlbumsTab:
                 style={"marginBottom": "16px"},
             )
 
-        # Most played day per album this year
+        # Most played day per album this year (by albumName + artistName)
         vp = self._valid_plays[self._valid_plays["year"] == year].copy()
         vp["date"] = pd.to_datetime(vp["date"])
 
-        top_album_names = set(top["albumName"])
-        vp_filtered = vp[vp["albumName"].isin(top_album_names)]
+        top_keys = set(zip(top["albumName"], top["artistName"]))
+        vp_filtered = vp[
+            vp.apply(lambda r: (r["albumName"], r["artistName"]) in top_keys, axis=1)
+        ]
         day_counts = (
-            vp_filtered.groupby(["albumName", "date"]).size().reset_index(name="plays")
+            vp_filtered.groupby(["albumName", "artistName", "date"])
+            .size()
+            .reset_index(name="plays")
         )
         best_day = (
             day_counts.sort_values("plays", ascending=False)
-            .drop_duplicates("albumName")
-            .set_index("albumName")["date"]
+            .drop_duplicates(["albumName", "artistName"])
+            .set_index(["albumName", "artistName"])["date"]
+        )
+
+        # Most played song per album this year
+        song_counts = (
+            vp_filtered.groupby(["albumName", "artistName", "trackName"])
+            .size()
+            .reset_index(name="plays")
+        )
+        best_song = (
+            song_counts.sort_values("plays", ascending=False)
+            .drop_duplicates(["albumName", "artistName"])
+            .set_index(["albumName", "artistName"])["trackName"]
         )
 
         rows = []
         for rank, (_, row) in enumerate(top.iterrows(), 1):
             album = row["albumName"]
-            # Use canonical artist from plays_per_album
-            artist = self._album_artist.get(album, row.get("artistName", "—"))
+            artist = self._album_artist.get(
+                (album, row.get("artistName", "")),
+                row.get("artistName", "—"),
+            )
             plays = format_number(int(row["plays"]))
             hours = f"{row['time_played_mins'] / 60:.1f}h"
-            tracks = str(self._album_tracks.get(album, 0))
-            day_val = best_day.get(album)
+            tracks = str(self._album_tracks.get((album, artist), 0))
+            song = str(best_song.get((album, artist), "—"))
+            day_val = best_day.get((album, artist))
+            if day_val is None:
+                day_val = best_day.get((album, row.get("artistName", "")))
             day_str = day_val.strftime("%B %d") if pd.notna(day_val) else "—"
-            rows.append([str(rank), album, artist, plays, hours, tracks, day_str])
+            rows.append([str(rank), album, artist, plays, hours, tracks, song, day_str])
 
         return create_ranked_table(
             headers=[
@@ -309,6 +356,7 @@ class AlbumsTab:
                 "Plays",
                 "Hours",
                 "Tracks",
+                "Most Played Song",
                 "Most Played Day",
             ],
             rows_data=rows,
