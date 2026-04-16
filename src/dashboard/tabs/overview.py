@@ -599,17 +599,39 @@ class OverviewTab:
 
         reversed_names = list(reversed(top_names))
 
-        # Find the maximum rank needed (for songs above threshold)
-        max_rank = 0
-        other_data: dict[str, int] = {}  # artist -> total "Other" plays
-        for artist in top_names:
-            a_songs = artist_songs[artist_songs["artistName"] == artist]
-            above = a_songs[a_songs["plays"] > _OTHER_THRESHOLD]
-            if not above.empty:
-                max_rank = max(max_rank, above["rank"].max())
-            below = a_songs[a_songs["plays"] <= _OTHER_THRESHOLD]
-            if not below.empty:
-                other_data[artist] = int(below["plays"].sum())
+        # Pre-index artist songs by artist name for fast lookups
+        above_threshold = artist_songs[artist_songs["plays"] > _OTHER_THRESHOLD]
+        below_threshold = artist_songs[artist_songs["plays"] <= _OTHER_THRESHOLD]
+
+        # Build lookup: artist -> {rank -> row_dict}
+        artist_rank_lookup: dict[str, dict[int, dict]] = {}
+        for aname, rank_val, plays, track, orig in zip(
+            above_threshold["artistName"],
+            above_threshold["rank"].astype(int),
+            above_threshold["plays"].astype(int),
+            above_threshold["trackName"],
+            above_threshold["originalArtistName"],
+        ):
+            if aname not in artist_rank_lookup:
+                artist_rank_lookup[aname] = {}
+            artist_rank_lookup[aname][rank_val] = {
+                "plays": plays,
+                "trackName": track,
+                "originalArtistName": str(orig),
+            }
+
+        # Find the maximum rank needed
+        max_rank = (
+            int(above_threshold["rank"].max()) if not above_threshold.empty else 0
+        )
+
+        # Other data
+        other_data: dict[str, int] = {}
+        if not below_threshold.empty:
+            other_agg = below_threshold.groupby("artistName")["plays"].sum()
+            for aname in top_names:
+                if aname in other_agg.index:
+                    other_data[aname] = int(other_agg[aname])
 
         fig = go.Figure()
 
@@ -620,18 +642,12 @@ class OverviewTab:
             hover_texts = []
 
             for artist in reversed_names:
-                a_songs = artist_songs[
-                    (artist_songs["artistName"] == artist)
-                    & (artist_songs["rank"] == rank)
-                    & (artist_songs["plays"] > _OTHER_THRESHOLD)
-                ]
-                if not a_songs.empty:
-                    row = a_songs.iloc[0]
-                    x_values.append(int(row["plays"]))
+                rank_data = artist_rank_lookup.get(artist, {}).get(rank)
+                if rank_data:
+                    x_values.append(rank_data["plays"])
                     y_values.append(artist)
-                    orig_artist = str(row["originalArtistName"])
                     hover_texts.append(
-                        f"{row['trackName']} - {orig_artist}<br>{int(row['plays'])} plays"
+                        f"{rank_data['trackName']} - {rank_data['originalArtistName']}<br>{rank_data['plays']} plays"
                     )
                 else:
                     x_values.append(0)
@@ -746,17 +762,22 @@ class OverviewTab:
         reversed_keys = list(reversed(top_keys))
 
         fig = go.Figure()
+        # Pre-index year data by (artist, track, year) for O(1) lookups
+        year_lookup = dict(
+            zip(
+                zip(
+                    songs_year["artistName"],
+                    songs_year["trackName"],
+                    songs_year["year"],
+                ),
+                songs_year["plays"].astype(int),
+            )
+        )
+
         for year in years:
-            year_data = songs_year[songs_year["year"] == year]
             year_values = []
             for artist, track in reversed_keys:
-                match = year_data[
-                    (year_data["artistName"] == artist)
-                    & (year_data["trackName"] == track)
-                ]
-                year_values.append(
-                    int(match["plays"].iloc[0]) if not match.empty else 0
-                )
+                year_values.append(year_lookup.get((artist, track, year), 0))
 
             if sum(year_values) == 0:
                 continue
@@ -835,12 +856,12 @@ class OverviewTab:
 
         # Get per-album per-song play counts from valid_plays
         # Filter by (albumName, artistName) pairs to avoid cross-artist pooling
-        top_album_set = set(top_album_keys)
-        album_plays_subset = all_plays[
-            all_plays.apply(
-                lambda r: (r["albumName"], r["artistName"]) in top_album_set, axis=1
-            )
-        ]
+        top_album_keys_df = pd.DataFrame(
+            list(top_album_keys), columns=["albumName", "artistName"]
+        )
+        album_plays_subset = all_plays.merge(
+            top_album_keys_df, on=["albumName", "artistName"], how="inner"
+        )
         album_song_data = (
             album_plays_subset.groupby(["albumName", "artistName", "trackName"])
             .size()
@@ -857,20 +878,39 @@ class OverviewTab:
         reversed_labels = list(reversed(labels))
         reversed_keys = list(reversed(top_album_keys))
 
-        # Find the max rank needed (songs above threshold)
-        max_rank = 0
-        other_data: dict[tuple[str, str], int] = {}  # (album, artist) -> total "Other"
-        for album, artist in top_album_keys:
-            a_songs = album_song_data[
-                (album_song_data["albumName"] == album)
-                & (album_song_data["artistName"] == artist)
-            ]
-            above = a_songs[a_songs["plays"] > _OTHER_THRESHOLD]
-            if not above.empty:
-                max_rank = max(max_rank, above["rank"].max())
-            below = a_songs[a_songs["plays"] <= _OTHER_THRESHOLD]
-            if not below.empty:
-                other_data[(album, artist)] = int(below["plays"].sum())
+        # Pre-index album song data for fast lookups
+        above_threshold = album_song_data[album_song_data["plays"] > _OTHER_THRESHOLD]
+        below_threshold = album_song_data[album_song_data["plays"] <= _OTHER_THRESHOLD]
+
+        # Build lookup: (album, artist) -> {rank -> row_dict}
+        album_rank_lookup: dict[tuple, dict[int, dict]] = {}
+        for album_name, artist_name, rank_val, plays, track in zip(
+            above_threshold["albumName"],
+            above_threshold["artistName"],
+            above_threshold["rank"].astype(int),
+            above_threshold["plays"].astype(int),
+            above_threshold["trackName"],
+        ):
+            key = (album_name, artist_name)
+            if key not in album_rank_lookup:
+                album_rank_lookup[key] = {}
+            album_rank_lookup[key][rank_val] = {
+                "plays": plays,
+                "trackName": track,
+            }
+
+        max_rank = (
+            int(above_threshold["rank"].max()) if not above_threshold.empty else 0
+        )
+
+        other_data: dict[tuple[str, str], int] = {}
+        if not below_threshold.empty:
+            other_agg = below_threshold.groupby(["albumName", "artistName"])[
+                "plays"
+            ].sum()
+            for album, artist in top_album_keys:
+                if (album, artist) in other_agg.index:
+                    other_data[(album, artist)] = int(other_agg[(album, artist)])
 
         fig = go.Figure()
 
@@ -881,19 +921,13 @@ class OverviewTab:
             hover_texts = []
 
             for i, (album, artist) in enumerate(reversed_keys):
-                a_songs = album_song_data[
-                    (album_song_data["albumName"] == album)
-                    & (album_song_data["artistName"] == artist)
-                    & (album_song_data["rank"] == rank)
-                    & (album_song_data["plays"] > _OTHER_THRESHOLD)
-                ]
-                if not a_songs.empty:
-                    row = a_songs.iloc[0]
-                    x_values.append(int(row["plays"]))
+                rank_data = album_rank_lookup.get((album, artist), {}).get(rank)
+                if rank_data:
+                    x_values.append(rank_data["plays"])
                     y_values.append(reversed_labels[i])
                     hover_texts.append(
-                        f"{row['trackName']} - {artist}<br>"
-                        f"{int(row['plays'])} plays"
+                        f"{rank_data['trackName']} - {artist}<br>"
+                        f"{rank_data['plays']} plays"
                     )
                 else:
                     x_values.append(0)

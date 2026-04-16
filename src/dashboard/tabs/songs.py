@@ -164,12 +164,10 @@ class SongsTab:
 
         # Most played year per song
         year_df = self._plays_per_year.copy()
-        top_keys = set(zip(top["artistName"], top["trackName"]))
-        year_filtered = year_df[
-            year_df.apply(
-                lambda r: (r["artistName"], r["trackName"]) in top_keys, axis=1
-            )
-        ]
+        top_keys_df = top[["artistName", "trackName"]].drop_duplicates()
+        year_filtered = year_df.merge(
+            top_keys_df, on=["artistName", "trackName"], how="inner"
+        )
         best_year_df = year_filtered.sort_values(
             "plays", ascending=False
         ).drop_duplicates(["artistName", "trackName"])
@@ -179,9 +177,7 @@ class SongsTab:
         # Most played day per song (all-time)
         vp = self._valid_plays.copy()
         vp["date"] = pd.to_datetime(vp["date"])
-        vp_filtered = vp[
-            vp.apply(lambda r: (r["artistName"], r["trackName"]) in top_keys, axis=1)
-        ]
+        vp_filtered = vp.merge(top_keys_df, on=["artistName", "trackName"], how="inner")
         day_counts = (
             vp_filtered.groupby(["artistName", "trackName", "date"])
             .size()
@@ -235,10 +231,8 @@ class SongsTab:
         vp = self._valid_plays[self._valid_plays["year"] == year].copy()
         vp["date"] = pd.to_datetime(vp["date"])
 
-        top_keys = set(zip(year_songs["artistName"], year_songs["trackName"]))
-        vp_filtered = vp[
-            vp.apply(lambda r: (r["artistName"], r["trackName"]) in top_keys, axis=1)
-        ]
+        top_keys_df = year_songs[["artistName", "trackName"]].drop_duplicates()
+        vp_filtered = vp.merge(top_keys_df, on=["artistName", "trackName"], how="inner")
 
         # Hours per song
         song_hours = (
