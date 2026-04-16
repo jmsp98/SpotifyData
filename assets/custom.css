@@ -194,3 +194,9 @@
 ::-webkit-scrollbar-thumb:hover {
     background: #555555;
 }
+
+/* ── Landing page tile hover ───────────────────────────────────────────────*/
+.landing-tile:hover {
+    border-color: #1DB954 !important;
+    transform: translateY(-2px);
+}

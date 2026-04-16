@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 # ── Navigation items ─────────────────────────────────────────────────────────
 NAV_ITEMS = [
+    {"id": "home", "label": "Home", "icon": "bi bi-spotify"},
     {"id": "overview", "label": "Overview", "icon": "bi bi-house-fill"},
     {"id": "wrapped", "label": "Wrapped", "icon": "bi bi-gift-fill"},
     {"id": "artists", "label": "Artists", "icon": "bi bi-person-fill"},
@@ -96,14 +97,14 @@ class DashboardApp:
             tab_panels.append(
                 html.Div(
                     id=f"tab-panel-{tab_id}",
-                    style={"display": "block" if tab_id == "overview" else "none"},
+                    style={"display": "block" if tab_id == "home" else "none"},
                 )
             )
 
         self._app.layout = html.Div(
             [
                 dcc.Store(id="sidebar-collapsed", data=False),
-                dcc.Store(id="active-tab", data="overview"),
+                dcc.Store(id="active-tab", data="home"),
                 # Track which tabs have been rendered to avoid re-building
                 dcc.Store(id="rendered-tabs", data=[]),
                 dcc.Location(id="url", refresh=False),
@@ -238,6 +239,8 @@ class DashboardApp:
         # Lookup search). This must happen at init so Dash knows the IDs.
         for tab in self._tabs.values():
             tab.register_callbacks(self._app)
+
+        self._register_landing_tiles()
 
     def _register_sidebar_toggle(self) -> None:
         """Register sidebar collapse / expand callback."""
@@ -384,10 +387,164 @@ class DashboardApp:
             logger.info("Lazy-rendering tab: %s", active_tab)
             outputs = [dash.no_update] * len(tab_ids)
             idx = tab_ids.index(active_tab)
-            outputs[idx] = self._tabs[active_tab].get_layout()
+            if active_tab == "home":
+                outputs[idx] = self._build_landing_page()
+            else:
+                outputs[idx] = self._tabs[active_tab].get_layout()
             rendered.append(active_tab)
 
             return outputs + [rendered]
+
+    def _register_landing_tiles(self) -> None:
+        """Register landing page tile clicks to navigate to the target tab."""
+        tile_items = [item for item in NAV_ITEMS if item["id"] != "home"]
+
+        @self._app.callback(
+            Output("active-tab", "data", allow_duplicate=True),
+            [Input(f"landing-tile-{item['id']}", "n_clicks") for item in tile_items],
+            prevent_initial_call=True,
+        )
+        def tile_navigate(*n_clicks_list):
+            ctx = dash.callback_context
+            if not ctx.triggered:
+                raise dash.exceptions.PreventUpdate
+            triggered_id = ctx.triggered[0]["prop_id"].split(".")[0]
+            tab_id = triggered_id.replace("landing-tile-", "")
+            return tab_id
+
+    # ── Landing page ───────────────────────────────────────────────────────
+
+    def _build_landing_page(self) -> html.Div:
+        """Build the minimalistic landing page with hero section and nav tiles.
+
+        :return: Landing page Div component
+        """
+        # Quick-nav tile data (exclude home)
+        tiles = [item for item in NAV_ITEMS if item["id"] != "home"]
+
+        tile_elements = []
+        for tile in tiles:
+            tile_elements.append(
+                html.Div(
+                    [
+                        html.I(
+                            className=tile["icon"],
+                            style={
+                                "fontSize": "24px",
+                                "color": GREEN,
+                                "marginBottom": "8px",
+                            },
+                        ),
+                        html.Span(
+                            tile["label"],
+                            style={
+                                "fontSize": "13px",
+                                "fontWeight": "600",
+                                "color": WHITE,
+                            },
+                        ),
+                    ],
+                    id=f"landing-tile-{tile['id']}",
+                    n_clicks=0,
+                    style={
+                        "display": "flex",
+                        "flexDirection": "column",
+                        "alignItems": "center",
+                        "justifyContent": "center",
+                        "width": "110px",
+                        "height": "90px",
+                        "backgroundColor": CARD_BG,
+                        "border": f"1px solid {CARD_BORDER}",
+                        "borderRadius": "10px",
+                        "cursor": "pointer",
+                        "transition": "border-color 0.2s, transform 0.2s",
+                    },
+                    className="landing-tile",
+                )
+            )
+
+        return html.Div(
+            [
+                # Glow effect
+                html.Div(
+                    style={
+                        "position": "absolute",
+                        "top": "15%",
+                        "left": "50%",
+                        "transform": "translateX(-50%)",
+                        "width": "500px",
+                        "height": "500px",
+                        "borderRadius": "50%",
+                        "background": f"radial-gradient(circle, {GREEN}15 0%, transparent 70%)",
+                        "pointerEvents": "none",
+                        "zIndex": "0",
+                    }
+                ),
+                # Hero content
+                html.Div(
+                    [
+                        html.H1(
+                            [
+                                "Your music. Your ",
+                                html.Span("data", style={"color": GREEN}),
+                                ". Your story.",
+                            ],
+                            style={
+                                "fontSize": "clamp(32px, 5vw, 56px)",
+                                "fontWeight": "800",
+                                "color": WHITE,
+                                "lineHeight": "1.15",
+                                "marginBottom": "16px",
+                                "letterSpacing": "-0.02em",
+                            },
+                        ),
+                        html.P(
+                            "Explore a decade of listening history — every artist, song, and album.",
+                            style={
+                                "fontSize": "clamp(15px, 2vw, 19px)",
+                                "color": TEXT_SECONDARY,
+                                "marginBottom": "48px",
+                                "maxWidth": "520px",
+                            },
+                        ),
+                        # Nav tiles
+                        html.Div(
+                            tile_elements,
+                            style={
+                                "display": "flex",
+                                "flexWrap": "wrap",
+                                "gap": "12px",
+                                "justifyContent": "center",
+                            },
+                        ),
+                        # Footer
+                        html.P(
+                            "Built with data from Spotify Extended Streaming History.",
+                            style={
+                                "fontSize": "12px",
+                                "color": CARD_BORDER,
+                                "marginTop": "64px",
+                            },
+                        ),
+                    ],
+                    style={
+                        "position": "relative",
+                        "zIndex": "1",
+                        "textAlign": "center",
+                        "maxWidth": "720px",
+                    },
+                ),
+            ],
+            style={
+                "position": "relative",
+                "display": "flex",
+                "flexDirection": "column",
+                "alignItems": "center",
+                "justifyContent": "center",
+                "minHeight": "calc(100vh - 48px)",
+                "overflow": "hidden",
+            },
+        )
 
     # ── Public API ───────────────────────────────────────────────────────
 
