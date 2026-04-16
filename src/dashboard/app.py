@@ -94,8 +94,11 @@ class DashboardApp:
         """
         tab_panels = []
         for tab_id in [item["id"] for item in NAV_ITEMS]:
+            # Pre-render home tab so it's visible immediately on load
+            children = self._build_landing_page() if tab_id == "home" else None
             tab_panels.append(
                 html.Div(
+                    children,
                     id=f"tab-panel-{tab_id}",
                     style={"display": "block" if tab_id == "home" else "none"},
                 )
@@ -105,8 +108,8 @@ class DashboardApp:
             [
                 dcc.Store(id="sidebar-collapsed", data=False),
                 dcc.Store(id="active-tab", data="home"),
-                # Track which tabs have been rendered to avoid re-building
-                dcc.Store(id="rendered-tabs", data=[]),
+                # Home is already rendered
+                dcc.Store(id="rendered-tabs", data=["home"]),
                 dcc.Location(id="url", refresh=False),
                 html.Div(
                     [
