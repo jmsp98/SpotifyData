@@ -6,11 +6,9 @@ DARK_SURFACE = "#212121"
 CARD_BG = "#282828"
 CARD_BORDER = "#333333"
 GREEN = "#1DB954"
-GREEN_LIGHT = "#1ED760"
 PURPLE = "#B026FF"
 WHITE = "#FFFFFF"
 TEXT_SECONDARY = "#B3B3B3"
-TEXT_MUTED = "#727272"
 
 # ── Multi-series chart colours ───────────────────────────────────────────────
 # 20 colours ordered for maximum contrast on a dark background.

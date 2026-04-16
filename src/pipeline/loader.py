@@ -14,7 +14,6 @@ DEFAULT_CONFIG = {
     "adjust_timezone": False,
     "include_featured_artists": False,
     "include_remix_artists": False,
-    "calculate_remix_data": False,
 }
 
 

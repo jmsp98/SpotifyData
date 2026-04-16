@@ -164,89 +164,6 @@ def create_section_header(title: str) -> html.H4:
     )
 
 
-def create_chart_container(
-    chart_id: str, title: Optional[str] = None, height: str = "400px"
-) -> html.Div:
-    """Create a styled container for a Plotly chart.
-
-    :param chart_id: Dash component ID for the Graph
-    :param title: Optional title above the chart
-    :param height: CSS height string
-    :return: Styled Div wrapping a dcc.Graph
-    """
-    from dash import dcc
-
-    children = []
-    if title:
-        children.append(
-            html.H5(
-                title,
-                style={
-                    "color": WHITE,
-                    "margin": "0 0 8px 0",
-                    "fontSize": "14px",
-                    "fontWeight": "600",
-                },
-            )
-        )
-
-    children.append(
-        dcc.Graph(
-            id=chart_id,
-            config={"displayModeBar": False},
-            style={"height": height},
-        )
-    )
-
-    return html.Div(
-        children,
-        style={
-            "backgroundColor": CARD_BG,
-            "borderRadius": "8px",
-            "padding": "16px",
-            "border": f"1px solid {CARD_BORDER}",
-            "marginBottom": "16px",
-        },
-    )
-
-
-def create_dropdown(
-    dropdown_id: str,
-    options: list[dict],
-    value: object = None,
-    placeholder: str = "Select...",
-    multi: bool = False,
-    searchable: bool = True,
-) -> html.Div:
-    """Create a styled dropdown component.
-
-    :param dropdown_id: Dash component ID
-    :param options: List of dicts with 'label' and 'value' keys
-    :param value: Default selected value(s)
-    :param placeholder: Placeholder text when nothing is selected
-    :param multi: Allow multiple selections
-    :param searchable: Allow text search within options
-    :return: Styled Div containing a dcc.Dropdown
-    """
-    from dash import dcc
-
-    return html.Div(
-        dcc.Dropdown(
-            id=dropdown_id,
-            options=options,
-            value=value,
-            placeholder=placeholder,
-            multi=multi,
-            searchable=searchable,
-            style={
-                "backgroundColor": CARD_BG,
-                "color": WHITE,
-            },
-        ),
-        style={"marginBottom": "16px"},
-    )
-
-
 def format_hours(total_hours: float) -> str:
     """Format a float of hours into a human-readable string.
 
@@ -386,38 +303,6 @@ def generate_bar_colours(n: int) -> list[str]:
     :return: List of hex colour strings
     """
     return [CHART_COLOURS[i % len(CHART_COLOURS)] for i in range(n)]
-
-
-def generate_gradient_colours(
-    base_hex: str, n: int, lightness_range: tuple[float, float] = (0.3, 0.9)
-) -> list[str]:
-    """Generate a gradient of shades from a single base colour.
-
-    Useful for single-category bar charts where items should be visually
-    distinct but thematically unified.
-
-    :param base_hex: Base colour hex string (e.g. "#1DB954")
-    :param n: Number of shades to generate
-    :param lightness_range: (min, max) lightness factors (0-1)
-    :return: List of hex colour strings
-    """
-    import colorsys
-
-    # Parse hex
-    base_hex = base_hex.lstrip("#")
-    r, g, b = int(base_hex[:2], 16), int(base_hex[2:4], 16), int(base_hex[4:6], 16)
-    h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
-
-    min_l, max_l = lightness_range
-    colours = []
-    for i in range(n):
-        factor = min_l + (max_l - min_l) * i / max(n - 1, 1)
-        new_v = min(1.0, v * factor / 0.6)  # scale relative to base brightness
-        new_s = min(1.0, s * (1.0 - 0.3 * (factor - 0.6)))  # desaturate lighter
-        r2, g2, b2 = colorsys.hsv_to_rgb(h, max(0, new_s), new_v)
-        colours.append(f"#{int(r2 * 255):02x}{int(g2 * 255):02x}{int(b2 * 255):02x}")
-
-    return colours
 
 
 # ── Shared ranking helpers ───────────────────────────────────────────────────

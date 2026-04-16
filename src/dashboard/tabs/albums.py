@@ -7,7 +7,7 @@ have 5+ unique tracks globally. Single canonical artist from plays_per_album.
 
 import pandas as pd
 from dash import html, callback_context
-from dash.dependencies import Input, Output, State
+from dash.dependencies import Input, Output
 from dash.exceptions import PreventUpdate
 
 from src.dashboard.theme import GREEN, WHITE, TEXT_SECONDARY, CARD_BG, CARD_BORDER
