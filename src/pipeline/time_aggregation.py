@@ -17,14 +17,12 @@ class TimeAggregator:
       - _listeningpattern_daily: DataFrame with daily listening totals
     """
 
-    def __init__(self, df: pd.DataFrame, config: dict = None) -> None:
+    def __init__(self, df: pd.DataFrame) -> None:
         """Initialise time aggregator with listening data.
 
         :param df: DataFrame with timestamp, msPlayed, and country columns
-        :param config: Configuration dictionary with optional adjust_timezone flag
         """
         self.df = df.copy()
-        self._config = config or {}
 
         # Single output aggregation
         self._listeningpattern_hourly = None
@@ -82,16 +80,11 @@ class TimeAggregator:
         :param df: DataFrame with timestamp and country columns
         :return: DataFrame with local_timestamp column
         """
-        adjust_timezone = self._config.get("adjust_timezone", False)
-
         ts_utc = df["timestamp"].dt.tz_localize("UTC")
 
-        if adjust_timezone:
-            df["country_tz"] = df["country"].map(self._get_main_timezone_for_country)
-            local_times = self._convert_to_local_times(ts_utc, df["country_tz"])
-            df["local_timestamp"] = pd.Series(local_times, index=df.index)
-        else:
-            df["local_timestamp"] = ts_utc
+        df["country_tz"] = df["country"].map(self._get_main_timezone_for_country)
+        local_times = self._convert_to_local_times(ts_utc, df["country_tz"])
+        df["local_timestamp"] = pd.Series(local_times, index=df.index)
 
         return df
 
@@ -345,16 +338,11 @@ class TimeAggregator:
         :param df: DataFrame with timestamp and country columns
         :return: DataFrame with local_timestamp column (timezone-naive)
         """
-        adjust_timezone = self._config.get("adjust_timezone", False)
-
         ts_utc = df["timestamp"].dt.tz_localize("UTC")
 
-        if adjust_timezone:
-            df["country_tz"] = df["country"].map(self._get_main_timezone_for_country)
-            local_times = self._convert_to_naive_local_times(ts_utc, df["country_tz"])
-            df["local_timestamp"] = pd.DatetimeIndex(local_times)
-        else:
-            df["local_timestamp"] = ts_utc.tz_localize(None)
+        df["country_tz"] = df["country"].map(self._get_main_timezone_for_country)
+        local_times = self._convert_to_naive_local_times(ts_utc, df["country_tz"])
+        df["local_timestamp"] = pd.DatetimeIndex(local_times)
 
         return df
 

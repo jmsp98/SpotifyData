@@ -8,22 +8,18 @@ class Aggregator:
 
     Usage::
 
-        agg = Aggregator(df, df_filtered, config).compute_all()
+        agg = Aggregator(df, df_filtered).compute_all()
         agg.plays_per_song_df  # access results via properties
     """
 
-    def __init__(
-        self, all_plays: pd.DataFrame, valid_plays: pd.DataFrame, config: dict = None
-    ) -> None:
+    def __init__(self, all_plays: pd.DataFrame, valid_plays: pd.DataFrame) -> None:
         """Initialise aggregator with full and filtered datasets.
 
         :param all_plays: Full DataFrame with all plays for summary statistics
         :param valid_plays: DataFrame with valid plays (≥MIN_PLAY_MS) for detailed aggregations
-        :param config: Configuration dictionary with toggle options
         """
         self._all_plays = all_plays
         self._valid_plays = valid_plays
-        self._config = config or {}
 
         self._play_summary = None
         self._plays_per_song = None
@@ -185,15 +181,8 @@ class Aggregator:
         df = df.copy()
         df["artist_role"] = "main"
 
-        include_featured = self._config.get("include_featured_artists", False)
-        df_expanded = self._expand_for_featured_artists(df) if include_featured else df
-
-        include_remix = self._config.get("include_remix_artists", False)
-        df_expanded = (
-            self._expand_for_remix_artists(df_expanded)
-            if include_remix
-            else df_expanded
-        )
+        df_expanded = self._expand_for_featured_artists(df)
+        df_expanded = self._expand_for_remix_artists(df_expanded)
 
         return df_expanded
 

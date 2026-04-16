@@ -24,26 +24,23 @@ class RunPipeline:
     """Pipeline runner that loads, preprocesses, and aggregates listening data."""
 
     def __init__(self) -> None:
-        self._all_plays: Optional[pd.DataFrame] = None
-        self._valid_plays: Optional[pd.DataFrame] = None
-        self._config: Optional[dict] = None
+        self._all_plays: pd.DataFrame | None = None
+        self._valid_plays: pd.DataFrame | None = None
 
     def load(self) -> pd.DataFrame:
-        """Load streaming history data and configuration.
+        """Load streaming history data.
 
         :return: All plays DataFrame (including sub-threshold)
         """
         logger.info("Loading streaming history")
         loader = Loader()
-        loader.load_config()
         loader.load()
 
-        preprocessor = DataPreprocessor(config=loader.config)
+        preprocessor = DataPreprocessor()
         preprocessor.process(loader.raw_dataframe)
 
         self._all_plays = preprocessor.all_plays
         self._valid_plays = preprocessor.valid_plays
-        self._config = loader.config
 
         return self._all_plays
 
@@ -55,9 +52,7 @@ class RunPipeline:
     def _compute_play_aggregations(self) -> None:
         """Compute play counts and statistics aggregations."""
         logger.info("Running aggregations")
-        aggregator = Aggregator(
-            self._all_plays, self._valid_plays, self._config
-        ).compute_all()
+        aggregator = Aggregator(self._all_plays, self._valid_plays).compute_all()
 
         self._aggregator = aggregator
         self._play_summary = aggregator.play_summary_df
@@ -75,7 +70,7 @@ class RunPipeline:
     def _compute_time_aggregations(self) -> None:
         """Compute hourly and daily listening time distributions."""
         logger.info("Computing listening distribution")
-        time_agg = TimeAggregator(self._all_plays, config=self._config)
+        time_agg = TimeAggregator(self._all_plays)
         time_agg.compute_listeningpattern_hourly()
         time_agg.compute_listeningpattern_daily()
 

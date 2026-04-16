@@ -1,6 +1,5 @@
 # src/preprocessor.py
 import logging
-import numpy as np
 import pandas as pd
 from src.pipeline.constants import MIN_PLAY_MS, MAX_PLAY_MS
 from src.pipeline.column_map import COLUMN_MAP
@@ -13,10 +12,6 @@ from src.pipeline.text_utils import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Plays longer than this multiple of the song's typical length are split
-# into separate listen events.
-LONG_PLAY_MULTIPLIER = 3.0
 
 
 class DataPreprocessor:
@@ -31,12 +26,8 @@ class DataPreprocessor:
       - _normalisation_changes: List of track names that were normalised
     """
 
-    def __init__(self, config: dict = None) -> None:
-        """Initialise preprocessor with configuration.
-
-        :param config: Configuration dictionary with toggle options
-        """
-        self._config = config or {}
+    def __init__(self) -> None:
+        """Initialise preprocessor."""
         self._all_plays = None
         self._valid_plays = None
         self._normalisation_changes = None
@@ -54,7 +45,6 @@ class DataPreprocessor:
         df = self._add_remix_artist(df)
 
         df = self._fix_invalid_durations(df)
-        df = self._split_long_duration_plays(df)
 
         df = self._normalise_timezone(df)
         df = self._add_date_columns(df)
@@ -221,117 +211,6 @@ class DataPreprocessor:
         clipped_values = df.loc[still_invalid_mask, "msPlayed"].clip(upper=5 * 60000)
         df.loc[still_invalid_mask, "msPlayed"] = clipped_values
         return df
-
-    def _split_long_duration_plays(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Split plays whose duration exceeds the song's typical length.
-
-        For each (artist, track) pair, the typical length is estimated as the
-        median ``msPlayed`` of valid plays (≥ MIN_PLAY_MS).  Any play longer
-        than ``LONG_PLAY_MULTIPLIER × typical_length`` is replaced by N
-        separate rows, each with the typical length (the last row carries the
-        remainder).
-
-        :param df: DataFrame with msPlayed, artistName, trackName, and timestamp columns
-        :return: DataFrame with long plays split into multiple rows
-        """
-        typical_lengths = self._calculate_typical_song_lengths(df)
-        df = df.merge(typical_lengths, on=["artistName", "trackName"], how="left")
-
-        threshold_ms = df["_typical_ms"] * LONG_PLAY_MULTIPLIER
-        long_mask = (
-            df["_typical_ms"].notna()
-            & (df["_typical_ms"] > 0)
-            & (df["msPlayed"] > threshold_ms)
-        )
-
-        if long_mask.sum() == 0:
-            df = df.drop(columns=["_typical_ms"])
-            return df
-
-        logger.info(
-            "Splitting %d plays that exceed %.0fx typical song length",
-            long_mask.sum(),
-            LONG_PLAY_MULTIPLIER,
-        )
-
-        normal_rows = df[~long_mask].copy()
-        long_rows = df[long_mask].copy()
-
-        split_rows = self._expand_long_plays(long_rows)
-
-        result = pd.concat([normal_rows, split_rows], ignore_index=True)
-        result = result.drop(columns=["_typical_ms"])
-        result = result.sort_values("timestamp").reset_index(drop=True)
-        return result
-
-    def _calculate_typical_song_lengths(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Calculate the median play duration for each song.
-
-        Only considers plays at or above ``MIN_PLAY_MS`` to avoid counting
-        skips in the typical-length estimate.
-
-        :param df: DataFrame with artistName, trackName, msPlayed columns
-        :return: DataFrame with artistName, trackName, _typical_ms columns
-        """
-        valid = df[df["msPlayed"] >= MIN_PLAY_MS]
-        typical = (
-            valid.groupby(["artistName", "trackName"])["msPlayed"]
-            .median()
-            .reset_index()
-            .rename(columns={"msPlayed": "_typical_ms"})
-        )
-        return typical
-
-    def _expand_long_plays(self, long_rows: pd.DataFrame) -> pd.DataFrame:
-        """Expand each long play into multiple rows of typical length.
-
-        Uses vectorized operations instead of row-by-row iteration.
-
-        :param long_rows: DataFrame subset where msPlayed > threshold
-        :return: DataFrame with expanded rows
-        """
-        if long_rows.empty:
-            return pd.DataFrame(columns=long_rows.columns)
-
-        typical_ms = long_rows["_typical_ms"].values
-        total_ms = long_rows["msPlayed"].values
-        n_full = (total_ms // typical_ms).astype(int)
-        remainder_ms = total_ms % typical_ms
-        has_remainder = remainder_ms >= MIN_PLAY_MS
-
-        # Total rows needed per original row
-        row_counts = n_full + has_remainder.astype(int)
-        total_new_rows = int(row_counts.sum())
-
-        if total_new_rows == 0:
-            return pd.DataFrame(columns=long_rows.columns)
-
-        # Repeat original rows
-        repeat_idx = np.repeat(np.arange(len(long_rows)), row_counts)
-        expanded = long_rows.iloc[repeat_idx].copy()
-        expanded = expanded.reset_index(drop=True)
-
-        # Build within-row sequence number for each expanded row
-        seq = np.concatenate([np.arange(c) for c in row_counts])
-
-        # For each expanded row, determine if it's a "full" segment or the remainder
-        full_counts = np.repeat(n_full, row_counts)
-        is_remainder = seq >= full_counts
-
-        # Set msPlayed: full segments get typical_ms, remainder gets remainder_ms
-        typical_repeated = np.repeat(typical_ms, row_counts)
-        remainder_repeated = np.repeat(remainder_ms, row_counts)
-        expanded["msPlayed"] = np.where(
-            is_remainder, remainder_repeated, typical_repeated
-        )
-
-        # Offset timestamps
-        offset_ms = seq * typical_repeated
-        expanded["timestamp"] = expanded["timestamp"] + pd.to_timedelta(
-            offset_ms, unit="ms"
-        )
-
-        return expanded
 
     def _normalise_timezone(self, df: pd.DataFrame) -> pd.DataFrame:
         """Convert timestamps to UTC and remove timezone info for grouping.

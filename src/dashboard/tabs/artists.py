@@ -217,24 +217,9 @@ class ArtistsTab:
             if song_name != "—":
                 main_art = best_song_main_artist.get(name)
                 if main_art:
-                    song_name = f"{song_name} — {main_art} — {song_pl} plays"
-                else:
-                    song_name = f"{song_name} — {song_pl} plays"
+                    song_name = f"{song_name} — {main_art}"
             yr_val = best_year.get(name)
-            yr_plays = (
-                int(
-                    year_df[
-                        (year_df["artistName"] == name) & (year_df["year"] == yr_val)
-                    ]["plays"].sum()
-                )
-                if yr_val is not None
-                else 0
-            )
-            yr_str = (
-                f"{int(yr_val)} — {format_number(yr_plays)} plays"
-                if yr_val is not None
-                else "—"
-            )
+            yr_str = str(int(yr_val)) if yr_val is not None else "—"
             rows.append([str(rank), name, plays, hours, song_name, yr_str])
 
         return create_ranked_table(
@@ -313,24 +298,9 @@ class ArtistsTab:
             if song_name != "—":
                 main_art = best_song_main_artist.get(name)
                 if main_art:
-                    song_name = f"{song_name} — {main_art} — {song_pl} plays"
-                else:
-                    song_name = f"{song_name} — {song_pl} plays"
+                    song_name = f"{song_name} — {main_art}"
             day_val = best_day.get(name)
-            day_plays = (
-                int(
-                    day_df[
-                        (day_df["artistName"] == name) & (day_df["date"] == day_val)
-                    ]["plays"].sum()
-                )
-                if day_val is not None and pd.notna(day_val)
-                else 0
-            )
-            day_str = (
-                f"{day_val.strftime('%B %d')} — {format_number(day_plays)} plays"
-                if pd.notna(day_val)
-                else "—"
-            )
+            day_str = day_val.strftime("%B %d") if pd.notna(day_val) else "—"
             rows.append([str(rank), name, plays, hours, song_name, day_str])
 
         return create_ranked_table(

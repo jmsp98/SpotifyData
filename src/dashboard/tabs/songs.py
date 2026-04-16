@@ -200,16 +200,11 @@ class SongsTab:
             plays = format_number(int(row["plays"]))
             day_val = best_day.get((artist, track))
             if day_val is not None and pd.notna(day_val):
-                dp = int(best_day_plays.get((artist, track), 0))
-                day_str = f"{day_val.strftime('%B %d, %Y')} — {dp} plays"
+                day_str = day_val.strftime("%B %d, %Y")
             else:
                 day_str = "—"
             yr_val = best_year.get((artist, track))
-            if yr_val is not None:
-                yp = int(best_year_plays.get((artist, track), 0))
-                yr_str = f"{int(yr_val)} — {format_number(yp)} plays"
-            else:
-                yr_str = "—"
+            yr_str = str(int(yr_val)) if yr_val is not None else "—"
             rows.append([str(rank), track, artist, plays, day_str, yr_str])
 
         return create_ranked_table(

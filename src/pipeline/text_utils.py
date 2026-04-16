@@ -214,11 +214,20 @@ def _convert_brackets_to_parens(text: str) -> str:
 def _convert_dash_segments_to_parens(text: str) -> str:
     """Convert dash-separated trailing segments to parentheses.
 
+    If the segment after the dash is already parenthesized, keep it as-is
+    to avoid double parentheses.
+
     :param text: Text with potential dash-separated segments
     :return: Text with dash segments converted to parentheses
     """
-    converted = re.sub(r" - (.+)$", r" (\1)", text)
-    return converted
+    match = re.search(r" - (.+)$", text)
+    if not match:
+        return text
+    segment = match.group(1)
+    # Already wrapped in parens — just remove the dash
+    if segment.startswith("(") and segment.endswith(")"):
+        return text[: match.start()] + " " + segment
+    return text[: match.start()] + f" ({segment})"
 
 
 def extract_featured_artist(track_name: str) -> str:

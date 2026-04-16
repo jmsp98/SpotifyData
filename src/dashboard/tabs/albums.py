@@ -256,15 +256,8 @@ class AlbumsTab:
             hours = f"{row['time_played_mins'] / 60:.1f}h"
             tracks = str(int(row.get("unique_tracks", 0)))
             song_name = str(best_song.get((album, artist), "—"))
-            if song_name != "—":
-                sp = int(best_song_plays.get((album, artist), 0))
-                song_name = f"{song_name} — {sp} plays"
             yr_val = best_year.get((album, artist))
-            if yr_val is not None:
-                yp = int(best_year_plays.get((album, artist), 0))
-                yr_str = f"{int(yr_val)} — {format_number(yp)} plays"
-            else:
-                yr_str = "—"
+            yr_str = str(int(yr_val)) if yr_val is not None else "—"
             rows.append(
                 [str(rank), album, artist, plays, hours, tracks, song_name, yr_str]
             )
@@ -352,17 +345,14 @@ class AlbumsTab:
             hours = f"{row['time_played_mins'] / 60:.1f}h"
             tracks = str(self._album_tracks.get((album, artist), 0))
             song_name = str(best_song.get((album, artist), "—"))
-            if song_name != "—":
-                sp = int(best_song_plays.get((album, artist), 0))
-                song_name = f"{song_name} — {sp} plays"
             day_val = best_day.get((album, artist))
             if day_val is None:
                 day_val = best_day.get((album, row.get("artistName", "")))
-            if day_val is not None and pd.notna(day_val):
-                dp = int(best_day_plays.get((album, artist), 0))
-                day_str = f"{day_val.strftime('%B %d')} — {dp} plays"
-            else:
-                day_str = "—"
+            day_str = (
+                day_val.strftime("%B %d")
+                if day_val is not None and pd.notna(day_val)
+                else "—"
+            )
             rows.append(
                 [str(rank), album, artist, plays, hours, tracks, song_name, day_str]
             )
