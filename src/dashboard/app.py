@@ -25,7 +25,7 @@ from src.dashboard.theme import (
     WHITE,
 )
 from src.dashboard.tabs.overview import OverviewTab
-from src.dashboard.tabs.wrapped import WrappedTab
+from src.dashboard.tabs.wrapped import UnwrappedTab
 from src.dashboard.tabs.artists import ArtistsTab
 from src.dashboard.tabs.songs import SongsTab
 from src.dashboard.tabs.albums import AlbumsTab
@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 NAV_ITEMS = [
     {"id": "home", "label": "Home", "icon": "bi bi-spotify"},
     {"id": "overview", "label": "Overview", "icon": "bi bi-house-fill"},
-    {"id": "wrapped", "label": "Wrapped", "icon": "bi bi-gift-fill"},
+    {"id": "wrapped", "label": "Unwrapped", "icon": "bi bi-gift-fill"},
     {"id": "artists", "label": "Artists", "icon": "bi bi-person-fill"},
     {"id": "songs", "label": "Songs", "icon": "bi bi-music-note-beamed"},
     {"id": "albums", "label": "Albums", "icon": "bi bi-disc-fill"},
@@ -46,7 +46,7 @@ NAV_ITEMS = [
 
 
 class DashboardApp:
-    """Spotify Listening History Dashboard.
+    """Spotify Unwrapped Dashboard.
 
     Composes a Dash application with a collapsible sidebar and six content
     tabs.  Tab layouts are built lazily on first visit to minimise startup
@@ -69,12 +69,12 @@ class DashboardApp:
             ],
             suppress_callback_exceptions=True,
         )
-        self._app.title = "Spotify Dashboard"
+        self._app.title = "Spotify Unwrapped"
 
         # Instantiate tab objects (lightweight — no chart building yet)
         self._tabs = {
             "overview": OverviewTab(data),
-            "wrapped": WrappedTab(data),
+            "wrapped": UnwrappedTab(data),
             "artists": ArtistsTab(data),
             "songs": SongsTab(data),
             "albums": AlbumsTab(data),
@@ -144,7 +144,7 @@ class DashboardApp:
                     id="sidebar-logo",
                 ),
                 html.Span(
-                    "Spotify Data",
+                    "Spotify Unwrapped",
                     id="sidebar-title",
                     style={
                         "fontSize": "18px",
@@ -238,7 +238,7 @@ class DashboardApp:
         self._register_tab_visibility()
         self._register_lazy_rendering()
 
-        # Let each tab register its own callbacks (e.g. Wrapped year picker,
+        # Let each tab register its own callbacks (e.g. Unwrapped year picker,
         # Lookup search). This must happen at init so Dash knows the IDs.
         for tab in self._tabs.values():
             tab.register_callbacks(self._app)
@@ -488,9 +488,8 @@ class DashboardApp:
                     [
                         html.H1(
                             [
-                                "Your music. Your ",
-                                html.Span("data", style={"color": GREEN}),
-                                ". Your story.",
+                                "Spotify ",
+                                html.Span("Unwrapped", style={"color": GREEN}),
                             ],
                             style={
                                 "fontSize": "clamp(32px, 5vw, 56px)",
@@ -502,7 +501,7 @@ class DashboardApp:
                             },
                         ),
                         html.P(
-                            "Explore a decade of listening history — every artist, song, and album.",
+                            "Your listening history, laid bare — no waiting until December.",
                             style={
                                 "fontSize": "clamp(15px, 2vw, 19px)",
                                 "color": TEXT_SECONDARY,

@@ -125,18 +125,18 @@
     color: #FFFFFF !important;
 }
 
-/* ── Wrapped dropdown: white trigger text, no green highlight on selected value ── */
-.wrapped-dropdown .dash-dropdown-option[aria-selected="true"] {
+/* ── Unwrapped dropdown: white trigger text, no green highlight on selected value ── */
+.unwrapped-dropdown .dash-dropdown-option[aria-selected="true"] {
     background-color: #333333 !important;
     color: #FFFFFF !important;
 }
 
-.wrapped-dropdown .dash-dropdown-value {
+.unwrapped-dropdown .dash-dropdown-value {
     color: #FFFFFF !important;
     background-color: transparent !important;
 }
 
-.wrapped-dropdown .dash-dropdown-value-item {
+.unwrapped-dropdown .dash-dropdown-value-item {
     background-color: transparent !important;
     border-color: transparent !important;
     color: #FFFFFF !important;

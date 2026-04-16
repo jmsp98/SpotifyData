@@ -1,4 +1,4 @@
-"""Wrapped tab — Spotify Wrapped-style yearly stats with interactive elements.
+"""Unwrapped tab — Spotify Unwrapped-style yearly stats with interactive elements.
 
 UI feedback round restructure:
   - Year dropdown: green text only, no green bg highlight.
@@ -91,8 +91,8 @@ _BTN_ACTIVE_STYLE: dict = {
 }
 
 
-class WrappedTab:
-    """Spotify Wrapped-style yearly breakdown with button-based detail panels.
+class UnwrappedTab:
+    """Spotify Unwrapped-style yearly breakdown with button-based detail panels.
 
     Visualisations (top to bottom):
       - Year / compare year selectors
@@ -118,9 +118,9 @@ class WrappedTab:
         self._years = self._get_available_years()
 
     def get_layout(self) -> html.Div:
-        """Build the Wrapped tab shell with year selectors and content area.
+        """Build the Unwrapped tab shell with year selectors and content area.
 
-        :return: Div containing wrapped tab components
+        :return: Div containing unwrapped tab components
         """
         year_options = [{"label": str(y), "value": y} for y in self._years]
         compare_options = [{"label": "All-time Average", "value": "avg"}] + year_options
@@ -130,7 +130,7 @@ class WrappedTab:
         return html.Div(
             [
                 html.H2(
-                    "Wrapped",
+                    "Unwrapped",
                     style={
                         "color": WHITE,
                         "marginBottom": "20px",
@@ -149,11 +149,11 @@ class WrappedTab:
                                     },
                                 ),
                                 dcc.Dropdown(
-                                    id="wrapped-year",
+                                    id="unwrapped-year",
                                     options=year_options,
                                     value=default_year,
                                     clearable=False,
-                                    className="wrapped-dropdown",
+                                    className="unwrapped-dropdown",
                                 ),
                             ],
                             md=3,
@@ -168,11 +168,11 @@ class WrappedTab:
                                     },
                                 ),
                                 dcc.Dropdown(
-                                    id="wrapped-compare",
+                                    id="unwrapped-compare",
                                     options=compare_options,
                                     value=None,
                                     placeholder="None",
-                                    className="wrapped-dropdown",
+                                    className="unwrapped-dropdown",
                                 ),
                             ],
                             md=3,
@@ -180,13 +180,13 @@ class WrappedTab:
                     ],
                     className="mb-4",
                 ),
-                html.Div(id="wrapped-content"),
+                html.Div(id="unwrapped-content"),
                 # Stores for button selection state
-                dcc.Store(id="wrapped-selected-artist", data=None),
-                dcc.Store(id="wrapped-selected-song", data=None),
-                dcc.Store(id="wrapped-selected-album", data=None),
-                dcc.Store(id="wrapped-discovery-artist", data=None),
-                dcc.Store(id="wrapped-current-year", data=default_year),
+                dcc.Store(id="unwrapped-selected-artist", data=None),
+                dcc.Store(id="unwrapped-selected-song", data=None),
+                dcc.Store(id="unwrapped-selected-album", data=None),
+                dcc.Store(id="unwrapped-discovery-artist", data=None),
+                dcc.Store(id="unwrapped-current-year", data=default_year),
             ]
         )
 
@@ -211,12 +211,12 @@ class WrappedTab:
 
         @app.callback(
             [
-                Output("wrapped-content", "children"),
-                Output("wrapped-current-year", "data"),
+                Output("unwrapped-content", "children"),
+                Output("unwrapped-current-year", "data"),
             ],
             [
-                Input("wrapped-year", "value"),
-                Input("wrapped-compare", "value"),
+                Input("unwrapped-year", "value"),
+                Input("unwrapped-compare", "value"),
             ],
         )
         def update_wrapped(year, compare):
@@ -236,9 +236,9 @@ class WrappedTab:
 
         # ── Artist buttons ───────────────────────────────────────────────
         @app.callback(
-            Output("wrapped-selected-artist", "data"),
-            Input({"type": "wrapped-artist-btn", "index": ALL}, "n_clicks"),
-            State("wrapped-selected-artist", "data"),
+            Output("unwrapped-selected-artist", "data"),
+            Input({"type": "unwrapped-artist-btn", "index": ALL}, "n_clicks"),
+            State("unwrapped-selected-artist", "data"),
             prevent_initial_call=True,
         )
         def toggle_artist_btn(n_clicks_list, current):
@@ -248,9 +248,9 @@ class WrappedTab:
             return None if current == clicked else clicked
 
         @app.callback(
-            Output({"type": "wrapped-artist-btn", "index": ALL}, "style"),
-            Input("wrapped-selected-artist", "data"),
-            State({"type": "wrapped-artist-btn", "index": ALL}, "id"),
+            Output({"type": "unwrapped-artist-btn", "index": ALL}, "style"),
+            Input("unwrapped-selected-artist", "data"),
+            State({"type": "unwrapped-artist-btn", "index": ALL}, "id"),
             prevent_initial_call=True,
         )
         def highlight_artist_btns(selected, ids):
@@ -261,9 +261,9 @@ class WrappedTab:
 
         # ── Song buttons ─────────────────────────────────────────────────
         @app.callback(
-            Output("wrapped-selected-song", "data"),
-            Input({"type": "wrapped-song-btn", "index": ALL}, "n_clicks"),
-            State("wrapped-selected-song", "data"),
+            Output("unwrapped-selected-song", "data"),
+            Input({"type": "unwrapped-song-btn", "index": ALL}, "n_clicks"),
+            State("unwrapped-selected-song", "data"),
             prevent_initial_call=True,
         )
         def toggle_song_btn(n_clicks_list, current):
@@ -273,9 +273,9 @@ class WrappedTab:
             return None if current == clicked else clicked
 
         @app.callback(
-            Output({"type": "wrapped-song-btn", "index": ALL}, "style"),
-            Input("wrapped-selected-song", "data"),
-            State({"type": "wrapped-song-btn", "index": ALL}, "id"),
+            Output({"type": "unwrapped-song-btn", "index": ALL}, "style"),
+            Input("unwrapped-selected-song", "data"),
+            State({"type": "unwrapped-song-btn", "index": ALL}, "id"),
             prevent_initial_call=True,
         )
         def highlight_song_btns(selected, ids):
@@ -286,9 +286,9 @@ class WrappedTab:
 
         # ── Album buttons ────────────────────────────────────────────────
         @app.callback(
-            Output("wrapped-selected-album", "data"),
-            Input({"type": "wrapped-album-btn", "index": ALL}, "n_clicks"),
-            State("wrapped-selected-album", "data"),
+            Output("unwrapped-selected-album", "data"),
+            Input({"type": "unwrapped-album-btn", "index": ALL}, "n_clicks"),
+            State("unwrapped-selected-album", "data"),
             prevent_initial_call=True,
         )
         def toggle_album_btn(n_clicks_list, current):
@@ -298,9 +298,9 @@ class WrappedTab:
             return None if current == clicked else clicked
 
         @app.callback(
-            Output({"type": "wrapped-album-btn", "index": ALL}, "style"),
-            Input("wrapped-selected-album", "data"),
-            State({"type": "wrapped-album-btn", "index": ALL}, "id"),
+            Output({"type": "unwrapped-album-btn", "index": ALL}, "style"),
+            Input("unwrapped-selected-album", "data"),
+            State({"type": "unwrapped-album-btn", "index": ALL}, "id"),
             prevent_initial_call=True,
         )
         def highlight_album_btns(selected, ids):
@@ -316,10 +316,10 @@ class WrappedTab:
         """
 
         @app.callback(
-            Output("wrapped-artist-detail", "children"),
+            Output("unwrapped-artist-detail", "children"),
             [
-                Input("wrapped-selected-artist", "data"),
-                Input("wrapped-current-year", "data"),
+                Input("unwrapped-selected-artist", "data"),
+                Input("unwrapped-current-year", "data"),
             ],
         )
         def render_artist_detail(artist_name, year):
@@ -328,10 +328,10 @@ class WrappedTab:
             return self._build_artist_detail(artist_name, int(year))
 
         @app.callback(
-            Output("wrapped-song-detail", "children"),
+            Output("unwrapped-song-detail", "children"),
             [
-                Input("wrapped-selected-song", "data"),
-                Input("wrapped-current-year", "data"),
+                Input("unwrapped-selected-song", "data"),
+                Input("unwrapped-current-year", "data"),
             ],
         )
         def render_song_detail(song_key, year):
@@ -340,10 +340,10 @@ class WrappedTab:
             return self._build_song_detail(song_key, int(year))
 
         @app.callback(
-            Output("wrapped-album-detail", "children"),
+            Output("unwrapped-album-detail", "children"),
             [
-                Input("wrapped-selected-album", "data"),
-                Input("wrapped-current-year", "data"),
+                Input("unwrapped-selected-album", "data"),
+                Input("unwrapped-current-year", "data"),
             ],
         )
         def render_album_detail(album_name, year):
@@ -358,9 +358,9 @@ class WrappedTab:
         """
 
         @app.callback(
-            Output("wrapped-discovery-artist", "data"),
-            Input({"type": "wrapped-discovery-btn", "index": ALL}, "n_clicks"),
-            State("wrapped-discovery-artist", "data"),
+            Output("unwrapped-discovery-artist", "data"),
+            Input({"type": "unwrapped-discovery-btn", "index": ALL}, "n_clicks"),
+            State("unwrapped-discovery-artist", "data"),
             prevent_initial_call=True,
         )
         def toggle_discovery(n_clicks_list, current):
@@ -370,9 +370,9 @@ class WrappedTab:
             return None if current == clicked else clicked
 
         @app.callback(
-            Output({"type": "wrapped-discovery-btn", "index": ALL}, "style"),
-            Input("wrapped-discovery-artist", "data"),
-            State({"type": "wrapped-discovery-btn", "index": ALL}, "id"),
+            Output({"type": "unwrapped-discovery-btn", "index": ALL}, "style"),
+            Input("unwrapped-discovery-artist", "data"),
+            State({"type": "unwrapped-discovery-btn", "index": ALL}, "id"),
             prevent_initial_call=True,
         )
         def highlight_discovery_btns(selected, ids):
@@ -388,10 +388,10 @@ class WrappedTab:
         """
 
         @app.callback(
-            Output("wrapped-discovery-detail", "children"),
+            Output("unwrapped-discovery-detail", "children"),
             [
-                Input("wrapped-discovery-artist", "data"),
-                Input("wrapped-current-year", "data"),
+                Input("unwrapped-discovery-artist", "data"),
+                Input("unwrapped-current-year", "data"),
             ],
         )
         def render_discovery_detail(artist_name, year):
@@ -1029,19 +1029,19 @@ class WrappedTab:
 
         # Button rows for artist / song / album detail
         artist_buttons = self._build_button_row(
-            top10_artists, "artistName", "wrapped-artist-btn", "Top 10 Artists"
+            top10_artists, "artistName", "unwrapped-artist-btn", "Top 10 Artists"
         )
         song_buttons = self._build_button_row(
             top10_songs,
             "trackName",
-            "wrapped-song-btn",
+            "unwrapped-song-btn",
             "Top 10 Songs",
             artist_col="artistName",
         )
         album_buttons = self._build_button_row(
             top10_albums,
             "albumName",
-            "wrapped-album-btn",
+            "unwrapped-album-btn",
             "Top 10 Albums",
             artist_col="artistName",
         )
@@ -1056,13 +1056,13 @@ class WrappedTab:
             tables_section,
             create_section_header("Artist Details"),
             artist_buttons,
-            html.Div(id="wrapped-artist-detail", style={"marginTop": "8px"}),
+            html.Div(id="unwrapped-artist-detail", style={"marginTop": "8px"}),
             create_section_header("Song Details"),
             song_buttons,
-            html.Div(id="wrapped-song-detail", style={"marginTop": "8px"}),
+            html.Div(id="unwrapped-song-detail", style={"marginTop": "8px"}),
             create_section_header("Album Details"),
             album_buttons,
-            html.Div(id="wrapped-album-detail", style={"marginTop": "8px"}),
+            html.Div(id="unwrapped-album-detail", style={"marginTop": "8px"}),
             create_section_header("Daily Listening Behaviour"),
             self._build_listening_clock(year_plays, year, compare),
             create_section_header("Monthly Listening"),
@@ -1636,7 +1636,7 @@ class WrappedTab:
             buttons.append(
                 html.Span(
                     name,
-                    id={"type": "wrapped-discovery-btn", "index": name},
+                    id={"type": "unwrapped-discovery-btn", "index": name},
                     n_clicks=0,
                     style=_BTN_BASE_STYLE,
                 )
@@ -1645,7 +1645,7 @@ class WrappedTab:
         return html.Div(
             [
                 html.Div(buttons, style={"marginBottom": "12px"}),
-                html.Div(id="wrapped-discovery-detail"),
+                html.Div(id="unwrapped-discovery-detail"),
             ]
         )
 
@@ -1968,38 +1968,38 @@ class WrappedTab:
         plays_per_year = (
             expanded.groupby(["artistName", "year"]).size().reset_index(name="plays")
         )
+        plays_per_year = plays_per_year.sort_values(["artistName", "year"])
 
-        discovery_years: dict[str, int] = {}
-        for artist, grp in plays_per_year.groupby("artistName"):
-            grp = grp.sort_values("year")
+        # Method 1: first year with >5 plays per artist
+        above5 = plays_per_year[plays_per_year["plays"] > 5]
+        if above5.empty:
+            return []
+        first_above5 = above5.groupby("artistName")["year"].first()
 
-            # Method 1: first year with >5 plays
-            above = grp[grp["plays"] > 5]
-            if above.empty:
-                continue  # never had >5 plays in any year
-            first_above_5 = int(above.iloc[0]["year"])
+        # Only consider artists that have at least one year with >5 plays
+        valid_artists = first_above5.index
+        ppy = plays_per_year[plays_per_year["artistName"].isin(valid_artists)].copy()
 
-            # Method 2: first year where cumulative reaches 95% of total
-            total = grp["plays"].sum()
-            if total == 0:
-                continue
-            cumsum = grp["plays"].cumsum()
-            threshold = total * 0.05  # first year where cumsum >= 5% of total
-            # We want the first year where that year's listening represents
-            # a significant portion — find first year where cumulative from
-            # that year onward is >= 95% of total (i.e. cumulative up to
-            # previous year is < 5%)
-            first_95pct = int(grp.iloc[0]["year"])  # default to earliest
-            running = 0
-            for _, row in grp.iterrows():
-                if running < threshold:
-                    first_95pct = int(row["year"])
-                running += row["plays"]
+        # Method 2: first year where cumulative up to previous year is < 5% of total
+        totals = ppy.groupby("artistName")["plays"].sum()
+        ppy["cumsum"] = ppy.groupby("artistName")["plays"].cumsum()
+        # cumsum at previous year = cumsum - current plays
+        ppy["prev_cumsum"] = ppy["cumsum"] - ppy["plays"]
+        ppy["total"] = ppy["artistName"].map(totals)
+        # First year where prev_cumsum < 5% of total
+        below_threshold = ppy[ppy["prev_cumsum"] < ppy["total"] * 0.05]
+        first_95pct = below_threshold.groupby("artistName")["year"].last()
 
-            discovery_years[artist] = max(first_above_5, first_95pct)
+        # Combine: discovery_year = max(first_above5, first_95pct)
+        discovery = pd.DataFrame(
+            {"first_above5": first_above5, "first_95pct": first_95pct}
+        )
+        discovery["discovery_year"] = discovery.max(axis=1).astype(int)
 
-        # Artists whose discovery year matches the requested year
-        new_names = {a for a, dy in discovery_years.items() if dy == year}
+        # Artists discovered this year
+        new_names = set(discovery[discovery["discovery_year"] == year].index)
+        if not new_names:
+            return []
 
         # Rank by all-time total plays from expanded DF
         all_time_counts = (
