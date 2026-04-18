@@ -448,32 +448,8 @@ class UnwrappedTab:
         else:
             best_day_str = "N/A"
 
-        # Monthly bar chart
-        year_plays_ts["month_num"] = pd.to_datetime(year_plays_ts["timestamp"]).dt.month
-        monthly = (
-            year_plays_ts.groupby("month_num")
-            .size()
-            .reindex(range(1, 13), fill_value=0)
-        )
-
-        fig = go.Figure()
-        fig.add_trace(
-            go.Bar(
-                x=_MONTH_NAMES,
-                y=monthly.values,
-                marker_color=GREEN,
-                opacity=0.7,
-                hovertemplate="%{x}: %{y} plays<extra></extra>",
-            )
-        )
-        fig.update_layout(
-            **PLOTLY_LAYOUT,
-            showlegend=False,
-            height=140,
-            margin=dict(l=30, r=10, t=5, b=25),
-            xaxis=dict(showgrid=False, tickfont=dict(size=9)),
-            yaxis=dict(showgrid=False, showticklabels=False),
-        )
+        # Stacked monthly bar chart by song
+        fig = _build_stacked_month_bar(year_plays, year)
 
         return html.Div(
             [
@@ -641,28 +617,8 @@ class UnwrappedTab:
         else:
             best_day_str = "N/A"
 
-        # Monthly bar chart
-        df["month_num"] = pd.to_datetime(df["timestamp"]).dt.month
-        monthly = df.groupby("month_num").size().reindex(range(1, 13), fill_value=0)
-
-        fig = go.Figure()
-        fig.add_trace(
-            go.Bar(
-                x=_MONTH_NAMES,
-                y=monthly.values,
-                marker_color=GREEN,
-                opacity=0.7,
-                hovertemplate="%{x}: %{y} plays<extra></extra>",
-            )
-        )
-        fig.update_layout(
-            **PLOTLY_LAYOUT,
-            showlegend=False,
-            height=140,
-            margin=dict(l=30, r=10, t=5, b=25),
-            xaxis=dict(showgrid=False, tickfont=dict(size=9)),
-            yaxis=dict(showgrid=False, showticklabels=False),
-        )
+        # Stacked monthly bar chart by song
+        fig = _build_stacked_month_bar(year_plays, year)
 
         return html.Div(
             [
@@ -2036,6 +1992,97 @@ def _ordinal(n: int) -> str:
     else:
         suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
     return f"{n}{suffix}"
+
+
+_OTHER_MONTH_THRESHOLD = 1  # songs with ≤ this many total plays → "Other"
+
+
+def _build_stacked_month_bar(plays: pd.DataFrame, year: int) -> go.Figure:
+    """Build a stacked monthly bar chart with individual songs as stacks.
+
+    Songs with total plays ≤ _OTHER_MONTH_THRESHOLD in the year are
+    aggregated into a grey "Other" bar.
+
+    :param plays: DataFrame of plays for the period (must have trackName, timestamp)
+    :param year: Year (used only for context, all plays assumed filtered)
+    :return: Plotly Figure
+    """
+    if plays.empty:
+        fig = go.Figure()
+        fig.update_layout(**PLOTLY_LAYOUT, height=140)
+        return fig
+
+    df = plays.copy()
+    df["month_num"] = pd.to_datetime(df["timestamp"]).dt.month
+
+    # Get song totals for colour assignment
+    song_totals = (
+        df.groupby("trackName")
+        .size()
+        .reset_index(name="total")
+        .sort_values("total", ascending=False)
+    )
+    sig_songs = song_totals[song_totals["total"] > _OTHER_MONTH_THRESHOLD][
+        "trackName"
+    ].tolist()
+    other_songs = set(
+        song_totals[song_totals["total"] <= _OTHER_MONTH_THRESHOLD]["trackName"]
+    )
+
+    # Per-song per-month counts
+    song_month = df.groupby(["trackName", "month_num"]).size().reset_index(name="plays")
+
+    colour_map = {
+        song: CHART_COLOURS[i % len(CHART_COLOURS)] for i, song in enumerate(sig_songs)
+    }
+
+    fig = go.Figure()
+    for song in sig_songs:
+        sdata = song_month[song_month["trackName"] == song]
+        month_dict = dict(zip(sdata["month_num"].astype(int), sdata["plays"]))
+        values = [month_dict.get(m, 0) for m in range(1, 13)]
+        fig.add_trace(
+            go.Bar(
+                x=_MONTH_NAMES,
+                y=values,
+                name=song,
+                marker_color=colour_map[song],
+                opacity=0.85,
+                showlegend=False,
+                hovertemplate=f"{song}<br>%{{x}}: %{{y}} plays<extra></extra>",
+            )
+        )
+
+    if other_songs:
+        other_month = (
+            song_month[song_month["trackName"].isin(other_songs)]
+            .groupby("month_num")["plays"]
+            .sum()
+        )
+        other_values = [int(other_month.get(m, 0)) for m in range(1, 13)]
+        if sum(other_values) > 0:
+            fig.add_trace(
+                go.Bar(
+                    x=_MONTH_NAMES,
+                    y=other_values,
+                    name="Other",
+                    marker_color="rgba(150, 150, 150, 0.5)",
+                    opacity=0.85,
+                    showlegend=False,
+                    hovertemplate="Other<br>%{x}: %{y} plays<extra></extra>",
+                )
+            )
+
+    fig.update_layout(
+        **PLOTLY_LAYOUT,
+        barmode="stack",
+        showlegend=False,
+        height=140,
+        margin=dict(l=30, r=10, t=5, b=25),
+        xaxis=dict(showgrid=False, tickfont=dict(size=9)),
+        yaxis=dict(showgrid=False, showticklabels=False),
+    )
+    return fig
 
 
 def _detail_container_style() -> dict:

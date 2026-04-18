@@ -1,18 +1,16 @@
-"""Overview tab — all-time summary stats and listening patterns.
+"""Overview tab — all-time summary stats, listening patterns, and interactive details.
 
-UI feedback round changes:
-  1. Album stat card: show "Artist - N plays" subtitle.
-  2. Listening Over Time: green only, no purple rolling avg line.
-  3. Listening Clock → "Daily Listening Behaviour": TWO separate polar charts
-     side by side — green L12M left, purple all-time right.
-  4. Day of Week → "Weekly Listening Behaviour": keep existing side-by-side.
-  5. Top 20 Artists: color by song rank position (same colour across all
-     artists for same rank), grey "Other" for songs ≤5 plays, hover
-     "Song - Artist\\nN plays", reduced height.
-  6. Top 20 Songs: increased left margin, colour by year with legend above
-     plot below title, reduced height.
-  7. Top 20 Albums: single artist per album (plays_per_album.artistName),
-     same stacking/colour/grey-other as Top 20 Artists, reduced height.
+Sections (top to bottom):
+  - Summary stat cards (6)
+  - Highlight cards: top artist / song / album (3)
+  - Day highlight cards (2) + week highlight cards (2)
+  - Listening over time (weekly area)
+  - Top 20 all-time tables (artists / songs / albums in 3 columns)
+  - Artist Details (clickable buttons → stacked yearly bar by song)
+  - Song Details (clickable buttons → simple yearly bar)
+  - Album Details (clickable buttons → stacked yearly bar by song)
+  - Daily Listening Behaviour (two polar clocks)
+  - Weekly Listening Behaviour (day-of-week bars)
 """
 
 from datetime import datetime, timedelta
@@ -20,7 +18,7 @@ from datetime import datetime, timedelta
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from dash import html, dcc
+from dash import html, dcc, Input, Output, State, ALL, ctx, no_update
 import dash_bootstrap_components as dbc
 
 from src.dashboard.theme import (
@@ -40,14 +38,38 @@ from src.dashboard.components import (
     create_stat_card,
     create_stat_cards_row,
     create_section_header,
+    create_ranked_table,
     format_hours,
     format_number,
     format_song_label,
+    rank_top_artists,
+    rank_top_songs,
+    rank_top_albums,
 )
 
 _TOP_N = 20
 _MIN_ALBUM_TRACKS = 5
-_OTHER_THRESHOLD = 5
+_OTHER_THRESHOLD = 1  # songs with ≤ this many plays → "Other" in stacked bars
+
+_BTN_BASE_STYLE: dict = {
+    "display": "inline-block",
+    "padding": "6px 14px",
+    "margin": "3px",
+    "backgroundColor": CARD_BG,
+    "border": f"1px solid {CARD_BORDER}",
+    "borderRadius": "16px",
+    "color": WHITE,
+    "fontSize": "12px",
+    "cursor": "pointer",
+    "fontWeight": "600",
+}
+
+_BTN_ACTIVE_STYLE: dict = {
+    **_BTN_BASE_STYLE,
+    "backgroundColor": GREEN,
+    "color": WHITE,
+    "border": f"1px solid {GREEN}",
+}
 
 
 def _ordinal(n: int) -> str:
@@ -63,20 +85,23 @@ def _ordinal(n: int) -> str:
     return f"{n}{suffix}"
 
 
-class OverviewTab:
-    """Renders the Overview tab with all-time summary statistics and patterns.
+def _detail_container_style() -> dict:
+    """Return standard style dict for detail containers.
 
-    Visualisations (top to bottom):
-      - Summary stat cards (6)
-      - Highlight cards: top artist / song / album (3)
-      - Highlight cards: most listened day / most played in a day (2)
-      - Listening over time (weekly area, green only)
-      - Cumulative listening by year (multi-line)
-      - Daily Listening Behaviour (two separate polar clocks)
-      - Weekly Listening Behaviour (green L12M left, purple all-time right)
-      - Top 20 artists (color by song rank position)
-      - Top 20 songs (color by year with legend)
-      - Top 20 albums (single artist, color by song rank position)
+    :return: CSS style dict
+    """
+    return {
+        "backgroundColor": DARK_SURFACE,
+        "borderRadius": "6px",
+        "padding": "10px 14px",
+        "margin": "4px 0 8px 0",
+        "border": f"1px solid {CARD_BORDER}",
+    }
+
+
+class OverviewTab:
+    """Renders the Overview tab with all-time summary statistics, tables,
+    and interactive detail panels.
     """
 
     def __init__(self, data: dict) -> None:
@@ -194,6 +219,39 @@ class OverviewTab:
             ]
         )
 
+        # Top 20 tables
+        top20_artists = rank_top_artists(expanded, n=_TOP_N)
+        top20_songs = rank_top_songs(self._data["plays_per_year"], songs, n=_TOP_N)
+        top20_albums = rank_top_albums(
+            self._data.get("plays_per_album_year", pd.DataFrame()),
+            albums,
+            all_plays,
+            n=_TOP_N,
+            min_tracks=_MIN_ALBUM_TRACKS,
+        )
+        tables_section = self._build_top_tables(
+            top20_artists, top20_songs, top20_albums
+        )
+
+        # Button rows for interactive details
+        artist_buttons = self._build_button_row(
+            top20_artists, "artistName", "overview-artist-btn", "Top 20 Artists"
+        )
+        song_buttons = self._build_button_row(
+            top20_songs,
+            "trackName",
+            "overview-song-btn",
+            "Top 20 Songs",
+            artist_col="artistName",
+        )
+        album_buttons = self._build_button_row(
+            top20_albums,
+            "albumName",
+            "overview-album-btn",
+            "Top 20 Albums",
+            artist_col="artistName",
+        )
+
         return html.Div(
             [
                 html.H2(
@@ -208,34 +266,615 @@ class OverviewTab:
                 highlight_row,
                 create_section_header("Listening Over Time"),
                 self._build_listening_over_time(daily),
-                create_section_header("Cumulative Listening by Year"),
-                self._build_cumulative_by_year(daily),
+                create_section_header("Top 20 — All Time"),
+                tables_section,
+                create_section_header("Artist Details"),
+                artist_buttons,
+                html.Div(id="overview-artist-detail", style={"marginTop": "8px"}),
+                create_section_header("Song Details"),
+                song_buttons,
+                html.Div(id="overview-song-detail", style={"marginTop": "8px"}),
+                create_section_header("Album Details"),
+                album_buttons,
+                html.Div(id="overview-album-detail", style={"marginTop": "8px"}),
                 create_section_header("Daily Listening Behaviour"),
                 day_highlight_row,
                 self._build_listening_clock(hourly, all_plays),
                 create_section_header("Weekly Listening Behaviour"),
                 week_highlight_row,
                 self._build_day_of_week(daily, all_plays),
-                create_section_header("Top 20 Artists"),
-                self._build_top_artists(expanded),
-                create_section_header("Top 20 Songs"),
-                self._build_top_songs(songs),
-                create_section_header("Top 20 Albums"),
-                self._build_top_albums(albums, all_plays),
+                # Stores for button selection state
+                dcc.Store(id="overview-selected-artist", data=None),
+                dcc.Store(id="overview-selected-song", data=None),
+                dcc.Store(id="overview-selected-album", data=None),
             ]
         )
 
     def register_callbacks(self, app) -> None:
-        """Register any interactive callbacks for the overview tab.
+        """Register interactive callbacks for the overview tab.
 
         :param app: Dash app instance
         """
-        pass
+        self._register_button_callbacks(app)
+        self._register_detail_callbacks(app)
+
+    # ── Callback registration ────────────────────────────────────────────
+
+    def _register_button_callbacks(self, app) -> None:
+        """Register pattern-matching callbacks for artist/song/album buttons.
+
+        :param app: Dash app instance
+        """
+
+        # ── Artist buttons ───────────────────────────────────────────────
+        @app.callback(
+            Output("overview-selected-artist", "data"),
+            Input({"type": "overview-artist-btn", "index": ALL}, "n_clicks"),
+            State("overview-selected-artist", "data"),
+            prevent_initial_call=True,
+        )
+        def toggle_artist_btn(n_clicks_list, current):
+            if not ctx.triggered_id:
+                return no_update
+            clicked = ctx.triggered_id["index"]
+            return None if current == clicked else clicked
+
+        @app.callback(
+            Output({"type": "overview-artist-btn", "index": ALL}, "style"),
+            Input("overview-selected-artist", "data"),
+            State({"type": "overview-artist-btn", "index": ALL}, "id"),
+            prevent_initial_call=True,
+        )
+        def highlight_artist_btns(selected, ids):
+            return [
+                _BTN_ACTIVE_STYLE if bid["index"] == selected else _BTN_BASE_STYLE
+                for bid in ids
+            ]
+
+        # ── Song buttons ─────────────────────────────────────────────────
+        @app.callback(
+            Output("overview-selected-song", "data"),
+            Input({"type": "overview-song-btn", "index": ALL}, "n_clicks"),
+            State("overview-selected-song", "data"),
+            prevent_initial_call=True,
+        )
+        def toggle_song_btn(n_clicks_list, current):
+            if not ctx.triggered_id:
+                return no_update
+            clicked = ctx.triggered_id["index"]
+            return None if current == clicked else clicked
+
+        @app.callback(
+            Output({"type": "overview-song-btn", "index": ALL}, "style"),
+            Input("overview-selected-song", "data"),
+            State({"type": "overview-song-btn", "index": ALL}, "id"),
+            prevent_initial_call=True,
+        )
+        def highlight_song_btns(selected, ids):
+            return [
+                _BTN_ACTIVE_STYLE if bid["index"] == selected else _BTN_BASE_STYLE
+                for bid in ids
+            ]
+
+        # ── Album buttons ────────────────────────────────────────────────
+        @app.callback(
+            Output("overview-selected-album", "data"),
+            Input({"type": "overview-album-btn", "index": ALL}, "n_clicks"),
+            State("overview-selected-album", "data"),
+            prevent_initial_call=True,
+        )
+        def toggle_album_btn(n_clicks_list, current):
+            if not ctx.triggered_id:
+                return no_update
+            clicked = ctx.triggered_id["index"]
+            return None if current == clicked else clicked
+
+        @app.callback(
+            Output({"type": "overview-album-btn", "index": ALL}, "style"),
+            Input("overview-selected-album", "data"),
+            State({"type": "overview-album-btn", "index": ALL}, "id"),
+            prevent_initial_call=True,
+        )
+        def highlight_album_btns(selected, ids):
+            return [
+                _BTN_ACTIVE_STYLE if bid["index"] == selected else _BTN_BASE_STYLE
+                for bid in ids
+            ]
+
+    def _register_detail_callbacks(self, app) -> None:
+        """Register callbacks that render detail panels for buttons.
+
+        :param app: Dash app instance
+        """
+
+        @app.callback(
+            Output("overview-artist-detail", "children"),
+            Input("overview-selected-artist", "data"),
+        )
+        def render_artist_detail(artist_name):
+            if not artist_name:
+                return html.Div()
+            return self._build_artist_detail(artist_name)
+
+        @app.callback(
+            Output("overview-song-detail", "children"),
+            Input("overview-selected-song", "data"),
+        )
+        def render_song_detail(song_key):
+            if not song_key:
+                return html.Div()
+            return self._build_song_detail(song_key)
+
+        @app.callback(
+            Output("overview-album-detail", "children"),
+            Input("overview-selected-album", "data"),
+        )
+        def render_album_detail(album_key):
+            if not album_key:
+                return html.Div()
+            return self._build_album_detail(album_key)
+
+    # ── Top 20 tables ────────────────────────────────────────────────────
+
+    def _build_top_tables(
+        self,
+        artists: pd.DataFrame,
+        songs: pd.DataFrame,
+        albums: pd.DataFrame,
+    ) -> dbc.Row:
+        """Build 3-column layout of top 20 ranked tables.
+
+        :param artists: Top 20 artists DataFrame
+        :param songs: Top 20 songs DataFrame
+        :param albums: Top 20 albums DataFrame
+        :return: Row with three table columns
+        """
+        artist_rows = []
+        for rank, (_, row) in enumerate(artists.iterrows(), 1):
+            artist_rows.append(
+                [str(rank), str(row["artistName"]), format_number(int(row["plays"]))]
+            )
+        artist_table = create_ranked_table(
+            headers=["#", "Artist", "Plays"],
+            rows_data=artist_rows,
+            title="Artists",
+        )
+
+        song_rows = []
+        for rank, (_, row) in enumerate(songs.iterrows(), 1):
+            song_rows.append(
+                [
+                    str(rank),
+                    str(row["trackName"]),
+                    str(row["artistName"]),
+                    format_number(int(row["plays"])),
+                ]
+            )
+        song_table = create_ranked_table(
+            headers=["#", "Song", "Artist", "Plays"],
+            rows_data=song_rows,
+            title="Songs",
+        )
+
+        album_rows = []
+        if not albums.empty:
+            for rank, (_, row) in enumerate(albums.iterrows(), 1):
+                album_rows.append(
+                    [
+                        str(rank),
+                        str(row["albumName"]),
+                        str(row.get("artistName", "")),
+                        format_number(int(row.get("plays", row.get("play_count", 0)))),
+                    ]
+                )
+        album_table = create_ranked_table(
+            headers=["#", "Album", "Artist", "Plays"],
+            rows_data=album_rows,
+            title="Albums",
+        )
+
+        return dbc.Row(
+            [
+                dbc.Col(artist_table, md=4),
+                dbc.Col(song_table, md=4),
+                dbc.Col(album_table, md=4),
+            ],
+            className="g-3",
+        )
+
+    # ── Button row builder ───────────────────────────────────────────────
+
+    @staticmethod
+    def _build_button_row(
+        df: pd.DataFrame,
+        name_col: str,
+        btn_type: str,
+        title: str,
+        artist_col: str | None = None,
+    ) -> html.Div:
+        """Build a row of clickable buttons for top items.
+
+        :param df: DataFrame with items
+        :param name_col: Column for item name (used as button index)
+        :param btn_type: Pattern-matching type string
+        :param title: Section title
+        :param artist_col: Optional column to append as "- artist" in label
+        :return: Div with button row
+        """
+        if df.empty:
+            return html.Div()
+
+        buttons = []
+        for _, row in df.iterrows():
+            name = str(row[name_col])
+            label = name
+            if artist_col and artist_col in df.columns:
+                label = f"{name} - {row[artist_col]}"
+            buttons.append(
+                html.Span(
+                    label,
+                    id={"type": btn_type, "index": name},
+                    n_clicks=0,
+                    style=_BTN_BASE_STYLE,
+                )
+            )
+
+        return html.Div(
+            buttons,
+            style={"marginBottom": "8px"},
+        )
+
+    # ── Detail builders (all-time, yearly bars) ──────────────────────────
+
+    def _build_artist_detail(self, artist_name: str) -> html.Div:
+        """Build detail for an artist: top 3 songs, most played day,
+        stacked yearly bar chart (songs as stacks, Other for ≤1 play).
+
+        :param artist_name: Artist name
+        :return: Div with detail content
+        """
+        expanded = self._data["expanded_valid_plays"]
+        artist_plays = expanded[expanded["artistName"] == artist_name]
+
+        if artist_plays.empty:
+            return html.Div(
+                html.P(
+                    f"No data for {artist_name}",
+                    style={"color": TEXT_SECONDARY, "fontSize": "12px"},
+                ),
+                style=_detail_container_style(),
+            )
+
+        # Top 3 songs all-time
+        top_songs = (
+            artist_plays.groupby("trackName")
+            .size()
+            .reset_index(name="plays")
+            .nlargest(3, "plays")
+        )
+        song_items = [
+            html.Li(
+                f"{row['trackName']} — {row['plays']} plays",
+                style={"color": WHITE, "fontSize": "12px"},
+            )
+            for _, row in top_songs.iterrows()
+        ]
+
+        # Most played day
+        df = artist_plays.copy()
+        df["play_date"] = pd.to_datetime(df["timestamp"]).dt.date
+        day_counts = df.groupby("play_date").size()
+        if not day_counts.empty:
+            best_day = day_counts.idxmax()
+            best_day_str = f"{best_day.strftime('%d %B %Y')} — {day_counts.max()} plays"
+        else:
+            best_day_str = "N/A"
+
+        # Stacked yearly bar chart by song
+        fig = self._build_stacked_year_bar(artist_plays)
+
+        return html.Div(
+            [
+                html.P(
+                    f"Top songs for {artist_name}:",
+                    style={
+                        "color": GREEN,
+                        "fontSize": "12px",
+                        "fontWeight": "600",
+                        "margin": "0 0 4px 0",
+                    },
+                ),
+                html.Ul(
+                    song_items,
+                    style={"margin": "0 0 8px 0", "paddingLeft": "16px"},
+                ),
+                html.P(
+                    f"Most played day: {best_day_str}",
+                    style={
+                        "color": TEXT_SECONDARY,
+                        "fontSize": "11px",
+                        "margin": "0 0 6px 0",
+                    },
+                ),
+                dcc.Graph(figure=fig, config={"displayModeBar": False}),
+            ],
+            style=_detail_container_style(),
+        )
+
+    def _build_song_detail(self, song_key: str) -> html.Div:
+        """Build detail for a song: most played day, simple yearly bars.
+
+        :param song_key: Track name
+        :return: Div with detail content
+        """
+        all_plays = self._data["valid_plays"]
+        song_plays = all_plays[all_plays["trackName"] == song_key]
+
+        if song_plays.empty:
+            return html.Div(
+                html.P(
+                    f"No data for this song",
+                    style={"color": TEXT_SECONDARY, "fontSize": "12px"},
+                ),
+                style=_detail_container_style(),
+            )
+
+        # Most played day
+        df = song_plays.copy()
+        df["play_date"] = pd.to_datetime(df["timestamp"]).dt.date
+        day_counts = df.groupby("play_date").size()
+        if not day_counts.empty:
+            best_day = day_counts.idxmax()
+            best_day_str = f"{best_day.strftime('%d %B %Y')} — {day_counts.max()} plays"
+        else:
+            best_day_str = "N/A"
+
+        artist = (
+            song_plays["artistName"].mode().iloc[0] if not song_plays.empty else "N/A"
+        )
+        total = len(song_plays)
+
+        # Simple yearly bar chart
+        yearly = (
+            song_plays.groupby("year")
+            .size()
+            .reset_index(name="plays")
+            .sort_values("year")
+        )
+        # Fill in zeros for years after first listen
+        if not yearly.empty:
+            first_year = int(yearly["year"].min())
+            last_year = int(all_plays["year"].max())
+            full_range = pd.DataFrame({"year": range(first_year, last_year + 1)})
+            yearly = full_range.merge(yearly, on="year", how="left").fillna(0)
+            yearly["plays"] = yearly["plays"].astype(int)
+
+        years = yearly["year"].astype(str).tolist()
+        fig = go.Figure()
+        fig.add_trace(
+            go.Bar(
+                x=years,
+                y=yearly["plays"].tolist(),
+                marker_color=GREEN,
+                opacity=0.85,
+                hovertemplate="%{x}: %{y} plays<extra></extra>",
+            )
+        )
+        fig.update_layout(
+            **PLOTLY_LAYOUT,
+            showlegend=False,
+            height=180,
+            margin=dict(l=30, r=10, t=5, b=25),
+            xaxis=dict(showgrid=False, tickfont=dict(size=9)),
+            yaxis=dict(showgrid=False, showticklabels=False),
+        )
+
+        return html.Div(
+            [
+                html.P(
+                    f"{song_key} by {artist} — {total} plays all-time",
+                    style={
+                        "color": GREEN,
+                        "fontSize": "12px",
+                        "fontWeight": "600",
+                        "margin": "0 0 4px 0",
+                    },
+                ),
+                html.P(
+                    f"Most played day: {best_day_str}",
+                    style={
+                        "color": TEXT_SECONDARY,
+                        "fontSize": "11px",
+                        "margin": "0 0 6px 0",
+                    },
+                ),
+                dcc.Graph(figure=fig, config={"displayModeBar": False}),
+            ],
+            style=_detail_container_style(),
+        )
+
+    def _build_album_detail(self, album_key: str) -> html.Div:
+        """Build detail for an album: top 3 songs, most played day,
+        stacked yearly bar chart (songs as stacks, Other for ≤1 play).
+
+        :param album_key: Album name
+        :return: Div with detail content
+        """
+        all_plays = self._data["valid_plays"]
+        album_plays = all_plays[all_plays["albumName"] == album_key]
+
+        if album_plays.empty:
+            return html.Div(
+                html.P(
+                    f"No data for {album_key}",
+                    style={"color": TEXT_SECONDARY, "fontSize": "12px"},
+                ),
+                style=_detail_container_style(),
+            )
+
+        album_artist = (
+            album_plays["artistName"].mode().iloc[0]
+            if not album_plays.empty
+            else "Unknown"
+        )
+
+        # Top 3 songs
+        top_songs = (
+            album_plays.groupby(["trackName", "artistName"])
+            .size()
+            .reset_index(name="plays")
+            .nlargest(3, "plays")
+        )
+        song_items = [
+            html.Li(
+                f"{row['trackName']} — {row['plays']} plays",
+                style={"color": WHITE, "fontSize": "12px"},
+            )
+            for _, row in top_songs.iterrows()
+        ]
+
+        # Most played day
+        df = album_plays.copy()
+        df["play_date"] = pd.to_datetime(df["timestamp"]).dt.date
+        day_counts = df.groupby("play_date").size()
+        if not day_counts.empty:
+            best_day = day_counts.idxmax()
+            best_day_str = f"{best_day.strftime('%d %B %Y')} — {day_counts.max()} plays"
+        else:
+            best_day_str = "N/A"
+
+        # Stacked yearly bar chart by song
+        fig = self._build_stacked_year_bar(album_plays)
+
+        return html.Div(
+            [
+                html.P(
+                    f"Top songs from {album_key} - {album_artist}:",
+                    style={
+                        "color": GREEN,
+                        "fontSize": "12px",
+                        "fontWeight": "600",
+                        "margin": "0 0 4px 0",
+                    },
+                ),
+                html.Ul(
+                    song_items,
+                    style={"margin": "0 0 8px 0", "paddingLeft": "16px"},
+                ),
+                html.P(
+                    f"Most played day: {best_day_str}",
+                    style={
+                        "color": TEXT_SECONDARY,
+                        "fontSize": "11px",
+                        "margin": "0 0 6px 0",
+                    },
+                ),
+                dcc.Graph(figure=fig, config={"displayModeBar": False}),
+            ],
+            style=_detail_container_style(),
+        )
+
+    @staticmethod
+    def _build_stacked_year_bar(plays: pd.DataFrame) -> go.Figure:
+        """Build a stacked bar chart by year with individual songs as stacks.
+
+        Songs with total plays ≤ _OTHER_THRESHOLD are aggregated into a grey
+        "Other" bar.
+
+        :param plays: DataFrame of plays (must have trackName, year columns)
+        :return: Plotly Figure
+        """
+        # Get all-time song totals to determine colour assignment and Other
+        song_totals = (
+            plays.groupby("trackName")
+            .size()
+            .reset_index(name="total")
+            .sort_values("total", ascending=False)
+        )
+
+        # Separate significant songs from "Other"
+        sig_songs = song_totals[song_totals["total"] > _OTHER_THRESHOLD][
+            "trackName"
+        ].tolist()
+        other_songs = set(
+            song_totals[song_totals["total"] <= _OTHER_THRESHOLD]["trackName"]
+        )
+
+        # Build per-song per-year counts
+        song_year = (
+            plays.groupby(["trackName", "year"]).size().reset_index(name="plays")
+        )
+
+        # Year range (fill zeros after first year)
+        first_year = int(plays["year"].min())
+        last_year = int(plays["year"].max())
+        all_years = list(range(first_year, last_year + 1))
+        year_labels = [str(y) for y in all_years]
+
+        # Build colour map
+        colour_map = {
+            song: CHART_COLOURS[i % len(CHART_COLOURS)]
+            for i, song in enumerate(sig_songs)
+        }
+
+        fig = go.Figure()
+
+        # Add a trace per significant song
+        for song in sig_songs:
+            song_data = song_year[song_year["trackName"] == song]
+            year_plays_dict = dict(
+                zip(song_data["year"].astype(int), song_data["plays"])
+            )
+            values = [year_plays_dict.get(y, 0) for y in all_years]
+
+            fig.add_trace(
+                go.Bar(
+                    x=year_labels,
+                    y=values,
+                    name=song,
+                    marker_color=colour_map[song],
+                    opacity=0.85,
+                    showlegend=False,
+                    hovertemplate=f"{song}<br>%{{x}}: %{{y}} plays<extra></extra>",
+                )
+            )
+
+        # Add "Other" aggregated bar
+        if other_songs:
+            other_year = (
+                song_year[song_year["trackName"].isin(other_songs)]
+                .groupby("year")["plays"]
+                .sum()
+            )
+            other_values = [int(other_year.get(y, 0)) for y in all_years]
+            if sum(other_values) > 0:
+                fig.add_trace(
+                    go.Bar(
+                        x=year_labels,
+                        y=other_values,
+                        name="Other",
+                        marker_color="rgba(150, 150, 150, 0.5)",
+                        opacity=0.85,
+                        showlegend=False,
+                        hovertemplate="Other<br>%{x}: %{y} plays<extra></extra>",
+                    )
+                )
+
+        fig.update_layout(
+            **PLOTLY_LAYOUT,
+            barmode="stack",
+            showlegend=False,
+            height=180,
+            margin=dict(l=30, r=10, t=5, b=25),
+            xaxis=dict(showgrid=False, tickfont=dict(size=9)),
+            yaxis=dict(showgrid=False, showticklabels=False),
+        )
+        return fig
 
     # ── Chart builders ───────────────────────────────────────────────────
 
     def _build_listening_over_time(self, daily: pd.DataFrame) -> dcc.Graph:
-        """Build weekly area chart — green only, no purple rolling average.
+        """Build weekly area chart — green only.
 
         :param daily: Daily listening DataFrame
         :return: Plotly Graph component
@@ -245,7 +884,6 @@ class OverviewTab:
         weekly = df.resample("W", on="date")["hours_listened"].sum().reset_index()
 
         fig = go.Figure()
-        # Green area only
         fig.add_trace(
             go.Scatter(
                 x=weekly["date"],
@@ -268,65 +906,6 @@ class OverviewTab:
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
-    def _build_cumulative_by_year(self, daily: pd.DataFrame) -> dcc.Graph:
-        """Build cumulative listening lines per year, x-axis = month names.
-
-        :param daily: Daily listening DataFrame
-        :return: Plotly Graph component
-        """
-        df = daily.copy()
-        df["date"] = pd.to_datetime(df["date"])
-        df["year"] = df["date"].dt.year
-        df["day_of_year"] = df["date"].dt.dayofyear
-
-        years = sorted(df["year"].unique())
-
-        fig = go.Figure()
-        for i, year in enumerate(years):
-            year_data = df[df["year"] == year].sort_values("day_of_year")
-            year_data["cumulative"] = year_data["hours_listened"].cumsum()
-            colour = CHART_COLOURS[i % len(CHART_COLOURS)]
-
-            fig.add_trace(
-                go.Scatter(
-                    x=year_data["day_of_year"],
-                    y=year_data["cumulative"],
-                    name=str(year),
-                    line=dict(color=colour, width=2),
-                    hovertemplate=(
-                        f"{year}<br>Day %{{x}}<br>%{{y:,.0f}} hours<extra></extra>"
-                    ),
-                )
-            )
-
-        fig.update_layout(
-            **PLOTLY_LAYOUT,
-            xaxis=dict(
-                **AXIS_STYLE,
-                title=None,
-                tickvals=[1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335],
-                ticktext=[
-                    "January",
-                    "February",
-                    "March",
-                    "April",
-                    "May",
-                    "June",
-                    "July",
-                    "August",
-                    "September",
-                    "October",
-                    "November",
-                    "December",
-                ],
-            ),
-            yaxis=dict(**AXIS_STYLE, title="Cumulative Hours"),
-            legend=dict(font=dict(size=11)),
-            height=380,
-            margin=DEFAULT_MARGIN,
-        )
-        return dcc.Graph(figure=fig, config={"displayModeBar": False})
-
     def _build_listening_clock(
         self, hourly: pd.DataFrame, all_plays: pd.DataFrame
     ) -> html.Div:
@@ -338,13 +917,11 @@ class OverviewTab:
         :param all_plays: Valid plays DataFrame
         :return: Div containing two side-by-side polar charts
         """
-        # All-time hourly data
         all_time_avg = hourly.groupby("time_of_day")["avg_minutes_listened"].mean()
         all_time_avg = all_time_avg.reset_index()
         all_time_avg["hour"] = all_time_avg["time_of_day"].str[:2].astype(int)
         all_time_avg = all_time_avg.sort_values("hour")
 
-        # L12M hourly data
         cutoff = datetime.now() - timedelta(days=365)
         l12m_plays = all_plays[pd.to_datetime(all_plays["timestamp"]) >= cutoff].copy()
         l12m_plays["hour"] = pd.to_datetime(l12m_plays["timestamp"]).dt.hour
@@ -360,14 +937,13 @@ class OverviewTab:
         hours_labels = [f"{h}:00" for h in range(24)]
         theta_vals = [h * 15 for h in range(24)]
 
-        # Compute shared radial max so both clocks use the same scale
         shared_r_max = (
             max(
                 float(l12m_avg["avg_minutes"].max()),
                 float(all_time_avg["avg_minutes_listened"].max()),
             )
             * 1.1
-        )  # 10% headroom
+        )
 
         polar_layout = dict(
             bgcolor=DARK_SURFACE,
@@ -388,7 +964,6 @@ class OverviewTab:
             ),
         )
 
-        # Left chart — L12M green
         fig_l12m = go.Figure()
         fig_l12m.add_trace(
             go.Barpolar(
@@ -418,7 +993,6 @@ class OverviewTab:
             margin=dict(l=40, r=40, t=50, b=40),
         )
 
-        # Right chart — All Time purple
         fig_all = go.Figure()
         fig_all.add_trace(
             go.Barpolar(
@@ -467,8 +1041,6 @@ class OverviewTab:
     ) -> dcc.Graph:
         """Build day of week clustered bar chart.
 
-        Green on LEFT (L12M), purple on RIGHT (All Time). Legend in top right.
-
         :param daily: Daily listening DataFrame
         :param all_plays: Valid plays DataFrame
         :return: Plotly Graph component
@@ -506,7 +1078,6 @@ class OverviewTab:
         )
 
         fig = go.Figure()
-        # Green LEFT (L12M first in trace order = left position)
         fig.add_trace(
             go.Bar(
                 x=l12m_avg["day_name"],
@@ -519,7 +1090,6 @@ class OverviewTab:
                 ),
             )
         )
-        # Purple RIGHT (All Time second = right position)
         fig.add_trace(
             go.Bar(
                 x=all_avg["day_name"],
@@ -550,441 +1120,6 @@ class OverviewTab:
             ),
             height=380,
             margin=dict(l=50, r=20, t=30, b=60),
-        )
-        return dcc.Graph(figure=fig, config={"displayModeBar": False})
-
-    def _build_top_artists(self, expanded: pd.DataFrame) -> dcc.Graph:
-        """Build top 20 artists with color by song rank position.
-
-        Color 1 (green) = each artist's #1 most-played song, color 2
-        (purple) = #2, etc. Same colour across all 20 artists for the same
-        song rank. Songs with ≤5 plays are aggregated into grey "Other" bar.
-        Hover: "Song - Artist\\nN plays".
-
-        :param expanded: expanded_valid_plays DataFrame
-        :return: Plotly Graph component
-        """
-        if expanded.empty:
-            return self._empty_chart()
-
-        # Get top 20 artists by total plays from expanded DF
-        artist_counts = (
-            expanded.groupby("artistName").size().reset_index(name="play_count")
-        )
-        top = artist_counts.nlargest(_TOP_N, "play_count")
-        top_names = top["artistName"].tolist()
-
-        # Get per-artist per-song play counts, keeping original artist for hover
-        subset = expanded[expanded["artistName"].isin(top_names)].copy()
-        # originalArtistName is the song's creator; use it for hover text
-        artist_songs = (
-            subset.groupby(["artistName", "trackName", "originalArtistName"])
-            .size()
-            .reset_index(name="plays")
-        )
-        # Where multiple originalArtistName values exist per (artist, track),
-        # keep the one with the most plays (should be consistent, but guard it)
-        artist_songs = (
-            artist_songs.sort_values("plays", ascending=False)
-            .drop_duplicates(subset=["artistName", "trackName"])
-            .reset_index(drop=True)
-        )
-
-        # For each artist, rank songs by plays and assign rank position
-        artist_songs["rank"] = (
-            artist_songs.groupby("artistName")["plays"]
-            .rank(method="first", ascending=False)
-            .astype(int)
-        )
-
-        reversed_names = list(reversed(top_names))
-
-        # Pre-index artist songs by artist name for fast lookups
-        above_threshold = artist_songs[artist_songs["plays"] > _OTHER_THRESHOLD]
-        below_threshold = artist_songs[artist_songs["plays"] <= _OTHER_THRESHOLD]
-
-        # Build lookup: artist -> {rank -> row_dict}
-        artist_rank_lookup: dict[str, dict[int, dict]] = {}
-        for aname, rank_val, plays, track, orig in zip(
-            above_threshold["artistName"],
-            above_threshold["rank"].astype(int),
-            above_threshold["plays"].astype(int),
-            above_threshold["trackName"],
-            above_threshold["originalArtistName"],
-        ):
-            if aname not in artist_rank_lookup:
-                artist_rank_lookup[aname] = {}
-            artist_rank_lookup[aname][rank_val] = {
-                "plays": plays,
-                "trackName": track,
-                "originalArtistName": str(orig),
-            }
-
-        # Find the maximum rank needed
-        max_rank = (
-            int(above_threshold["rank"].max()) if not above_threshold.empty else 0
-        )
-
-        # Other data
-        other_data: dict[str, int] = {}
-        if not below_threshold.empty:
-            other_agg = below_threshold.groupby("artistName")["plays"].sum()
-            for aname in top_names:
-                if aname in other_agg.index:
-                    other_data[aname] = int(other_agg[aname])
-
-        fig = go.Figure()
-
-        # Add traces by rank position (rank 1 first in stack, etc.)
-        for rank in range(1, max_rank + 1):
-            x_values = []
-            y_values = []
-            hover_texts = []
-
-            for artist in reversed_names:
-                rank_data = artist_rank_lookup.get(artist, {}).get(rank)
-                if rank_data:
-                    x_values.append(rank_data["plays"])
-                    y_values.append(artist)
-                    hover_texts.append(
-                        f"{rank_data['trackName']} - {rank_data['originalArtistName']}<br>{rank_data['plays']} plays"
-                    )
-                else:
-                    x_values.append(0)
-                    y_values.append(artist)
-                    hover_texts.append("")
-
-            colour = CHART_COLOURS[(rank - 1) % len(CHART_COLOURS)]
-
-            fig.add_trace(
-                go.Bar(
-                    x=x_values,
-                    y=y_values,
-                    orientation="h",
-                    marker_color=colour,
-                    opacity=0.85,
-                    showlegend=False,
-                    hovertemplate="%{customdata}<extra></extra>",
-                    customdata=hover_texts,
-                )
-            )
-
-        # Add grey "Other" bar for songs with ≤5 plays
-        if other_data:
-            x_values = []
-            y_values = []
-            hover_texts = []
-            for artist in reversed_names:
-                plays = other_data.get(artist, 0)
-                x_values.append(plays)
-                y_values.append(artist)
-                hover_texts.append(f"Other<br>{plays} plays" if plays > 0 else "")
-
-            fig.add_trace(
-                go.Bar(
-                    x=x_values,
-                    y=y_values,
-                    orientation="h",
-                    marker_color="rgba(150, 150, 150, 0.4)",
-                    showlegend=False,
-                    hovertemplate="%{customdata}<extra></extra>",
-                    customdata=hover_texts,
-                )
-            )
-
-        fig.update_layout(
-            **PLOTLY_LAYOUT,
-            barmode="stack",
-            xaxis=dict(**AXIS_STYLE, title="Plays"),
-            yaxis=dict(showgrid=False, title=None, ticksuffix="  "),
-            showlegend=False,
-            height=max(30 * _TOP_N, 400),
-            margin=dict(l=160, r=20, t=10, b=40),
-        )
-        return dcc.Graph(figure=fig, config={"displayModeBar": False})
-
-    def _build_top_songs(self, songs: pd.DataFrame) -> dcc.Graph:
-        """Build top 20 songs as horizontal stacked bars by year.
-
-        Labels: "Song Name<br>Artist Name" — two lines.
-        Colour assigned by year from CHART_COLOURS palette.
-        Year legend above plot below title (1 row).
-        Increased left margin for label spacing.
-        Reduced height to ~2/3 of original.
-
-        :param songs: Plays per song DataFrame
-        :return: Plotly Graph component
-        """
-        if songs.empty:
-            return self._empty_chart()
-
-        top = songs.nlargest(_TOP_N, "play_count")
-        top_keys = list(zip(top["artistName"], top["trackName"]))
-        labels = [format_song_label(track, artist) for artist, track in top_keys]
-
-        songs_year = self._data.get("plays_per_year", pd.DataFrame())
-
-        if songs_year.empty:
-            reversed_labels = list(reversed(labels))
-            top_rev = top.iloc[::-1]
-            fig = go.Figure()
-            fig.add_trace(
-                go.Bar(
-                    x=top_rev["play_count"].tolist(),
-                    y=reversed_labels,
-                    orientation="h",
-                    marker_color=GREEN,
-                    opacity=0.85,
-                    showlegend=False,
-                    hovertemplate="%{x:,} plays<extra></extra>",
-                )
-            )
-            fig.update_layout(
-                **PLOTLY_LAYOUT,
-                xaxis=dict(**AXIS_STYLE, title="Plays"),
-                yaxis=dict(
-                    showgrid=False,
-                    title=None,
-                    ticksuffix="  ",
-                    tickfont=dict(size=10),
-                ),
-                showlegend=False,
-                height=max(36 * _TOP_N, 400),
-                margin=dict(l=260, r=20, t=10, b=40),
-            )
-            return dcc.Graph(figure=fig, config={"displayModeBar": False})
-
-        years = sorted(songs_year["year"].unique())
-        year_colours = {
-            year: CHART_COLOURS[i % len(CHART_COLOURS)] for i, year in enumerate(years)
-        }
-        reversed_labels = list(reversed(labels))
-        reversed_keys = list(reversed(top_keys))
-
-        fig = go.Figure()
-        # Pre-index year data by (artist, track, year) for O(1) lookups
-        year_lookup = dict(
-            zip(
-                zip(
-                    songs_year["artistName"],
-                    songs_year["trackName"],
-                    songs_year["year"],
-                ),
-                songs_year["plays"].astype(int),
-            )
-        )
-
-        for year in years:
-            year_values = []
-            for artist, track in reversed_keys:
-                year_values.append(year_lookup.get((artist, track, year), 0))
-
-            if sum(year_values) == 0:
-                continue
-
-            fig.add_trace(
-                go.Bar(
-                    x=year_values,
-                    y=reversed_labels,
-                    orientation="h",
-                    name=str(year),
-                    marker_color=year_colours[year],
-                    opacity=0.85,
-                    showlegend=True,
-                    hovertemplate=f"{year}<br>%{{x:,}} plays<extra></extra>",
-                )
-            )
-
-        fig.update_layout(
-            **PLOTLY_LAYOUT,
-            barmode="stack",
-            xaxis=dict(**AXIS_STYLE, title="Plays"),
-            yaxis=dict(
-                showgrid=False,
-                title=None,
-                ticksuffix="  ",
-                tickfont=dict(size=10),
-            ),
-            showlegend=True,
-            legend=dict(
-                font=dict(size=11),
-                orientation="h",
-                yanchor="bottom",
-                y=1.02,
-                xanchor="left",
-                x=0,
-            ),
-            height=max(36 * _TOP_N, 400),
-            margin=dict(l=260, r=20, t=40, b=40),
-        )
-        return dcc.Graph(figure=fig, config={"displayModeBar": False})
-
-    def _build_top_albums(
-        self, albums: pd.DataFrame, all_plays: pd.DataFrame
-    ) -> dcc.Graph:
-        """Build top 20 albums with color by song rank position.
-
-        Single artist per album (uses plays_per_album.artistName as canonical).
-        Same stacking/colour/grey-other style as Top 20 Artists.
-        Hover: "Song - Artist\\nN plays".
-
-        :param albums: Plays per album DataFrame
-        :param all_plays: Valid plays DataFrame
-        :return: Plotly Graph component
-        """
-        if albums.empty:
-            return self._empty_chart()
-
-        # Filter albums with 5+ unique tracks
-        filtered = albums[albums["unique_tracks"] >= _MIN_ALBUM_TRACKS]
-        if filtered.empty:
-            return self._empty_chart()
-
-        top = filtered.nlargest(_TOP_N, "play_count")
-
-        # Build labels — album + single canonical artist from plays_per_album
-        labels = []
-        top_album_keys: list[tuple[str, str]] = []  # (albumName, artistName)
-        for _, row in top.iterrows():
-            album = str(row["albumName"])
-            artist = str(row["artistName"])
-            top_album_keys.append((album, artist))
-            labels.append(f"{album}<br>{artist}")
-
-        top_album_names = [k[0] for k in top_album_keys]
-        top_album_artists = [k[1] for k in top_album_keys]
-
-        # Get per-album per-song play counts from valid_plays
-        # Filter by (albumName, artistName) pairs to avoid cross-artist pooling
-        top_album_keys_df = pd.DataFrame(
-            list(top_album_keys), columns=["albumName", "artistName"]
-        )
-        album_plays_subset = all_plays.merge(
-            top_album_keys_df, on=["albumName", "artistName"], how="inner"
-        )
-        album_song_data = (
-            album_plays_subset.groupby(["albumName", "artistName", "trackName"])
-            .size()
-            .reset_index(name="plays")
-        )
-
-        # Assign rank within each (album, artist)
-        album_song_data["rank"] = (
-            album_song_data.groupby(["albumName", "artistName"])["plays"]
-            .rank(method="first", ascending=False)
-            .astype(int)
-        )
-
-        reversed_labels = list(reversed(labels))
-        reversed_keys = list(reversed(top_album_keys))
-
-        # Pre-index album song data for fast lookups
-        above_threshold = album_song_data[album_song_data["plays"] > _OTHER_THRESHOLD]
-        below_threshold = album_song_data[album_song_data["plays"] <= _OTHER_THRESHOLD]
-
-        # Build lookup: (album, artist) -> {rank -> row_dict}
-        album_rank_lookup: dict[tuple, dict[int, dict]] = {}
-        for album_name, artist_name, rank_val, plays, track in zip(
-            above_threshold["albumName"],
-            above_threshold["artistName"],
-            above_threshold["rank"].astype(int),
-            above_threshold["plays"].astype(int),
-            above_threshold["trackName"],
-        ):
-            key = (album_name, artist_name)
-            if key not in album_rank_lookup:
-                album_rank_lookup[key] = {}
-            album_rank_lookup[key][rank_val] = {
-                "plays": plays,
-                "trackName": track,
-            }
-
-        max_rank = (
-            int(above_threshold["rank"].max()) if not above_threshold.empty else 0
-        )
-
-        other_data: dict[tuple[str, str], int] = {}
-        if not below_threshold.empty:
-            other_agg = below_threshold.groupby(["albumName", "artistName"])[
-                "plays"
-            ].sum()
-            for album, artist in top_album_keys:
-                if (album, artist) in other_agg.index:
-                    other_data[(album, artist)] = int(other_agg[(album, artist)])
-
-        fig = go.Figure()
-
-        # Add traces by rank position
-        for rank in range(1, max_rank + 1):
-            x_values = []
-            y_values = []
-            hover_texts = []
-
-            for i, (album, artist) in enumerate(reversed_keys):
-                rank_data = album_rank_lookup.get((album, artist), {}).get(rank)
-                if rank_data:
-                    x_values.append(rank_data["plays"])
-                    y_values.append(reversed_labels[i])
-                    hover_texts.append(
-                        f"{rank_data['trackName']} - {artist}<br>"
-                        f"{rank_data['plays']} plays"
-                    )
-                else:
-                    x_values.append(0)
-                    y_values.append(reversed_labels[i])
-                    hover_texts.append("")
-
-            colour = CHART_COLOURS[(rank - 1) % len(CHART_COLOURS)]
-
-            fig.add_trace(
-                go.Bar(
-                    x=x_values,
-                    y=y_values,
-                    orientation="h",
-                    marker_color=colour,
-                    opacity=0.85,
-                    showlegend=False,
-                    hovertemplate="%{customdata}<extra></extra>",
-                    customdata=hover_texts,
-                )
-            )
-
-        # Add grey "Other" bar for songs with ≤5 plays
-        if other_data:
-            x_values = []
-            y_values = []
-            hover_texts = []
-            for i, (album, artist) in enumerate(reversed_keys):
-                plays = other_data.get((album, artist), 0)
-                x_values.append(plays)
-                y_values.append(reversed_labels[i])
-                hover_texts.append(f"Other<br>{plays} plays" if plays > 0 else "")
-
-            fig.add_trace(
-                go.Bar(
-                    x=x_values,
-                    y=y_values,
-                    orientation="h",
-                    marker_color="rgba(150, 150, 150, 0.4)",
-                    showlegend=False,
-                    hovertemplate="%{customdata}<extra></extra>",
-                    customdata=hover_texts,
-                )
-            )
-
-        fig.update_layout(
-            **PLOTLY_LAYOUT,
-            barmode="stack",
-            xaxis=dict(**AXIS_STYLE, title="Plays"),
-            yaxis=dict(
-                showgrid=False,
-                title=None,
-                ticksuffix="  ",
-                tickfont=dict(size=10),
-            ),
-            showlegend=False,
-            height=max(30 * _TOP_N, 400),
-            margin=dict(l=260, r=20, t=10, b=40),
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
@@ -1056,7 +1191,6 @@ class OverviewTab:
         df = all_plays.copy()
         df["date"] = pd.to_datetime(df["timestamp"]).dt.date
         df["date_dt"] = pd.to_datetime(df["date"])
-        # Monday-based week start
         df["week_start"] = df["date_dt"] - pd.to_timedelta(
             df["date_dt"].dt.dayofweek, unit="D"
         )
@@ -1070,7 +1204,7 @@ class OverviewTab:
         sunday = monday + timedelta(days=6)
 
         def _fmt_date(dt: pd.Timestamp) -> str:
-            return f"{dt.strftime('%A')} {_ordinal(dt.day)} " f"{dt.strftime('%B %Y')}"
+            return f"{dt.strftime('%A')} {_ordinal(dt.day)} {dt.strftime('%B %Y')}"
 
         return (_fmt_date(monday), _fmt_date(sunday), int(best["plays"]))
 
@@ -1126,7 +1260,10 @@ class OverviewTab:
             return ("N/A", 0.0)
         idx = df["hours_listened"].idxmax()
         row = df.loc[idx]
-        date_str = f"{row['date'].strftime('%A')} {_ordinal(row['date'].day)} {row['date'].strftime('%B %Y')}"
+        date_str = (
+            f"{row['date'].strftime('%A')} {_ordinal(row['date'].day)} "
+            f"{row['date'].strftime('%B %Y')}"
+        )
         return (date_str, float(row["hours_listened"]))
 
     @staticmethod
