@@ -449,7 +449,12 @@ class UnwrappedTab:
             best_day_str = "N/A"
 
         # Stacked monthly bar chart by song
-        fig = _build_stacked_month_bar(year_plays, year)
+        # threshold = max(5, 2% of year artist plays)
+        total_year_plays = len(year_plays)
+        other_threshold = max(5, int(total_year_plays * 0.02))
+        fig = _build_stacked_month_bar(
+            year_plays, year, other_threshold=other_threshold
+        )
 
         return html.Div(
             [
@@ -617,8 +622,8 @@ class UnwrappedTab:
         else:
             best_day_str = "N/A"
 
-        # Stacked monthly bar chart by song
-        fig = _build_stacked_month_bar(year_plays, year)
+        # Stacked monthly bar chart by song — no "Other" grouping for albums
+        fig = _build_stacked_month_bar(year_plays, year, other_threshold=None)
 
         return html.Div(
             [
@@ -1994,17 +1999,18 @@ def _ordinal(n: int) -> str:
     return f"{n}{suffix}"
 
 
-_OTHER_MONTH_THRESHOLD = 1  # songs with ≤ this many total plays → "Other"
-
-
-def _build_stacked_month_bar(plays: pd.DataFrame, year: int) -> go.Figure:
+def _build_stacked_month_bar(
+    plays: pd.DataFrame, year: int, other_threshold: int | None = None
+) -> go.Figure:
     """Build a stacked monthly bar chart with individual songs as stacks.
 
-    Songs with total plays ≤ _OTHER_MONTH_THRESHOLD in the year are
-    aggregated into a grey "Other" bar.
+    Songs with total plays ≤ other_threshold are aggregated into a grey
+    "Other" bar. Pass other_threshold=None to show all songs individually.
 
     :param plays: DataFrame of plays for the period (must have trackName, timestamp)
     :param year: Year (used only for context, all plays assumed filtered)
+    :param other_threshold: Plays at-or-below which a song goes into Other.
+        None means no grouping.
     :return: Plotly Figure
     """
     if plays.empty:
@@ -2022,12 +2028,16 @@ def _build_stacked_month_bar(plays: pd.DataFrame, year: int) -> go.Figure:
         .reset_index(name="total")
         .sort_values("total", ascending=False)
     )
-    sig_songs = song_totals[song_totals["total"] > _OTHER_MONTH_THRESHOLD][
-        "trackName"
-    ].tolist()
-    other_songs = set(
-        song_totals[song_totals["total"] <= _OTHER_MONTH_THRESHOLD]["trackName"]
-    )
+    if other_threshold is not None:
+        sig_songs = song_totals[song_totals["total"] > other_threshold][
+            "trackName"
+        ].tolist()
+        other_songs = set(
+            song_totals[song_totals["total"] <= other_threshold]["trackName"]
+        )
+    else:
+        sig_songs = song_totals["trackName"].tolist()
+        other_songs: set = set()
 
     # Per-song per-month counts
     song_month = df.groupby(["trackName", "month_num"]).size().reset_index(name="plays")

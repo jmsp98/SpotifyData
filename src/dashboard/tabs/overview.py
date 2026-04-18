@@ -49,7 +49,7 @@ from src.dashboard.components import (
 
 _TOP_N = 20
 _MIN_ALBUM_TRACKS = 5
-_OTHER_THRESHOLD = 1  # songs with ≤ this many plays → "Other" in stacked bars
+_ARTIST_OTHER_FIXED = 10  # minimum play threshold for "Other" in artist bars
 
 _BTN_BASE_STYLE: dict = {
     "display": "inline-block",
@@ -571,7 +571,12 @@ class OverviewTab:
             best_day_str = "N/A"
 
         # Stacked yearly bar chart by song
-        fig = self._build_stacked_year_bar(artist_plays)
+        # threshold = max(10, 2% of all-time artist plays)
+        total_artist_plays = len(artist_plays)
+        other_threshold = max(_ARTIST_OTHER_FIXED, int(total_artist_plays * 0.02))
+        fig = self._build_stacked_year_bar(
+            artist_plays, other_threshold=other_threshold
+        )
 
         return html.Div(
             [
@@ -743,8 +748,8 @@ class OverviewTab:
         else:
             best_day_str = "N/A"
 
-        # Stacked yearly bar chart by song
-        fig = self._build_stacked_year_bar(album_plays)
+        # Stacked yearly bar chart by song — no "Other" grouping for albums
+        fig = self._build_stacked_year_bar(album_plays, other_threshold=None)
 
         return html.Div(
             [
@@ -775,13 +780,17 @@ class OverviewTab:
         )
 
     @staticmethod
-    def _build_stacked_year_bar(plays: pd.DataFrame) -> go.Figure:
+    def _build_stacked_year_bar(
+        plays: pd.DataFrame, other_threshold: int | None = None
+    ) -> go.Figure:
         """Build a stacked bar chart by year with individual songs as stacks.
 
-        Songs with total plays ≤ _OTHER_THRESHOLD are aggregated into a grey
-        "Other" bar.
+        Songs with total plays ≤ other_threshold are aggregated into a grey
+        "Other" bar. Pass other_threshold=None to show all songs individually.
 
         :param plays: DataFrame of plays (must have trackName, year columns)
+        :param other_threshold: Plays at-or-below which a song goes into Other.
+            None means no grouping.
         :return: Plotly Figure
         """
         # Get all-time song totals to determine colour assignment and Other
@@ -793,12 +802,16 @@ class OverviewTab:
         )
 
         # Separate significant songs from "Other"
-        sig_songs = song_totals[song_totals["total"] > _OTHER_THRESHOLD][
-            "trackName"
-        ].tolist()
-        other_songs = set(
-            song_totals[song_totals["total"] <= _OTHER_THRESHOLD]["trackName"]
-        )
+        if other_threshold is not None:
+            sig_songs = song_totals[song_totals["total"] > other_threshold][
+                "trackName"
+            ].tolist()
+            other_songs = set(
+                song_totals[song_totals["total"] <= other_threshold]["trackName"]
+            )
+        else:
+            sig_songs = song_totals["trackName"].tolist()
+            other_songs: set = set()
 
         # Build per-song per-year counts
         song_year = (
