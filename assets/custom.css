@@ -11,8 +11,8 @@
 /* Trigger button (the visible dropdown bar) */
 .dash-dropdown-trigger,
 .dash-dropdown-grid-container.dash-dropdown-trigger {
-    background-color: #282828 !important;
-    border: 1px solid #333333 !important;
+    background-color: #1E242E !important;
+    border: 1px solid #2D3643 !important;
     border-radius: 4px !important;
     color: #FFFFFF !important;
     min-height: 36px;
@@ -25,9 +25,9 @@
 
 /* Individual value items (multi-select tags) */
 .dash-dropdown-value-item {
-    background-color: #1DB954 !important;
-    border-color: #1DB954 !important;
-    color: #FFFFFF !important;
+    background-color: #22D3EE !important;
+    border-color: #22D3EE !important;
+    color: #14181F !important;
 }
 
 /* Multi-select count badge */
@@ -71,45 +71,45 @@
 
 /* Dropdown popup content */
 .dash-dropdown-content {
-    background-color: #282828 !important;
-    border: 1px solid #333333 !important;
+    background-color: #1E242E !important;
+    border: 1px solid #2D3643 !important;
     border-radius: 4px !important;
 }
 
 /* Options container */
 .dash-dropdown-options {
-    background-color: #282828 !important;
+    background-color: #1E242E !important;
 }
 
 /* Individual option */
 .dash-dropdown-option {
-    background-color: #282828 !important;
+    background-color: #1E242E !important;
     color: #FFFFFF !important;
 }
 
 /* Hovered / focused option */
 .dash-dropdown-option:hover,
 .dash-dropdown-option[data-highlighted] {
-    background-color: #1DB954 !important;
-    color: #FFFFFF !important;
+    background-color: #22D3EE !important;
+    color: #14181F !important;
 }
 
 /* Selected option highlight (checked but not hovered) */
 .dash-dropdown-option[data-state="checked"] {
-    background-color: #333333 !important;
+    background-color: #2D3643 !important;
     color: #FFFFFF !important;
 }
 
 /* Selected option highlight */
 .dash-dropdown-option[aria-selected="true"] {
-    background-color: #333333 !important;
+    background-color: #2D3643 !important;
     color: #FFFFFF !important;
 }
 
 /* Action buttons (select all / deselect all for multi) */
 .dash-dropdown-actions {
-    background-color: #282828 !important;
-    border-color: #333333 !important;
+    background-color: #1E242E !important;
+    border-color: #2D3643 !important;
 }
 
 .dash-dropdown-action-button {
@@ -125,18 +125,18 @@
     color: #FFFFFF !important;
 }
 
-/* ── Unwrapped dropdown: white trigger text, no green highlight on selected value ── */
-.unwrapped-dropdown .dash-dropdown-option[aria-selected="true"] {
-    background-color: #333333 !important;
+/* ── Your Music in Full dropdown: white trigger text, no green highlight on selected value ── */
+.music-in-full-dropdown .dash-dropdown-option[aria-selected="true"] {
+    background-color: #2D3643 !important;
     color: #FFFFFF !important;
 }
 
-.unwrapped-dropdown .dash-dropdown-value {
+.music-in-full-dropdown .dash-dropdown-value {
     color: #FFFFFF !important;
     background-color: transparent !important;
 }
 
-.unwrapped-dropdown .dash-dropdown-value-item {
+.music-in-full-dropdown .dash-dropdown-value-item {
     background-color: transparent !important;
     border-color: transparent !important;
     color: #FFFFFF !important;
@@ -144,8 +144,8 @@
 
 /* ── Legacy .Select-* classes (kept for any non-dropdown dcc components) ─── */
 .Select-control {
-    background-color: #282828 !important;
-    border-color: #333333 !important;
+    background-color: #1E242E !important;
+    border-color: #2D3643 !important;
     color: #FFFFFF !important;
 }
 
@@ -162,18 +162,18 @@
 }
 
 .Select-menu-outer {
-    background-color: #282828 !important;
-    border-color: #333333 !important;
+    background-color: #1E242E !important;
+    border-color: #2D3643 !important;
 }
 
 .Select-option {
-    background-color: #282828 !important;
+    background-color: #1E242E !important;
     color: #FFFFFF !important;
 }
 
 .Select-option.is-focused {
-    background-color: #333333 !important;
-    color: #1DB954 !important;
+    background-color: #2D3643 !important;
+    color: #22D3EE !important;
 }
 
 /* ── Scrollbar styling ─────────────────────────────────────────────────────*/
@@ -183,11 +183,11 @@
 }
 
 ::-webkit-scrollbar-track {
-    background: #191414;
+    background: #14181F;
 }
 
 ::-webkit-scrollbar-thumb {
-    background: #333333;
+    background: #2D3643;
     border-radius: 4px;
 }
 
@@ -197,6 +197,6 @@
 
 /* ── Landing page tile hover ───────────────────────────────────────────────*/
 .landing-tile:hover {
-    border-color: #1DB954 !important;
+    border-color: #22D3EE !important;
     transform: translateY(-2px);
 }

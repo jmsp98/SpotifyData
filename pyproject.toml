@@ -1,5 +1,5 @@
 [project]
-name = "spotify-data"
+name = "listening-history-dashboard"
 version = "0.1.0"
 description = "Local dashboard for exploring your Spotify Extended Streaming History"
 readme = "README.md"

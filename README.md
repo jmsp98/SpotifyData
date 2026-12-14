@@ -1,7 +1,7 @@
-# Spotify Listening History Dashboard
+# Listening History Dashboard
 
-Explore your own Spotify listening history in your browser: top artists, songs
-and albums, yearly "Unwrapped" summaries, listening clocks, and a lookup for any
+Explore your own listening history in your browser: top artists, songs
+and albums, yearly "Your Music in Full" summaries, listening clocks, and a lookup for any
 artist. Everything runs on your Mac. Your data never leaves your computer.
 
 ## What you need
@@ -76,3 +76,9 @@ scripts/run_dashboard.py   # entry point
 
 There are no automated tests yet. See [CODING_PRINCIPLES.md](CODING_PRINCIPLES.md)
 for code conventions and [AGENTS.md](AGENTS.md) for notes aimed at coding agents.
+
+---
+
+*This is an independent personal project. It is not affiliated with, endorsed
+by, or sponsored by Spotify. It reads only the data export you request from
+Spotify yourself.*

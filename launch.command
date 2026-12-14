@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start the Spotify dashboard. Double-click to run.
+# Start the dashboard. Double-click to run.
 # New data is detected automatically; pass --reprocess from a terminal to force a rebuild.
 cd "$(dirname "$0")" || exit 1
 

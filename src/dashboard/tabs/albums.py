@@ -10,7 +10,14 @@ from dash import html, callback_context
 from dash.dependencies import Input, Output
 from dash.exceptions import PreventUpdate
 
-from src.dashboard.theme import GREEN, WHITE, TEXT_SECONDARY, CARD_BG, CARD_BORDER
+from src.dashboard.theme import (
+    ACCENT,
+    BLACK,
+    WHITE,
+    TEXT_SECONDARY,
+    CARD_BG,
+    CARD_BORDER,
+)
 from src.dashboard.components import (
     create_ranked_table,
     create_section_header,
@@ -36,9 +43,9 @@ _BTN_BASE_STYLE: dict = {
 
 _BTN_ACTIVE_STYLE: dict = {
     **_BTN_BASE_STYLE,
-    "backgroundColor": GREEN,
-    "color": WHITE,
-    "border": f"1px solid {GREEN}",
+    "backgroundColor": ACCENT,
+    "color": BLACK,
+    "border": f"1px solid {ACCENT}",
 }
 
 

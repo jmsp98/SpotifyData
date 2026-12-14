@@ -1,4 +1,4 @@
-"""Reusable UI components for the Spotify dashboard.
+"""Reusable UI components for the dashboard.
 
 Provides factory functions for stat cards, styled data tables, and other
 shared Dash layout elements.
@@ -13,7 +13,7 @@ from src.dashboard.theme import (
     CARD_BG,
     CARD_BORDER,
     CHART_COLOURS,
-    GREEN,
+    ACCENT,
     HIGHLIGHT_CARD_STYLE,
     STAT_CARD_STYLE,
     TEXT_SECONDARY,
@@ -34,7 +34,7 @@ def create_stat_card(
     :param title: Short label displayed above the value (e.g. "Total Hours")
     :param value: Primary metric text (e.g. "4,321")
     :param subtitle: Optional secondary text below the value
-    :param highlight: If True, adds a green left-border accent
+    :param highlight: If True, adds a cyan left-border accent
     :return: Dash Bootstrap Card component
     """
     style = HIGHLIGHT_CARD_STYLE if highlight else STAT_CARD_STYLE
@@ -89,7 +89,7 @@ def create_stat_card_with_delta(
     :param value: Primary metric text
     :param delta: Delta text (e.g. "+12%") or None
     :param delta_positive: Whether delta is a positive change
-    :param highlight: If True, adds green left-border accent
+    :param highlight: If True, adds cyan left-border accent
     :return: Dash Bootstrap Card component
     """
     delta_colour = POSITIVE_DELTA if delta_positive else NEGATIVE_DELTA
@@ -215,7 +215,7 @@ def create_ranked_table(
     """Create a styled ranked table with optional title.
 
     Each row in *rows_data* is a list of cell strings. The first cell is
-    treated as the rank column (green, bold).
+    treated as the rank column (cyan, bold).
 
     :param headers: Column header strings
     :param rows_data: List of rows, each a list of cell values
@@ -237,7 +237,7 @@ def create_ranked_table(
             if j == 0:
                 # Rank column
                 style = {
-                    "color": GREEN,
+                    "color": ACCENT,
                     "fontWeight": "700",
                     "padding": "8px 12px",
                     "width": "40px",
@@ -297,7 +297,7 @@ def generate_bar_colours(n: int) -> list[str]:
     """Generate a list of varied colours for bar charts.
 
     Uses the CHART_COLOURS palette, cycling if needed, to avoid monotone
-    green bars across all charts (Item 2).
+    cyan bars across all charts (Item 2).
 
     :param n: Number of colours needed
     :return: List of hex colour strings

@@ -22,10 +22,11 @@ from dash import html, dcc, Input, Output, State, ALL, ctx, no_update
 import dash_bootstrap_components as dbc
 
 from src.dashboard.theme import (
+    BLACK,
     CHART_COLOURS,
     DARK_SURFACE,
-    GREEN,
-    PURPLE,
+    ACCENT,
+    ACCENT_2,
     PLOTLY_LAYOUT,
     AXIS_STYLE,
     WHITE,
@@ -66,9 +67,9 @@ _BTN_BASE_STYLE: dict = {
 
 _BTN_ACTIVE_STYLE: dict = {
     **_BTN_BASE_STYLE,
-    "backgroundColor": GREEN,
-    "color": WHITE,
-    "border": f"1px solid {GREEN}",
+    "backgroundColor": ACCENT,
+    "color": BLACK,
+    "border": f"1px solid {ACCENT}",
 }
 
 
@@ -583,7 +584,7 @@ class OverviewTab:
                 html.P(
                     f"Top songs for {artist_name}:",
                     style={
-                        "color": GREEN,
+                        "color": ACCENT,
                         "fontSize": "12px",
                         "fontWeight": "600",
                         "margin": "0 0 4px 0",
@@ -660,7 +661,7 @@ class OverviewTab:
             go.Bar(
                 x=years,
                 y=yearly["plays"].tolist(),
-                marker_color=GREEN,
+                marker_color=ACCENT,
                 opacity=0.85,
                 hovertemplate="%{x}: %{y} plays<extra></extra>",
             )
@@ -679,7 +680,7 @@ class OverviewTab:
                 html.P(
                     f"{song_key} by {artist} — {total} plays all-time",
                     style={
-                        "color": GREEN,
+                        "color": ACCENT,
                         "fontSize": "12px",
                         "fontWeight": "600",
                         "margin": "0 0 4px 0",
@@ -756,7 +757,7 @@ class OverviewTab:
                 html.P(
                     f"Top songs from {album_key} - {album_artist}:",
                     style={
-                        "color": GREEN,
+                        "color": ACCENT,
                         "fontSize": "12px",
                         "fontWeight": "600",
                         "margin": "0 0 4px 0",
@@ -887,7 +888,7 @@ class OverviewTab:
     # ── Chart builders ───────────────────────────────────────────────────
 
     def _build_listening_over_time(self, daily: pd.DataFrame) -> dcc.Graph:
-        """Build weekly area chart — green only.
+        """Build weekly area chart — cyan only.
 
         :param daily: Daily listening DataFrame
         :return: Plotly Graph component
@@ -902,8 +903,8 @@ class OverviewTab:
                 x=weekly["date"],
                 y=weekly["hours_listened"],
                 fill="tozeroy",
-                line=dict(color=GREEN, width=1),
-                fillcolor="rgba(29, 185, 84, 0.3)",
+                line=dict(color=ACCENT, width=1),
+                fillcolor="rgba(34, 211, 238, 0.3)",
                 name="Weekly",
                 showlegend=False,
                 hovertemplate="%{x|%B %d, %Y}<br>%{y:.1f} hours<extra></extra>",
@@ -924,7 +925,7 @@ class OverviewTab:
     ) -> html.Div:
         """Build two separate polar charts side by side.
 
-        Left: Last 12 Months (green). Right: All Time (purple).
+        Left: Last 12 Months (cyan). Right: All Time (amber).
 
         :param hourly: Hourly listening pattern DataFrame
         :param all_plays: Valid plays DataFrame
@@ -963,12 +964,12 @@ class OverviewTab:
             radialaxis=dict(
                 showticklabels=True,
                 tickfont=dict(color=TEXT_SECONDARY, size=9),
-                gridcolor="#333333",
+                gridcolor="#2D3643",
                 range=[0, shared_r_max],
             ),
             angularaxis=dict(
                 tickfont=dict(color=WHITE, size=10),
-                gridcolor="#333333",
+                gridcolor="#2D3643",
                 direction="clockwise",
                 period=360,
                 tickmode="array",
@@ -984,7 +985,7 @@ class OverviewTab:
                 theta=theta_vals,
                 width=[12] * 24,
                 name="Last 12 Months",
-                marker_color=GREEN,
+                marker_color=ACCENT,
                 opacity=0.75,
                 hovertemplate=(
                     "%{customdata}<br>%{r:.1f} min/day<extra>Last 12 Months</extra>"
@@ -1013,7 +1014,7 @@ class OverviewTab:
                 theta=theta_vals,
                 width=[12] * 24,
                 name="All Time",
-                marker_color=PURPLE,
+                marker_color=ACCENT_2,
                 opacity=0.6,
                 hovertemplate=(
                     "%{customdata}<br>%{r:.1f} min/day<extra>All Time</extra>"
@@ -1096,7 +1097,7 @@ class OverviewTab:
                 x=l12m_avg["day_name"],
                 y=l12m_avg["hours_listened"],
                 name="Last 12 Months",
-                marker_color=GREEN,
+                marker_color=ACCENT,
                 opacity=0.85,
                 hovertemplate=(
                     "%{x}<br>%{y:.2f} hours/day<extra>Last 12 Months</extra>"
@@ -1108,7 +1109,7 @@ class OverviewTab:
                 x=all_avg["day_name"],
                 y=all_avg["hours_listened"],
                 name="All Time",
-                marker_color=PURPLE,
+                marker_color=ACCENT_2,
                 opacity=0.7,
                 hovertemplate="%{x}<br>%{y:.2f} hours/day<extra>All Time</extra>",
             )

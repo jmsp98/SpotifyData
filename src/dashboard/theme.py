@@ -1,42 +1,42 @@
-"""Spotify-themed colour palette and shared style constants for the dashboard."""
+"""Colour palette and shared style constants for the dashboard."""
 
 # ── Primary palette ──────────────────────────────────────────────────────────
-BLACK = "#191414"
-DARK_SURFACE = "#212121"
-CARD_BG = "#282828"
-CARD_BORDER = "#333333"
-GREEN = "#1DB954"
-PURPLE = "#B026FF"
+BLACK = "#14181F"
+DARK_SURFACE = "#1A2029"
+CARD_BG = "#1E242E"
+CARD_BORDER = "#2D3643"
+ACCENT = "#22D3EE"  # cyan
+ACCENT_2 = "#F5A524"  # amber
 WHITE = "#FFFFFF"
 TEXT_SECONDARY = "#B3B3B3"
 
 # ── Multi-series chart colours ───────────────────────────────────────────────
 # 20 colours ordered for maximum contrast on a dark background.
 CHART_COLOURS = [
-    GREEN,  # Spotify green
-    "#B026FF",  # purple
-    "#1E90FF",  # blue
+    ACCENT,  # cyan
+    ACCENT_2,  # amber
+    "#3B82F6",  # blue
     "#FF6B35",  # warm orange
-    "#FF69B4",  # pink
-    "#2EC4B6",  # teal
+    "#2DD4BF",  # teal
     "#FFD166",  # gold
     "#EF476F",  # coral red
-    "#06D6A0",  # mint
+    "#818CF8",  # indigo
     "#118AB2",  # cerulean
-    "#E040FB",  # bright magenta
-    "#00BCD4",  # cyan
-    "#FF9800",  # amber
-    "#8BC34A",  # light green
-    "#7C4DFF",  # deep purple
+    "#E11D48",  # crimson
+    "#38BDF8",  # sky
+    "#FB923C",  # light orange
+    "#0EA5E9",  # azure
+    "#6366F1",  # deep indigo
     "#F44336",  # red
     "#26C6DA",  # light cyan
     "#FFAB40",  # orange accent
-    "#CE93D8",  # lavender
+    "#94A3B8",  # slate
     "#4DD0E1",  # aqua
+    "#FBBF24",  # yellow
 ]
 
 # ── Delta / comparison indicators ────────────────────────────────────────────
-POSITIVE_DELTA = "#1DB954"
+POSITIVE_DELTA = "#2DD4BF"
 NEGATIVE_DELTA = "#EF476F"
 
 # ── Plotly layout defaults ───────────────────────────────────────────────────
@@ -47,7 +47,7 @@ PLOTLY_LAYOUT = dict(
     plot_bgcolor=DARK_SURFACE,
     font=dict(
         color=WHITE,
-        family="Circular, Helvetica, Arial, sans-serif",
+        family="-apple-system, Helvetica Neue, Helvetica, Arial, sans-serif",
         size=11,
     ),
     hoverlabel=dict(
@@ -61,8 +61,8 @@ PLOTLY_LAYOUT = dict(
 
 # ── Shared axis styling ─────────────────────────────────────────────────────
 AXIS_STYLE = dict(
-    gridcolor="#333333",
-    zerolinecolor="#444444",
+    gridcolor="#2D3643",
+    zerolinecolor="#3A4555",
     showgrid=True,
     gridwidth=1,
     tickfont=dict(size=11),
@@ -83,5 +83,5 @@ STAT_CARD_STYLE = {
 
 HIGHLIGHT_CARD_STYLE = {
     **STAT_CARD_STYLE,
-    "borderLeft": f"4px solid {GREEN}",
+    "borderLeft": f"4px solid {ACCENT}",
 }

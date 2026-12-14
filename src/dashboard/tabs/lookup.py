@@ -22,7 +22,7 @@ import dash
 from src.dashboard.theme import (
     CHART_COLOURS,
     DARK_SURFACE,
-    GREEN,
+    ACCENT,
     PLOTLY_LAYOUT,
     AXIS_STYLE,
     WHITE,
@@ -394,7 +394,7 @@ class LookupTab:
             html.H3(
                 artist_name,
                 style={
-                    "color": GREEN,
+                    "color": ACCENT,
                     "fontWeight": "700",
                     "marginBottom": "16px",
                 },
@@ -485,7 +485,7 @@ class LookupTab:
             html.H3(
                 track_name,
                 style={
-                    "color": GREEN,
+                    "color": ACCENT,
                     "fontWeight": "700",
                     "marginBottom": "4px",
                 },
@@ -538,8 +538,8 @@ class LookupTab:
                 y=artist_monthly["plays"],
                 name=artist_name,
                 fill="tozeroy",
-                line=dict(color=GREEN, width=2),
-                fillcolor="rgba(29, 185, 84, 0.2)",
+                line=dict(color=ACCENT, width=2),
+                fillcolor="rgba(34, 211, 238, 0.2)",
                 hovertemplate=(
                     f"{artist_name}<br>" "%{x}<br>" "%{y} plays<extra></extra>"
                 ),
@@ -608,8 +608,8 @@ class LookupTab:
                 y=song_monthly["plays"],
                 name=track_name[:30],
                 fill="tozeroy",
-                line=dict(color=GREEN, width=2),
-                fillcolor="rgba(29, 185, 84, 0.2)",
+                line=dict(color=ACCENT, width=2),
+                fillcolor="rgba(34, 211, 238, 0.2)",
                 hovertemplate=(
                     f"{track_name}<br>" "%{x}<br>" "%{y} plays<extra></extra>"
                 ),
@@ -712,8 +712,8 @@ class LookupTab:
                 y=day_names,
                 colorscale=[
                     [0, DARK_SURFACE],
-                    [0.5, "rgba(29, 185, 84, 0.5)"],
-                    [1, GREEN],
+                    [0.5, "rgba(34, 211, 238, 0.5)"],
+                    [1, ACCENT],
                 ],
                 showscale=False,
                 hovertemplate="%{y} %{x}<br>%{z} plays<extra></extra>",
@@ -750,7 +750,7 @@ class LookupTab:
                 x=artist_yearly["year"],
                 y=artist_yearly["plays"],
                 name=artist_name,
-                marker_color=GREEN,
+                marker_color=ACCENT,
                 hovertemplate=(
                     f"{artist_name}<br>" "%{x}<br>" "%{y:,} plays<extra></extra>"
                 ),
@@ -808,7 +808,7 @@ class LookupTab:
                 x=song_yearly["year"],
                 y=song_yearly["plays"],
                 name=track_name[:30],
-                marker_color=GREEN,
+                marker_color=ACCENT,
                 hovertemplate=(
                     f"{track_name}<br>" "%{x}<br>" "%{y:,} plays<extra></extra>"
                 ),

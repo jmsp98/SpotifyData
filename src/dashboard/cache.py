@@ -1,4 +1,4 @@
-"""Data caching with hash-based invalidation for the Spotify dashboard.
+"""Data caching with hash-based invalidation for the dashboard.
 
 Hashes raw data files and stores processed DataFrames to disk so the
 pipeline only re-runs when the underlying data changes (or when the
