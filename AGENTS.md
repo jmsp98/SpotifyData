@@ -13,7 +13,7 @@ data/raw/SpotifyExtendedStreamingHistory/*.json
   → src/pipeline/aggregations.py   play counts per song/artist/album/year
   → src/pipeline/runner.py         RunPipeline.get_all_data() → dict of DataFrames
   → src/dashboard/cache.py         pickle cache, invalidated by a hash of the raw files
-  → src/dashboard/app.py + tabs/   Overview, Unwrapped, Artists, Songs, Albums, Lookup
+  → src/dashboard/app.py + tabs/   Overview, Your Music in Full, Artists, Songs, Albums, Lookup
 ```
 
 Entry point: `scripts/run_dashboard.py` (`--reprocess`, `--port`, `--debug`).
@@ -32,6 +32,17 @@ Entry point: `scripts/run_dashboard.py` (`--reprocess`, `--port`, `--debug`).
 - British English in code comments and UI text; full month names ("July").
 - Never commit anything under `data/` (raw exports, cache, `data/config/` tokens).
 - No tests exist yet; a full test package is planned.
+
+## Spotify terms (effective 7 January 2027)
+
+- Never use the word "Wrapped" (or look-alikes) or Spotify marks in the app name,
+  UI text, tab names or code identifiers.
+- Do not use Spotify's colours, logo or the Circular typeface; the dashboard has
+  its own palette in `src/dashboard/theme.py`.
+- Never paste Spotify API responses (track or artist metadata) into an AI tool.
+  Documentation and API definitions are fine.
+- API-derived metadata may only be cached temporarily; delete it when stale or
+  when the user disconnects.
 
 ## Launchers
 

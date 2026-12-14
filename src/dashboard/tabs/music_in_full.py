@@ -1,14 +1,14 @@
-"""Unwrapped tab — Spotify Unwrapped-style yearly stats with interactive elements.
+"""Your Music in Full tab — yearly stats with interactive elements.
 
 UI feedback round restructure:
-  - Year dropdown: green text only, no green bg highlight.
+  - Year dropdown: cyan text only, no cyan bg highlight.
   - Album stat card: show artist before plays.
   - Seasonal heatmap moved right after stat boxes.
   - Top 10 tables (artists/songs/albums) — no click-to-expand detail.
   - Below tables: artist buttons → song buttons → album buttons.
-  - Selected buttons: green bg + white text.
-  - Listening clock: two separate polar charts (L12M=year green left,
-    all-time/compare purple right).
+  - Selected buttons: cyan bg + white text.
+  - Listening clock: two separate polar charts (L12M=year cyan left,
+    all-time/compare amber right).
   - Removed: stacked bar for top 10 artists, weekly listening plots.
   - Monthly listening: proper monthly average from complete 12-month
     periods only, units in DAYS.
@@ -27,10 +27,11 @@ import dash_bootstrap_components as dbc
 import dash
 
 from src.dashboard.theme import (
+    BLACK,
     CHART_COLOURS,
     DARK_SURFACE,
-    GREEN,
-    PURPLE,
+    ACCENT,
+    ACCENT_2,
     PLOTLY_LAYOUT,
     AXIS_STYLE,
     WHITE,
@@ -85,14 +86,14 @@ _BTN_BASE_STYLE: dict = {
 
 _BTN_ACTIVE_STYLE: dict = {
     **_BTN_BASE_STYLE,
-    "backgroundColor": GREEN,
-    "color": WHITE,
-    "border": f"1px solid {GREEN}",
+    "backgroundColor": ACCENT,
+    "color": BLACK,
+    "border": f"1px solid {ACCENT}",
 }
 
 
-class UnwrappedTab:
-    """Spotify Unwrapped-style yearly breakdown with button-based detail panels.
+class YourMusicInFullTab:
+    """Yearly breakdown with button-based detail panels.
 
     Visualisations (top to bottom):
       - Year / compare year selectors
@@ -105,7 +106,7 @@ class UnwrappedTab:
       - Song buttons → detail panel
       - Album buttons → detail panel
       - Daily Listening Behaviour (two separate polar clocks)
-      - Monthly Listening (green year left, purple compare right, DAYS)
+      - Monthly Listening (cyan year left, amber compare right, DAYS)
       - New Discoveries section
     """
 
@@ -118,9 +119,9 @@ class UnwrappedTab:
         self._years = self._get_available_years()
 
     def get_layout(self) -> html.Div:
-        """Build the Unwrapped tab shell with year selectors and content area.
+        """Build the Your Music in Full tab shell with year selectors and content area.
 
-        :return: Div containing unwrapped tab components
+        :return: Div containing Your Music in Full tab components
         """
         year_options = [{"label": str(y), "value": y} for y in self._years]
         compare_options = [{"label": "All-time Average", "value": "avg"}] + year_options
@@ -130,7 +131,7 @@ class UnwrappedTab:
         return html.Div(
             [
                 html.H2(
-                    "Unwrapped",
+                    "Your Music in Full",
                     style={
                         "color": WHITE,
                         "marginBottom": "20px",
@@ -149,11 +150,11 @@ class UnwrappedTab:
                                     },
                                 ),
                                 dcc.Dropdown(
-                                    id="unwrapped-year",
+                                    id="music-in-full-year",
                                     options=year_options,
                                     value=default_year,
                                     clearable=False,
-                                    className="unwrapped-dropdown",
+                                    className="music-in-full-dropdown",
                                 ),
                             ],
                             md=3,
@@ -168,11 +169,11 @@ class UnwrappedTab:
                                     },
                                 ),
                                 dcc.Dropdown(
-                                    id="unwrapped-compare",
+                                    id="music-in-full-compare",
                                     options=compare_options,
                                     value=None,
                                     placeholder="None",
-                                    className="unwrapped-dropdown",
+                                    className="music-in-full-dropdown",
                                 ),
                             ],
                             md=3,
@@ -180,13 +181,13 @@ class UnwrappedTab:
                     ],
                     className="mb-4",
                 ),
-                html.Div(id="unwrapped-content"),
+                html.Div(id="music-in-full-content"),
                 # Stores for button selection state
-                dcc.Store(id="unwrapped-selected-artist", data=None),
-                dcc.Store(id="unwrapped-selected-song", data=None),
-                dcc.Store(id="unwrapped-selected-album", data=None),
-                dcc.Store(id="unwrapped-discovery-artist", data=None),
-                dcc.Store(id="unwrapped-current-year", data=default_year),
+                dcc.Store(id="music-in-full-selected-artist", data=None),
+                dcc.Store(id="music-in-full-selected-song", data=None),
+                dcc.Store(id="music-in-full-selected-album", data=None),
+                dcc.Store(id="music-in-full-discovery-artist", data=None),
+                dcc.Store(id="music-in-full-current-year", data=default_year),
             ]
         )
 
@@ -211,15 +212,15 @@ class UnwrappedTab:
 
         @app.callback(
             [
-                Output("unwrapped-content", "children"),
-                Output("unwrapped-current-year", "data"),
+                Output("music-in-full-content", "children"),
+                Output("music-in-full-current-year", "data"),
             ],
             [
-                Input("unwrapped-year", "value"),
-                Input("unwrapped-compare", "value"),
+                Input("music-in-full-year", "value"),
+                Input("music-in-full-compare", "value"),
             ],
         )
-        def update_wrapped(year, compare):
+        def update_music_in_full(year, compare):
             if year is None:
                 return html.Div(), None
             return self._build_year_content(year, compare), year
@@ -236,9 +237,9 @@ class UnwrappedTab:
 
         # ── Artist buttons ───────────────────────────────────────────────
         @app.callback(
-            Output("unwrapped-selected-artist", "data"),
-            Input({"type": "unwrapped-artist-btn", "index": ALL}, "n_clicks"),
-            State("unwrapped-selected-artist", "data"),
+            Output("music-in-full-selected-artist", "data"),
+            Input({"type": "music-in-full-artist-btn", "index": ALL}, "n_clicks"),
+            State("music-in-full-selected-artist", "data"),
             prevent_initial_call=True,
         )
         def toggle_artist_btn(n_clicks_list, current):
@@ -248,9 +249,9 @@ class UnwrappedTab:
             return None if current == clicked else clicked
 
         @app.callback(
-            Output({"type": "unwrapped-artist-btn", "index": ALL}, "style"),
-            Input("unwrapped-selected-artist", "data"),
-            State({"type": "unwrapped-artist-btn", "index": ALL}, "id"),
+            Output({"type": "music-in-full-artist-btn", "index": ALL}, "style"),
+            Input("music-in-full-selected-artist", "data"),
+            State({"type": "music-in-full-artist-btn", "index": ALL}, "id"),
             prevent_initial_call=True,
         )
         def highlight_artist_btns(selected, ids):
@@ -261,9 +262,9 @@ class UnwrappedTab:
 
         # ── Song buttons ─────────────────────────────────────────────────
         @app.callback(
-            Output("unwrapped-selected-song", "data"),
-            Input({"type": "unwrapped-song-btn", "index": ALL}, "n_clicks"),
-            State("unwrapped-selected-song", "data"),
+            Output("music-in-full-selected-song", "data"),
+            Input({"type": "music-in-full-song-btn", "index": ALL}, "n_clicks"),
+            State("music-in-full-selected-song", "data"),
             prevent_initial_call=True,
         )
         def toggle_song_btn(n_clicks_list, current):
@@ -273,9 +274,9 @@ class UnwrappedTab:
             return None if current == clicked else clicked
 
         @app.callback(
-            Output({"type": "unwrapped-song-btn", "index": ALL}, "style"),
-            Input("unwrapped-selected-song", "data"),
-            State({"type": "unwrapped-song-btn", "index": ALL}, "id"),
+            Output({"type": "music-in-full-song-btn", "index": ALL}, "style"),
+            Input("music-in-full-selected-song", "data"),
+            State({"type": "music-in-full-song-btn", "index": ALL}, "id"),
             prevent_initial_call=True,
         )
         def highlight_song_btns(selected, ids):
@@ -286,9 +287,9 @@ class UnwrappedTab:
 
         # ── Album buttons ────────────────────────────────────────────────
         @app.callback(
-            Output("unwrapped-selected-album", "data"),
-            Input({"type": "unwrapped-album-btn", "index": ALL}, "n_clicks"),
-            State("unwrapped-selected-album", "data"),
+            Output("music-in-full-selected-album", "data"),
+            Input({"type": "music-in-full-album-btn", "index": ALL}, "n_clicks"),
+            State("music-in-full-selected-album", "data"),
             prevent_initial_call=True,
         )
         def toggle_album_btn(n_clicks_list, current):
@@ -298,9 +299,9 @@ class UnwrappedTab:
             return None if current == clicked else clicked
 
         @app.callback(
-            Output({"type": "unwrapped-album-btn", "index": ALL}, "style"),
-            Input("unwrapped-selected-album", "data"),
-            State({"type": "unwrapped-album-btn", "index": ALL}, "id"),
+            Output({"type": "music-in-full-album-btn", "index": ALL}, "style"),
+            Input("music-in-full-selected-album", "data"),
+            State({"type": "music-in-full-album-btn", "index": ALL}, "id"),
             prevent_initial_call=True,
         )
         def highlight_album_btns(selected, ids):
@@ -316,10 +317,10 @@ class UnwrappedTab:
         """
 
         @app.callback(
-            Output("unwrapped-artist-detail", "children"),
+            Output("music-in-full-artist-detail", "children"),
             [
-                Input("unwrapped-selected-artist", "data"),
-                Input("unwrapped-current-year", "data"),
+                Input("music-in-full-selected-artist", "data"),
+                Input("music-in-full-current-year", "data"),
             ],
         )
         def render_artist_detail(artist_name, year):
@@ -328,10 +329,10 @@ class UnwrappedTab:
             return self._build_artist_detail(artist_name, int(year))
 
         @app.callback(
-            Output("unwrapped-song-detail", "children"),
+            Output("music-in-full-song-detail", "children"),
             [
-                Input("unwrapped-selected-song", "data"),
-                Input("unwrapped-current-year", "data"),
+                Input("music-in-full-selected-song", "data"),
+                Input("music-in-full-current-year", "data"),
             ],
         )
         def render_song_detail(song_key, year):
@@ -340,10 +341,10 @@ class UnwrappedTab:
             return self._build_song_detail(song_key, int(year))
 
         @app.callback(
-            Output("unwrapped-album-detail", "children"),
+            Output("music-in-full-album-detail", "children"),
             [
-                Input("unwrapped-selected-album", "data"),
-                Input("unwrapped-current-year", "data"),
+                Input("music-in-full-selected-album", "data"),
+                Input("music-in-full-current-year", "data"),
             ],
         )
         def render_album_detail(album_name, year):
@@ -358,9 +359,9 @@ class UnwrappedTab:
         """
 
         @app.callback(
-            Output("unwrapped-discovery-artist", "data"),
-            Input({"type": "unwrapped-discovery-btn", "index": ALL}, "n_clicks"),
-            State("unwrapped-discovery-artist", "data"),
+            Output("music-in-full-discovery-artist", "data"),
+            Input({"type": "music-in-full-discovery-btn", "index": ALL}, "n_clicks"),
+            State("music-in-full-discovery-artist", "data"),
             prevent_initial_call=True,
         )
         def toggle_discovery(n_clicks_list, current):
@@ -370,9 +371,9 @@ class UnwrappedTab:
             return None if current == clicked else clicked
 
         @app.callback(
-            Output({"type": "unwrapped-discovery-btn", "index": ALL}, "style"),
-            Input("unwrapped-discovery-artist", "data"),
-            State({"type": "unwrapped-discovery-btn", "index": ALL}, "id"),
+            Output({"type": "music-in-full-discovery-btn", "index": ALL}, "style"),
+            Input("music-in-full-discovery-artist", "data"),
+            State({"type": "music-in-full-discovery-btn", "index": ALL}, "id"),
             prevent_initial_call=True,
         )
         def highlight_discovery_btns(selected, ids):
@@ -388,10 +389,10 @@ class UnwrappedTab:
         """
 
         @app.callback(
-            Output("unwrapped-discovery-detail", "children"),
+            Output("music-in-full-discovery-detail", "children"),
             [
-                Input("unwrapped-discovery-artist", "data"),
-                Input("unwrapped-current-year", "data"),
+                Input("music-in-full-discovery-artist", "data"),
+                Input("music-in-full-current-year", "data"),
             ],
         )
         def render_discovery_detail(artist_name, year):
@@ -461,7 +462,7 @@ class UnwrappedTab:
                 html.P(
                     f"Top songs for {artist_name}:",
                     style={
-                        "color": GREEN,
+                        "color": ACCENT,
                         "fontSize": "12px",
                         "fontWeight": "600",
                         "margin": "0 0 4px 0",
@@ -529,7 +530,7 @@ class UnwrappedTab:
             go.Bar(
                 x=_MONTH_NAMES,
                 y=monthly.values,
-                marker_color=GREEN,
+                marker_color=ACCENT,
                 opacity=0.7,
                 hovertemplate="%{x}: %{y} plays<extra></extra>",
             )
@@ -548,7 +549,7 @@ class UnwrappedTab:
                 html.P(
                     f"{song_key} by {artist} — {total} plays in {year}",
                     style={
-                        "color": GREEN,
+                        "color": ACCENT,
                         "fontSize": "12px",
                         "fontWeight": "600",
                         "margin": "0 0 4px 0",
@@ -630,7 +631,7 @@ class UnwrappedTab:
                 html.P(
                     f"Top songs from {album_name} - {album_artist}:",
                     style={
-                        "color": GREEN,
+                        "color": ACCENT,
                         "fontSize": "12px",
                         "fontWeight": "600",
                         "margin": "0 0 4px 0",
@@ -794,8 +795,8 @@ class UnwrappedTab:
                 x=yearly["year"],
                 y=yearly["plays"],
                 mode="lines+markers",
-                line=dict(color=GREEN, width=2),
-                marker=dict(size=6, color=GREEN),
+                line=dict(color=ACCENT, width=2),
+                marker=dict(size=6, color=ACCENT),
                 hovertemplate="%{x}: %{y} plays<extra></extra>",
             )
         )
@@ -822,7 +823,7 @@ class UnwrappedTab:
                 html.P(
                     f"{artist_name} — {total_plays} total plays",
                     style={
-                        "color": GREEN,
+                        "color": ACCENT,
                         "fontSize": "13px",
                         "fontWeight": "600",
                         "margin": "8px 0 4px 0",
@@ -990,19 +991,19 @@ class UnwrappedTab:
 
         # Button rows for artist / song / album detail
         artist_buttons = self._build_button_row(
-            top10_artists, "artistName", "unwrapped-artist-btn", "Top 10 Artists"
+            top10_artists, "artistName", "music-in-full-artist-btn", "Top 10 Artists"
         )
         song_buttons = self._build_button_row(
             top10_songs,
             "trackName",
-            "unwrapped-song-btn",
+            "music-in-full-song-btn",
             "Top 10 Songs",
             artist_col="artistName",
         )
         album_buttons = self._build_button_row(
             top10_albums,
             "albumName",
-            "unwrapped-album-btn",
+            "music-in-full-album-btn",
             "Top 10 Albums",
             artist_col="artistName",
         )
@@ -1017,13 +1018,13 @@ class UnwrappedTab:
             tables_section,
             create_section_header("Artist Details"),
             artist_buttons,
-            html.Div(id="unwrapped-artist-detail", style={"marginTop": "8px"}),
+            html.Div(id="music-in-full-artist-detail", style={"marginTop": "8px"}),
             create_section_header("Song Details"),
             song_buttons,
-            html.Div(id="unwrapped-song-detail", style={"marginTop": "8px"}),
+            html.Div(id="music-in-full-song-detail", style={"marginTop": "8px"}),
             create_section_header("Album Details"),
             album_buttons,
-            html.Div(id="unwrapped-album-detail", style={"marginTop": "8px"}),
+            html.Div(id="music-in-full-album-detail", style={"marginTop": "8px"}),
             create_section_header("Daily Listening Behaviour"),
             self._build_listening_clock(year_plays, year, compare),
             create_section_header("Monthly Listening"),
@@ -1155,7 +1156,7 @@ class UnwrappedTab:
     ) -> html.Div:
         """Build two separate polar charts side by side.
 
-        Left: Selected year (green). Right: Compare period (purple) or blank.
+        Left: Selected year (cyan). Right: Compare period (amber) or blank.
 
         :param year_plays: Plays for the selected year
         :param year: Selected year
@@ -1220,12 +1221,12 @@ class UnwrappedTab:
             radialaxis=dict(
                 showticklabels=True,
                 tickfont=dict(color=TEXT_SECONDARY, size=9),
-                gridcolor="#333333",
+                gridcolor="#2D3643",
                 range=[0, shared_r_max],
             ),
             angularaxis=dict(
                 tickfont=dict(color=WHITE, size=10),
-                gridcolor="#333333",
+                gridcolor="#2D3643",
                 direction="clockwise",
                 period=360,
                 tickmode="array",
@@ -1234,7 +1235,7 @@ class UnwrappedTab:
             ),
         )
 
-        # Left chart — selected year (green)
+        # Left chart — selected year (cyan)
         fig_year = go.Figure()
         fig_year.add_trace(
             go.Barpolar(
@@ -1242,7 +1243,7 @@ class UnwrappedTab:
                 theta=theta_vals,
                 width=[12] * 24,
                 name=str(year),
-                marker_color=GREEN,
+                marker_color=ACCENT,
                 opacity=0.75,
                 hovertemplate=("%{customdata}<br>%{r:.1f} min/day<extra></extra>"),
                 customdata=hours_labels,
@@ -1271,7 +1272,7 @@ class UnwrappedTab:
                     theta=theta_vals,
                     width=[12] * 24,
                     name=comp_label,
-                    marker_color=PURPLE,
+                    marker_color=ACCENT_2,
                     opacity=0.6,
                     hovertemplate=("%{customdata}<br>%{r:.1f} min/day<extra></extra>"),
                     customdata=hours_labels,
@@ -1345,13 +1346,13 @@ class UnwrappedTab:
 
         fig = go.Figure()
 
-        # Green LEFT (year first)
+        # Cyan LEFT (year first)
         fig.add_trace(
             go.Bar(
                 x=_MONTH_NAMES,
                 y=year_monthly.values,
                 name=str(year),
-                marker_color=GREEN,
+                marker_color=ACCENT,
                 opacity=0.85,
                 hovertemplate=f"%{{x}}<br>%{{y:.2f}} days<extra>{year}</extra>",
             )
@@ -1380,7 +1381,7 @@ class UnwrappedTab:
                     x=_MONTH_NAMES,
                     y=comp_monthly.values,
                     name=comp_label,
-                    marker_color=PURPLE,
+                    marker_color=ACCENT_2,
                     opacity=0.7,
                     hovertemplate=(
                         f"%{{x}}<br>%{{y:.2f}} days<extra>{comp_label}</extra>"
@@ -1544,10 +1545,10 @@ class UnwrappedTab:
                 hovertemplate="%{text}<extra></extra>",
                 colorscale=[
                     [0, "#161b22"],
-                    [0.25, "rgba(29, 185, 84, 0.25)"],
-                    [0.5, "rgba(29, 185, 84, 0.5)"],
-                    [0.75, "rgba(29, 185, 84, 0.75)"],
-                    [1, GREEN],
+                    [0.25, "rgba(34, 211, 238, 0.25)"],
+                    [0.5, "rgba(34, 211, 238, 0.5)"],
+                    [0.75, "rgba(34, 211, 238, 0.75)"],
+                    [1, ACCENT],
                 ],
                 showscale=False,
                 xgap=2,
@@ -1597,7 +1598,7 @@ class UnwrappedTab:
             buttons.append(
                 html.Span(
                     name,
-                    id={"type": "unwrapped-discovery-btn", "index": name},
+                    id={"type": "music-in-full-discovery-btn", "index": name},
                     n_clicks=0,
                     style=_BTN_BASE_STYLE,
                 )
@@ -1606,7 +1607,7 @@ class UnwrappedTab:
         return html.Div(
             [
                 html.Div(buttons, style={"marginBottom": "12px"}),
-                html.Div(id="unwrapped-discovery-detail"),
+                html.Div(id="music-in-full-discovery-detail"),
             ]
         )
 

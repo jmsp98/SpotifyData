@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Launch the Spotify Listening History Dashboard.
+"""Launch the Listening History Dashboard.
 
 Runs the data pipeline (with caching), builds the Dash application, and
 opens a browser tab.  Use ``--reprocess`` to force a full pipeline re-run
@@ -70,7 +70,7 @@ def _open_browser(port: int) -> None:
 
 
 def _run_pipeline() -> dict:
-    """Execute the Spotify data pipeline and return the results dictionary.
+    """Execute the data pipeline and return the results dictionary.
 
     :return: Dictionary of pipeline outputs (DataFrames and objects)
     """
@@ -107,7 +107,7 @@ def parse_args() -> argparse.Namespace:
     :return: Parsed argument namespace
     """
     parser = argparse.ArgumentParser(
-        description="Launch the Spotify Listening History Dashboard",
+        description="Launch the Listening History Dashboard",
     )
     parser.add_argument(
         "--reprocess",

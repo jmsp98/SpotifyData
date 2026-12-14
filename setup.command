@@ -1,5 +1,5 @@
 #!/bin/bash
-# One-time setup for the Spotify dashboard. Double-click to run.
+# One-time setup for the dashboard. Double-click to run.
 cd "$(dirname "$0")" || exit 1
 
 DATA_DIR="data/raw/SpotifyExtendedStreamingHistory"
@@ -11,7 +11,7 @@ pause_and_exit() {
     exit "$1"
 }
 
-echo "=== Spotify dashboard setup ==="
+echo "=== Listening history dashboard setup ==="
 echo
 
 # 1. uv (manages Python and packages for us)

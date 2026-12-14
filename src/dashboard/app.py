@@ -18,14 +18,14 @@ from src.dashboard.theme import (
     CARD_BG,
     CARD_BORDER,
     DARK_SURFACE,
-    GREEN,
+    ACCENT,
     SIDEBAR_WIDTH_COLLAPSED,
     SIDEBAR_WIDTH_EXPANDED,
     TEXT_SECONDARY,
     WHITE,
 )
 from src.dashboard.tabs.overview import OverviewTab
-from src.dashboard.tabs.wrapped import UnwrappedTab
+from src.dashboard.tabs.music_in_full import YourMusicInFullTab
 from src.dashboard.tabs.artists import ArtistsTab
 from src.dashboard.tabs.songs import SongsTab
 from src.dashboard.tabs.albums import AlbumsTab
@@ -35,9 +35,9 @@ logger = logging.getLogger(__name__)
 
 # ── Navigation items ─────────────────────────────────────────────────────────
 NAV_ITEMS = [
-    {"id": "home", "label": "Home", "icon": "bi bi-spotify"},
+    {"id": "home", "label": "Home", "icon": "bi bi-house-fill"},
     {"id": "overview", "label": "Overview", "icon": "bi bi-house-fill"},
-    {"id": "wrapped", "label": "Unwrapped", "icon": "bi bi-gift-fill"},
+    {"id": "music_in_full", "label": "Your Music in Full", "icon": "bi bi-gift-fill"},
     {"id": "artists", "label": "Artists", "icon": "bi bi-person-fill"},
     {"id": "songs", "label": "Songs", "icon": "bi bi-music-note-beamed"},
     {"id": "albums", "label": "Albums", "icon": "bi bi-disc-fill"},
@@ -46,7 +46,7 @@ NAV_ITEMS = [
 
 
 class DashboardApp:
-    """Spotify Unwrapped Dashboard.
+    """Listening History Dashboard.
 
     Composes a Dash application with a collapsible sidebar and six content
     tabs.  Tab layouts are built lazily on first visit to minimise startup
@@ -69,12 +69,12 @@ class DashboardApp:
             ],
             suppress_callback_exceptions=True,
         )
-        self._app.title = "Spotify Unwrapped"
+        self._app.title = "Listening History Dashboard"
 
         # Instantiate tab objects (lightweight — no chart building yet)
         self._tabs = {
             "overview": OverviewTab(data),
-            "wrapped": UnwrappedTab(data),
+            "music_in_full": YourMusicInFullTab(data),
             "artists": ArtistsTab(data),
             "songs": SongsTab(data),
             "albums": AlbumsTab(data),
@@ -138,13 +138,17 @@ class DashboardApp:
         """
         brand = html.Div(
             [
-                html.Img(
-                    src="https://storage.googleapis.com/pr-newsroom-wp/1/2023/05/Spotify_Primary_Logo_RGB_Green.png",
-                    style={"width": "32px", "height": "32px", "marginRight": "10px"},
+                html.I(
+                    className="bi bi-headphones",
+                    style={
+                        "fontSize": "28px",
+                        "color": ACCENT,
+                        "marginRight": "10px",
+                    },
                     id="sidebar-logo",
                 ),
                 html.Span(
-                    "Spotify Unwrapped",
+                    "Listening History Dashboard",
                     id="sidebar-title",
                     style={
                         "fontSize": "18px",
@@ -238,7 +242,7 @@ class DashboardApp:
         self._register_tab_visibility()
         self._register_lazy_rendering()
 
-        # Let each tab register its own callbacks (e.g. Unwrapped year picker,
+        # Let each tab register its own callbacks (e.g. Your Music in Full year picker,
         # Lookup search). This must happen at init so Dash knows the IDs.
         for tab in self._tabs.values():
             tab.register_callbacks(self._app)
@@ -434,7 +438,7 @@ class DashboardApp:
                             className=tile["icon"],
                             style={
                                 "fontSize": "24px",
-                                "color": GREEN,
+                                "color": ACCENT,
                                 "marginBottom": "8px",
                             },
                         ),
@@ -478,7 +482,7 @@ class DashboardApp:
                         "width": "500px",
                         "height": "500px",
                         "borderRadius": "50%",
-                        "background": f"radial-gradient(circle, {GREEN}15 0%, transparent 70%)",
+                        "background": f"radial-gradient(circle, {ACCENT}15 0%, transparent 70%)",
                         "pointerEvents": "none",
                         "zIndex": "0",
                     }
@@ -488,8 +492,8 @@ class DashboardApp:
                     [
                         html.H1(
                             [
-                                "Spotify ",
-                                html.Span("Unwrapped", style={"color": GREEN}),
+                                "Your Music ",
+                                html.Span("in Full", style={"color": ACCENT}),
                             ],
                             style={
                                 "fontSize": "clamp(32px, 5vw, 56px)",
@@ -521,7 +525,7 @@ class DashboardApp:
                         ),
                         # Footer
                         html.P(
-                            "Built with data from Spotify Extended Streaming History.",
+                            "Built from your Spotify Extended Streaming History. Not affiliated with Spotify.",
                             style={
                                 "fontSize": "12px",
                                 "color": CARD_BORDER,
