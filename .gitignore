@@ -1,27 +1,25 @@
 # Virtual environment
 .venv/
 
-# Debug files
+# Editor
 .vscode/
 
 # Python
 __pycache__/
 *.pyc
-
-# Jupyter
-.ipynb_checkpoints/
+.pytest_cache/
 
 # macOS
 .DS_Store
 
-# Secrets
+# Secrets and local config (never commit)
 .env
+data/config/
 
-# Data
+# Data: personal Spotify exports and generated cache stay local
 data/raw/**
 data/processed/**
 data/cache/
 !data/raw/.gitkeep
 !data/processed/.gitkeep
-!data/raw/SpotifyAccountData/.gitkeep
 !data/raw/SpotifyExtendedStreamingHistory/.gitkeep

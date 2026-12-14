@@ -1,17 +1,28 @@
+[project]
+name = "spotify-data"
+version = "0.1.0"
+description = "Local dashboard for exploring your Spotify Extended Streaming History"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0",
+    "pandas>=2.2",
+    "dash>=2.18.0",
+    "dash-bootstrap-components>=1.6.0",
+    "plotly>=5.24.0",
+    "pycountry>=24.6.1",
+    "pytz>=2025.2",
+]
+
+[dependency-groups]
+dev = [
+    "black>=25.1.0",
+    "pre-commit>=4.1.0",
+]
+
+[tool.uv]
+package = false
+
 [tool.black]
 line-length = 88
-target-version = ['py310']
-include = '\.pyi?$'
-exclude = '''
-/(
-    \.git
-  | \.hg
-  | \.mypy_cache
-  | \.tox
-  | \.venv
-  | _build
-  | buck-out
-  | build
-  | dist
-)/
-'''
+target-version = ['py311']
