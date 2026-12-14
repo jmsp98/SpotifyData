@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Launch the Spotify Listening History Dashboard.
+
+Runs the data pipeline (with caching), builds the Dash application, and
+opens a browser tab.  Use ``--reprocess`` to force a full pipeline re-run
+even when the cache is valid.
+
+Usage::
+
+    python scripts/run_dashboard.py
+    python scripts/run_dashboard.py --port 8051
+    python scripts/run_dashboard.py --reprocess
+    python scripts/run_dashboard.py --debug
+"""
+
+import argparse
+import logging
+import socket
+import sys
+import webbrowser
+from pathlib import Path
+from threading import Timer
+
+# Ensure the project root is on sys.path so ``src.*`` imports work.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.dashboard.cache import is_cache_valid, load_cache, save_cache
+from src.dashboard.app import DashboardApp
+from src.pipeline.runner import RunPipeline
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+# ── Helpers ──────────────────────────────────────────────────────────────────
+
+DEFAULT_PORT = 8050
+MAX_PORT_ATTEMPTS = 5
+
+
+def _find_open_port(
+    start: int = DEFAULT_PORT, attempts: int = MAX_PORT_ATTEMPTS
+) -> int:
+    """Return the first available port starting from *start*.
+
+    :param start: First port to try
+    :param attempts: Maximum number of consecutive ports to probe
+    :return: An available port number
+    :raises RuntimeError: If no open port is found in the range
+    """
+    for port in range(start, start + attempts):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            if sock.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    raise RuntimeError(f"No open port found in range {start}–{start + attempts - 1}")
+
+
+def _open_browser(port: int) -> None:
+    """Open the dashboard URL in the default browser.
+
+    :param port: Port the Dash server is listening on
+    """
+    webbrowser.open(f"http://127.0.0.1:{port}")
+
+
+# ── Pipeline execution ───────────────────────────────────────────────────────
+
+
+def _run_pipeline() -> dict:
+    """Execute the Spotify data pipeline and return the results dictionary.
+
+    :return: Dictionary of pipeline outputs (DataFrames and objects)
+    """
+    logger.info("Running data pipeline …")
+    pipeline = RunPipeline()
+    pipeline.run()
+    return pipeline.get_all_data()
+
+
+def _load_or_run_pipeline(reprocess: bool) -> dict:
+    """Load cached data or run the pipeline, respecting *reprocess*.
+
+    :param reprocess: If True, ignore any existing cache and re-run
+    :return: Dictionary of pipeline outputs
+    """
+    if not reprocess and is_cache_valid():
+        logger.info("Cache is valid — loading cached data")
+        data = load_cache()
+        if data is not None:
+            return data
+        logger.warning("Cache load failed — falling back to pipeline run")
+
+    data = _run_pipeline()
+    save_cache(data)
+    return data
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────────
+
+
+def parse_args() -> argparse.Namespace:
+    """Parse command-line arguments.
+
+    :return: Parsed argument namespace
+    """
+    parser = argparse.ArgumentParser(
+        description="Launch the Spotify Listening History Dashboard",
+    )
+    parser.add_argument(
+        "--reprocess",
+        action="store_true",
+        help="Force a full pipeline re-run, ignoring any cached data",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=None,
+        help=f"Port for the Dash server (default: auto-detect from {DEFAULT_PORT})",
+    )
+    parser.add_argument(
+        "--debug",
+        action="store_true",
+        help="Enable Dash debug / hot-reload mode",
+    )
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not open a browser tab on launch",
+    )
+    return parser.parse_args()
+
+
+def main() -> None:
+    """Entry point: process data, build dashboard, and start server."""
+    args = parse_args()
+
+    # 1. Data
+    data = _load_or_run_pipeline(reprocess=args.reprocess)
+
+    # 2. Port
+    port = args.port or _find_open_port()
+    logger.info("Using port %d", port)
+
+    # 3. Build app
+    logger.info("Building dashboard application …")
+    dashboard = DashboardApp(data)
+
+    # 4. Open browser after a short delay (server needs time to bind)
+    if not args.no_browser:
+        Timer(1.5, _open_browser, args=[port]).start()
+
+    # 5. Start server (blocks)
+    logger.info("Starting Dash server on http://127.0.0.1:%d", port)
+    dashboard.run(port=port, debug=args.debug)
+
+
+if __name__ == "__main__":
+    main()

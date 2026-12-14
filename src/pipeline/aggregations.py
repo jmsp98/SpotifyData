@@ -1,57 +1,40 @@
 import pandas as pd
 
-from src.constants import OUTPUT_DECIMAL_PLACES
+from src.pipeline.constants import OUTPUT_DECIMAL_PLACES
 
 
 class Aggregator:
-    """Stateful aggregator that stores computed DataFrames on attributes.
+    """Stateful aggregator that computes play-count DataFrames for the dashboard.
 
-    Usage:
-        agg = Aggregator(df, df_filtered)
-        agg.compute_all()
-        # results available as agg._plays_per_song, etc.
+    Usage::
 
-    Attributes after calling compute methods:
-      - _play_summary: Overall listening statistics
-      - _plays_per_song: Play counts per song
-      - _plays_per_day: Play counts per song per day
-      - _plays_per_month: Play counts per song per month
-      - _plays_per_year: Play counts per song per year
-      - _plays_per_artist: Play counts and time per artist
-      - _plays_per_artist_day: Play counts and time per artist per day
-      - _plays_per_artist_month: Play counts and time per artist per month
-      - _plays_per_artist_year: Play counts and time per artist per year
-      - _artists: List of unique artists (includes featured/remix if toggled)
+        agg = Aggregator(df, df_filtered).compute_all()
+        agg.plays_per_song_df  # access results via properties
     """
 
-    def __init__(
-        self, all_plays: pd.DataFrame, valid_plays: pd.DataFrame, config: dict = None
-    ) -> None:
+    def __init__(self, all_plays: pd.DataFrame, valid_plays: pd.DataFrame) -> None:
         """Initialise aggregator with full and filtered datasets.
 
         :param all_plays: Full DataFrame with all plays for summary statistics
         :param valid_plays: DataFrame with valid plays (≥MIN_PLAY_MS) for detailed aggregations
-        :param config: Configuration dictionary with toggle options
         """
         self._all_plays = all_plays
         self._valid_plays = valid_plays
-        self._config = config or {}
 
         self._play_summary = None
         self._plays_per_song = None
-        self._plays_per_day = None
-        self._plays_per_month = None
         self._plays_per_year = None
 
         self._plays_per_artist = None
         self._plays_per_artist_day = None
-        self._plays_per_artist_month = None
         self._plays_per_artist_year = None
-        self._songs_per_artist = None
 
-        self._artists = None
+        self._plays_per_album = None
+        self._plays_per_album_year = None
 
-    def play_summary(self, df: pd.DataFrame) -> pd.DataFrame:
+        self._expanded_valid_plays = None
+
+    def _compute_play_summary(self, df: pd.DataFrame) -> pd.DataFrame:
         """Calculate overall listening statistics.
 
         :param df: DataFrame with msPlayed, artistName, and trackName columns
@@ -74,7 +57,7 @@ class Aggregator:
             ]
         )
 
-    def plays_per_song(self, df: pd.DataFrame) -> pd.DataFrame:
+    def _compute_plays_per_song(self, df: pd.DataFrame) -> pd.DataFrame:
         """Count plays per song sorted by popularity.
 
         :param df: DataFrame with artistName and trackName columns
@@ -88,35 +71,7 @@ class Aggregator:
         sorted_plays = plays.sort_values("play_count", ascending=False)
         return sorted_plays
 
-    def plays_per_day(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Count plays per song per day.
-
-        :param df: DataFrame with artistName, trackName, and date columns
-        :return: DataFrame sorted by date then play count descending
-        """
-        plays = (
-            df.groupby(["artistName", "trackName", "date"])
-            .size()
-            .reset_index(name="plays")
-        )
-        sorted_plays = plays.sort_values(["date", "plays"], ascending=[True, False])
-        return sorted_plays
-
-    def plays_per_month(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Count plays per song per month.
-
-        :param df: DataFrame with artistName, trackName, and month columns
-        :return: DataFrame sorted by month then play count descending
-        """
-        plays = (
-            df.groupby(["artistName", "trackName", "month"])
-            .size()
-            .reset_index(name="plays")
-        )
-        sorted_plays = plays.sort_values(["month", "plays"], ascending=[True, False])
-        return sorted_plays
-
-    def plays_per_year(self, df: pd.DataFrame) -> pd.DataFrame:
+    def _compute_plays_per_year(self, df: pd.DataFrame) -> pd.DataFrame:
         """Count plays per song per year.
 
         :param df: DataFrame with artistName, trackName, and year columns
@@ -130,143 +85,58 @@ class Aggregator:
         sorted_plays = plays.sort_values(["year", "plays"], ascending=[True, False])
         return sorted_plays
 
-    def plays_per_artist(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Aggregate play counts and listening time per artist.
+    def _compute_plays_per_album(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Aggregate play counts and listening time per album.
 
-        Includes plays for featured artists by expanding the DataFrame if enabled in config.
-        Also includes top 3 songs for each artist and separate counts by artist role.
-
-        :param df: DataFrame with artistName, featuredArtist, trackName, and msPlayed columns
-        :return: DataFrame with artistName, play_count, time_played_mins, role-based counts, and top song columns
+        :param df: DataFrame with albumName, artistName, trackName, and msPlayed columns
+        :return: DataFrame with album stats sorted by play count descending
         """
-        df_expanded = self._expand_dataframe(df)
+        if "albumName" not in df.columns:
+            return pd.DataFrame()
+
+        df_with_album = df[df["albumName"].notna() & (df["albumName"] != "")].copy()
+        if df_with_album.empty:
+            return pd.DataFrame()
 
         aggregated = (
-            df_expanded.groupby("artistName")
+            df_with_album.groupby(["albumName", "artistName"])
             .agg(
                 play_count=("msPlayed", "size"),
                 time_played_mins=("msPlayed", self._sum_milliseconds_to_minutes),
+                unique_tracks=("trackName", "nunique"),
             )
             .reset_index()
         )
 
-        # Aggregate by artist role for separate counts
-        role_counts = (
-            df_expanded.groupby(["artistName", "artist_role"])
-            .size()
-            .unstack(fill_value=0)
-        )
-        role_counts = role_counts.reset_index()
-
-        # Rename role columns
-        role_column_map = {
-            "main": "main_artist_plays",
-            "featured": "featured_artist_plays",
-            "remix": "remix_artist_plays",
-        }
-        role_counts = role_counts.rename(columns=role_column_map)
-
-        # Merge role counts into aggregated
-        aggregated = aggregated.merge(role_counts, on="artistName", how="left")
-
-        # Compute top 3 songs for all artists at once
-        result_df = self._add_all_top_songs(aggregated, df_expanded)
-
-        # Convert plays columns to nullable integer type to avoid .0 in CSV
-        for i in range(1, 4):
-            col = f"top{i}_plays"
-            if col in result_df.columns:
-                result_df[col] = result_df[col].astype("Int64")
-
-        # Convert role-based play counts to Int64 and handle column ordering
-        for col in ["main_artist_plays", "featured_artist_plays", "remix_artist_plays"]:
-            if col in result_df.columns:
-                result_df[col] = result_df[col].astype("Int64")
-
-        # Only include main_artist_plays if featured or remix columns exist
-        has_featured = "featured_artist_plays" in result_df.columns
-        has_remix = "remix_artist_plays" in result_df.columns
-        if not (has_featured or has_remix) and "main_artist_plays" in result_df.columns:
-            result_df = result_df.drop(columns=["main_artist_plays"])
-
-        # Reorder columns for readability
-        result_df = self._reorder_artist_columns(result_df)
-
-        sorted_df = result_df.sort_values("play_count", ascending=False).reset_index(
+        sorted_df = aggregated.sort_values("play_count", ascending=False).reset_index(
             drop=True
         )
         return sorted_df
 
-    def plays_per_artist_day(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Aggregate plays and listening time per artist per day.
+    def _compute_plays_per_album_year(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Aggregate play counts per album per year.
 
-        Includes plays for featured artists by expanding the DataFrame if enabled in config.
-
-        :param df: DataFrame with artistName, featuredArtist, date, and msPlayed columns
-        :return: DataFrame sorted by date then play count descending
-        """
-        df_expanded = self._expand_dataframe(df)
-
-        aggregated = (
-            df_expanded.groupby(["artistName", "date"])
-            .agg(
-                plays=("msPlayed", "size"),
-                time_played_mins=("msPlayed", self._sum_milliseconds_to_minutes),
-            )
-            .reset_index()
-        )
-        sorted_aggregated = aggregated.sort_values(
-            ["date", "plays"], ascending=[True, False]
-        )
-        return sorted_aggregated
-
-    def plays_per_artist_month(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Aggregate plays and listening time per artist per month.
-
-        Includes plays for featured artists by expanding the DataFrame if enabled in config.
-
-        :param df: DataFrame with artistName, featuredArtist, month, and msPlayed columns
-        :return: DataFrame sorted by month then play count descending
-        """
-        df_expanded = self._expand_dataframe(df)
-
-        aggregated = (
-            df_expanded.groupby(["artistName", "month"])
-            .agg(
-                plays=("msPlayed", "size"),
-                time_played_mins=("msPlayed", self._sum_milliseconds_to_minutes),
-                unique_songs=("trackName", "nunique"),
-            )
-            .reset_index()
-        )
-        sorted_aggregated = aggregated.sort_values(
-            ["month", "plays"], ascending=[True, False]
-        )
-        return sorted_aggregated
-
-    def plays_per_artist_year(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Aggregate plays and listening time per artist per year.
-
-        Includes plays for featured artists by expanding the DataFrame if enabled in config.
-
-        :param df: DataFrame with artistName, featuredArtist, year, and msPlayed columns
+        :param df: DataFrame with albumName, artistName, year, and msPlayed columns
         :return: DataFrame sorted by year then play count descending
         """
-        df_expanded = self._expand_dataframe(df)
+        if "albumName" not in df.columns:
+            return pd.DataFrame()
+
+        df_with_album = df[df["albumName"].notna() & (df["albumName"] != "")].copy()
+        if df_with_album.empty:
+            return pd.DataFrame()
 
         aggregated = (
-            df_expanded.groupby(["artistName", "year"])
+            df_with_album.groupby(["albumName", "artistName", "year"])
             .agg(
                 plays=("msPlayed", "size"),
                 time_played_mins=("msPlayed", self._sum_milliseconds_to_minutes),
-                unique_songs=("trackName", "nunique"),
             )
             .reset_index()
         )
-        sorted_aggregated = aggregated.sort_values(
-            ["year", "plays"], ascending=[True, False]
-        )
-        return sorted_aggregated
+
+        sorted_df = aggregated.sort_values(["year", "plays"], ascending=[True, False])
+        return sorted_df
 
     def _reorder_artist_columns(self, df: pd.DataFrame) -> pd.DataFrame:
         """Reorder columns for artist aggregations.
@@ -311,15 +181,8 @@ class Aggregator:
         df = df.copy()
         df["artist_role"] = "main"
 
-        include_featured = self._config.get("include_featured_artists", False)
-        df_expanded = self._expand_for_featured_artists(df) if include_featured else df
-
-        include_remix = self._config.get("include_remix_artists", False)
-        df_expanded = (
-            self._expand_for_remix_artists(df_expanded)
-            if include_remix
-            else df_expanded
-        )
+        df_expanded = self._expand_for_featured_artists(df)
+        df_expanded = self._expand_for_remix_artists(df_expanded)
 
         return df_expanded
 
@@ -333,7 +196,7 @@ class Aggregator:
         :param df: DataFrame with artistName and featuredArtist columns
         :return: Expanded DataFrame with additional rows for featured artists
         """
-        from src.text_utils import split_featured_artists
+        from src.pipeline.text_utils import split_featured_artists
 
         # Preserve original artist name before expansion
         df = df.copy()
@@ -458,36 +321,126 @@ class Aggregator:
 
         :return: Self for method chaining
         """
-        self._play_summary = self.play_summary(self._all_plays)
+        self._play_summary = self._compute_play_summary(self._all_plays)
 
-        self._plays_per_song = self.plays_per_song(self._valid_plays)
-        self._plays_per_day = self.plays_per_day(self._valid_plays)
-        self._plays_per_month = self.plays_per_month(self._valid_plays)
-        self._plays_per_year = self.plays_per_year(self._valid_plays)
+        self._plays_per_song = self._compute_plays_per_song(self._valid_plays)
+        self._plays_per_year = self._compute_plays_per_year(self._valid_plays)
 
-        self._plays_per_artist = self.plays_per_artist(self._valid_plays)
-        self._plays_per_artist_day = self.plays_per_artist_day(self._valid_plays)
-        self._plays_per_artist_month = self.plays_per_artist_month(self._valid_plays)
-        self._plays_per_artist_year = self.plays_per_artist_year(self._valid_plays)
-
-        # Store unique artists (includes featured/remix if toggled)
+        # Expand once for featured/remix artists and reuse for all
+        # artist-level aggregations to avoid redundant work.
         df_expanded = self._expand_dataframe(self._valid_plays)
-        self._artists = sorted(df_expanded["artistName"].unique().tolist())
+        self._expanded_valid_plays = df_expanded
 
-        # Calculate full song breakdown per artist (for catalog building)
-        artist_col = (
-            "originalArtistName"
-            if "originalArtistName" in df_expanded.columns
-            else "artistName"
+        self._plays_per_artist = self._plays_per_artist_from_expanded(df_expanded)
+        self._plays_per_artist_day = self._plays_per_artist_day_from_expanded(
+            df_expanded
         )
-        self._songs_per_artist = (
-            df_expanded.groupby(["artistName", "trackName", artist_col])
-            .size()
-            .reset_index(name="plays")
-            .sort_values(["artistName", "plays"], ascending=[True, False])
+        self._plays_per_artist_year = self._plays_per_artist_year_from_expanded(
+            df_expanded
+        )
+
+        self._plays_per_album = self._compute_plays_per_album(self._valid_plays)
+        self._plays_per_album_year = self._compute_plays_per_album_year(
+            self._valid_plays
         )
 
         return self
+
+    # ── Pre-expanded artist aggregation helpers ──────────────────────────
+
+    def _plays_per_artist_from_expanded(
+        self, df_expanded: pd.DataFrame
+    ) -> pd.DataFrame:
+        """Aggregate play counts and time per artist from pre-expanded DataFrame.
+
+        :param df_expanded: Already-expanded DataFrame
+        :return: DataFrame with artist stats sorted by play count
+        """
+        aggregated = (
+            df_expanded.groupby("artistName")
+            .agg(
+                play_count=("msPlayed", "size"),
+                time_played_mins=("msPlayed", self._sum_milliseconds_to_minutes),
+            )
+            .reset_index()
+        )
+
+        # Aggregate by artist role for separate counts
+        role_counts = (
+            df_expanded.groupby(["artistName", "artist_role"])
+            .size()
+            .unstack(fill_value=0)
+        )
+        role_counts = role_counts.reset_index()
+
+        role_column_map = {
+            "main": "main_artist_plays",
+            "featured": "featured_artist_plays",
+            "remix": "remix_artist_plays",
+        }
+        role_counts = role_counts.rename(columns=role_column_map)
+
+        aggregated = aggregated.merge(role_counts, on="artistName", how="left")
+
+        result_df = self._add_all_top_songs(aggregated, df_expanded)
+
+        for i in range(1, 4):
+            col = f"top{i}_plays"
+            if col in result_df.columns:
+                result_df[col] = result_df[col].astype("Int64")
+
+        for col in ["main_artist_plays", "featured_artist_plays", "remix_artist_plays"]:
+            if col in result_df.columns:
+                result_df[col] = result_df[col].astype("Int64")
+
+        has_featured = "featured_artist_plays" in result_df.columns
+        has_remix = "remix_artist_plays" in result_df.columns
+        if not (has_featured or has_remix) and "main_artist_plays" in result_df.columns:
+            result_df = result_df.drop(columns=["main_artist_plays"])
+
+        result_df = self._reorder_artist_columns(result_df)
+
+        sorted_df = result_df.sort_values("play_count", ascending=False).reset_index(
+            drop=True
+        )
+        return sorted_df
+
+    def _plays_per_artist_day_from_expanded(
+        self, df_expanded: pd.DataFrame
+    ) -> pd.DataFrame:
+        """Aggregate plays per artist per day from pre-expanded DataFrame.
+
+        :param df_expanded: Already-expanded DataFrame
+        :return: DataFrame sorted by date then play count descending
+        """
+        aggregated = (
+            df_expanded.groupby(["artistName", "date"])
+            .agg(
+                plays=("msPlayed", "size"),
+                time_played_mins=("msPlayed", self._sum_milliseconds_to_minutes),
+            )
+            .reset_index()
+        )
+        return aggregated.sort_values(["date", "plays"], ascending=[True, False])
+
+    def _plays_per_artist_year_from_expanded(
+        self, df_expanded: pd.DataFrame
+    ) -> pd.DataFrame:
+        """Aggregate plays per artist per year from pre-expanded DataFrame.
+
+        :param df_expanded: Already-expanded DataFrame
+        :return: DataFrame sorted by year then play count descending
+        """
+        aggregated = (
+            df_expanded.groupby(["artistName", "year"])
+            .agg(
+                plays=("msPlayed", "size"),
+                time_played_mins=("msPlayed", self._sum_milliseconds_to_minutes),
+                unique_songs=("trackName", "nunique"),
+            )
+            .reset_index()
+        )
+        return aggregated.sort_values(["year", "plays"], ascending=[True, False])
 
     @property
     def play_summary_df(self) -> pd.DataFrame | None:
@@ -498,16 +451,6 @@ class Aggregator:
     def plays_per_song_df(self) -> pd.DataFrame | None:
         """Plays per song DataFrame."""
         return self._plays_per_song
-
-    @property
-    def plays_per_day_df(self) -> pd.DataFrame | None:
-        """Plays per day DataFrame."""
-        return self._plays_per_day
-
-    @property
-    def plays_per_month_df(self) -> pd.DataFrame | None:
-        """Plays per month DataFrame."""
-        return self._plays_per_month
 
     @property
     def plays_per_year_df(self) -> pd.DataFrame | None:
@@ -525,16 +468,21 @@ class Aggregator:
         return self._plays_per_artist_day
 
     @property
-    def plays_per_artist_month_df(self) -> pd.DataFrame | None:
-        """Plays per artist per month DataFrame."""
-        return self._plays_per_artist_month
-
-    @property
     def plays_per_artist_year_df(self) -> pd.DataFrame | None:
         """Plays per artist per year DataFrame."""
         return self._plays_per_artist_year
 
     @property
-    def songs_per_artist_df(self) -> pd.DataFrame | None:
-        """Song-level breakdown per artist DataFrame."""
-        return self._songs_per_artist
+    def plays_per_album_df(self) -> pd.DataFrame | None:
+        """Plays per album DataFrame."""
+        return self._plays_per_album
+
+    @property
+    def plays_per_album_year_df(self) -> pd.DataFrame | None:
+        """Plays per album per year DataFrame."""
+        return self._plays_per_album_year
+
+    @property
+    def expanded_valid_plays_df(self) -> pd.DataFrame | None:
+        """Expanded valid plays with featured/remix artist rows duplicated."""
+        return self._expanded_valid_plays

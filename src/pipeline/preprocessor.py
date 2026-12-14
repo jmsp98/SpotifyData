@@ -1,9 +1,9 @@
 # src/preprocessor.py
 import logging
 import pandas as pd
-from src.constants import MIN_PLAY_MS, MAX_PLAY_MS
-from src.column_map import COLUMN_MAP
-from src.text_utils import (
+from src.pipeline.constants import MIN_PLAY_MS, MAX_PLAY_MS
+from src.pipeline.column_map import COLUMN_MAP
+from src.pipeline.text_utils import (
     normalise_remix_delimiters,
     extract_featured_artist,
     extract_remix_artist,
@@ -26,12 +26,8 @@ class DataPreprocessor:
       - _normalisation_changes: List of track names that were normalised
     """
 
-    def __init__(self, config: dict = None) -> None:
-        """Initialise preprocessor with configuration.
-
-        :param config: Configuration dictionary with toggle options
-        """
-        self._config = config or {}
+    def __init__(self) -> None:
+        """Initialise preprocessor."""
         self._all_plays = None
         self._valid_plays = None
         self._normalisation_changes = None
@@ -97,15 +93,24 @@ class DataPreprocessor:
         # This prevents "Song A" and "song A" being counted separately
         df["track_lower"] = df["trackName"].str.lower()
 
-        # Find canonical name (most frequent spelling) for each (artist, lower_track) tuple
-        # Use transform to broadcast the result back to the original index, preserving alignment
-        df["trackName"] = df.groupby(["artistName", "track_lower"])[
-            "trackName"
-        ].transform(lambda x: x.mode().iloc[0] if not x.mode().empty else x.iloc[0])
+        # Find canonical name (most frequent spelling) for each (artist, lower_track) tuple.
+        # Using value_counts is faster than groupby-transform-mode.
+        name_counts = (
+            df.groupby(["artistName", "track_lower", "trackName"])
+            .size()
+            .reset_index(name="_count")
+        )
+        canonical = (
+            name_counts.sort_values("_count", ascending=False)
+            .drop_duplicates(subset=["artistName", "track_lower"], keep="first")
+            .drop(columns=["_count"])
+            .rename(columns={"trackName": "_canonical"})
+        )
+        df = df.merge(canonical, on=["artistName", "track_lower"], how="left")
+        df["trackName"] = df["_canonical"]
+        df = df.drop(columns=["track_lower", "_canonical"])
 
-        df = df.drop(columns=["track_lower"])
-
-        changed_mask = original_track_names != df["trackName"]
+        changed_mask = original_track_names.values != df["trackName"].values
         changed_tracks = original_track_names[changed_mask].unique().tolist()
         self._normalisation_changes = sorted(changed_tracks) if changed_tracks else []
 

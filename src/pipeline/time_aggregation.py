@@ -1,5 +1,6 @@
 from typing import Optional
 
+import numpy as np
 import pandas as pd
 import pycountry
 import pytz
@@ -16,14 +17,12 @@ class TimeAggregator:
       - _listeningpattern_daily: DataFrame with daily listening totals
     """
 
-    def __init__(self, df: pd.DataFrame, config: dict = None) -> None:
+    def __init__(self, df: pd.DataFrame) -> None:
         """Initialise time aggregator with listening data.
 
         :param df: DataFrame with timestamp, msPlayed, and country columns
-        :param config: Configuration dictionary with optional adjust_timezone flag
         """
         self.df = df.copy()
-        self._config = config or {}
 
         # Single output aggregation
         self._listeningpattern_hourly = None
@@ -81,16 +80,11 @@ class TimeAggregator:
         :param df: DataFrame with timestamp and country columns
         :return: DataFrame with local_timestamp column
         """
-        adjust_timezone = self._config.get("adjust_timezone", False)
-
         ts_utc = df["timestamp"].dt.tz_localize("UTC")
 
-        if adjust_timezone:
-            df["country_tz"] = df["country"].map(self._get_main_timezone_for_country)
-            local_times = self._convert_to_local_times(ts_utc, df["country_tz"])
-            df["local_timestamp"] = pd.Series(local_times, index=df.index)
-        else:
-            df["local_timestamp"] = ts_utc
+        df["country_tz"] = df["country"].map(self._get_main_timezone_for_country)
+        local_times = self._convert_to_local_times(ts_utc, df["country_tz"])
+        df["local_timestamp"] = pd.Series(local_times, index=df.index)
 
         return df
 
@@ -114,18 +108,50 @@ class TimeAggregator:
         return local_times
 
     def _build_hourly_listening_records(self, df: pd.DataFrame) -> list[dict]:
-        """Build records of minutes listened per hour.
+        """Build records of minutes listened per hour (vectorized).
+
+        Most plays fit within a single hour. This method handles the common
+        single-hour case with pure vectorized pandas operations and only falls
+        back to a per-row loop for the small minority of plays that cross hour
+        boundaries.
 
         :param df: DataFrame with local_timestamp and msPlayed columns
         :return: List of listening record dictionaries
         """
-        listening_records = []
+        # Ensure local_timestamp is proper datetime (may be object dtype
+        # when adjust_timezone produces mixed-tz timestamps).
+        ts = pd.to_datetime(df["local_timestamp"], utc=True)
+        duration_min = df["msPlayed"].values / 60_000.0
+        minute_vals = ts.dt.minute.values
+        second_vals = ts.dt.second.values
+        minutes_into_hour = minute_vals + second_vals / 60.0
+        minutes_left_in_hour = 60.0 - minutes_into_hour
 
-        for idx, row in df.iterrows():
-            start_time = row["local_timestamp"]
-            duration_minutes = row["msPlayed"] / 60000
+        # Single-hour plays: duration fits within the starting hour
+        single_mask = duration_min <= minutes_left_in_hour
 
-            records = self._split_play_across_hours(start_time, duration_minutes)
+        # ── Fast path: vectorized single-hour records ──
+        single_ts = ts[single_mask]
+        records_df = pd.DataFrame(
+            {
+                "month": (
+                    single_ts.dt.year.astype(str).str.zfill(4)
+                    + "-"
+                    + single_ts.dt.month.astype(str).str.zfill(2)
+                ),
+                "date": single_ts.dt.date,
+                "hour": single_ts.dt.hour,
+                "minutes_listened": duration_min[single_mask],
+            }
+        )
+        listening_records = records_df.to_dict("records")
+
+        # ── Slow path: plays spanning multiple hours ──
+        multi_idx = np.where(~single_mask)[0]
+        for i in multi_idx:
+            start_time = df.iloc[i]["local_timestamp"]
+            dur_min = duration_min[i]
+            records = self._split_play_across_hours(start_time, dur_min)
             listening_records.extend(records)
 
         return listening_records
@@ -312,16 +338,11 @@ class TimeAggregator:
         :param df: DataFrame with timestamp and country columns
         :return: DataFrame with local_timestamp column (timezone-naive)
         """
-        adjust_timezone = self._config.get("adjust_timezone", False)
-
         ts_utc = df["timestamp"].dt.tz_localize("UTC")
 
-        if adjust_timezone:
-            df["country_tz"] = df["country"].map(self._get_main_timezone_for_country)
-            local_times = self._convert_to_naive_local_times(ts_utc, df["country_tz"])
-            df["local_timestamp"] = pd.DatetimeIndex(local_times)
-        else:
-            df["local_timestamp"] = ts_utc.tz_localize(None)
+        df["country_tz"] = df["country"].map(self._get_main_timezone_for_country)
+        local_times = self._convert_to_naive_local_times(ts_utc, df["country_tz"])
+        df["local_timestamp"] = pd.DatetimeIndex(local_times)
 
         return df
 

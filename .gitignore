@@ -20,6 +20,7 @@ __pycache__/
 # Data
 data/raw/**
 data/processed/**
+data/cache/
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 !data/raw/SpotifyAccountData/.gitkeep

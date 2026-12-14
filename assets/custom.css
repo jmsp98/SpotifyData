@@ -1,0 +1,202 @@
+/* ── Dash 4.x Dropdown overrides (Radix UI) ──────────────────────────────────
+   Dash 4.x switched from react-select (.Select-*) to @radix-ui/react-select.
+   All dropdown classes are now .dash-dropdown-* prefixed.
+*/
+
+/* Root dropdown container */
+.dash-dropdown {
+    color: #FFFFFF !important;
+}
+
+/* Trigger button (the visible dropdown bar) */
+.dash-dropdown-trigger,
+.dash-dropdown-grid-container.dash-dropdown-trigger {
+    background-color: #282828 !important;
+    border: 1px solid #333333 !important;
+    border-radius: 4px !important;
+    color: #FFFFFF !important;
+    min-height: 36px;
+}
+
+/* Selected value text — THE MAIN FIX for invisible text */
+.dash-dropdown-value {
+    color: #FFFFFF !important;
+}
+
+/* Individual value items (multi-select tags) */
+.dash-dropdown-value-item {
+    background-color: #1DB954 !important;
+    border-color: #1DB954 !important;
+    color: #FFFFFF !important;
+}
+
+/* Multi-select count badge */
+.dash-dropdown-value-count {
+    color: #FFFFFF !important;
+}
+
+/* Placeholder text */
+.dash-dropdown-value.dash-dropdown-placeholder {
+    color: #727272 !important;
+}
+
+/* Search input */
+.dash-dropdown-search {
+    background-color: transparent !important;
+    color: #FFFFFF !important;
+}
+
+.dash-dropdown-search::placeholder {
+    color: #727272 !important;
+}
+
+/* Search icon */
+.dash-dropdown-search-icon {
+    color: #B3B3B3 !important;
+}
+
+/* Dropdown arrow / trigger icon */
+.dash-dropdown-trigger-icon {
+    color: #B3B3B3 !important;
+}
+
+/* Clear button */
+.dash-dropdown-clear {
+    color: #B3B3B3 !important;
+}
+
+.dash-dropdown-clear:hover {
+    color: #FFFFFF !important;
+}
+
+/* Dropdown popup content */
+.dash-dropdown-content {
+    background-color: #282828 !important;
+    border: 1px solid #333333 !important;
+    border-radius: 4px !important;
+}
+
+/* Options container */
+.dash-dropdown-options {
+    background-color: #282828 !important;
+}
+
+/* Individual option */
+.dash-dropdown-option {
+    background-color: #282828 !important;
+    color: #FFFFFF !important;
+}
+
+/* Hovered / focused option */
+.dash-dropdown-option:hover,
+.dash-dropdown-option[data-highlighted] {
+    background-color: #1DB954 !important;
+    color: #FFFFFF !important;
+}
+
+/* Selected option highlight (checked but not hovered) */
+.dash-dropdown-option[data-state="checked"] {
+    background-color: #333333 !important;
+    color: #FFFFFF !important;
+}
+
+/* Selected option highlight */
+.dash-dropdown-option[aria-selected="true"] {
+    background-color: #333333 !important;
+    color: #FFFFFF !important;
+}
+
+/* Action buttons (select all / deselect all for multi) */
+.dash-dropdown-actions {
+    background-color: #282828 !important;
+    border-color: #333333 !important;
+}
+
+.dash-dropdown-action-button {
+    color: #B3B3B3 !important;
+}
+
+.dash-dropdown-action-button:hover {
+    color: #FFFFFF !important;
+}
+
+/* Wrapper */
+.dash-dropdown-wrapper {
+    color: #FFFFFF !important;
+}
+
+/* ── Unwrapped dropdown: white trigger text, no green highlight on selected value ── */
+.unwrapped-dropdown .dash-dropdown-option[aria-selected="true"] {
+    background-color: #333333 !important;
+    color: #FFFFFF !important;
+}
+
+.unwrapped-dropdown .dash-dropdown-value {
+    color: #FFFFFF !important;
+    background-color: transparent !important;
+}
+
+.unwrapped-dropdown .dash-dropdown-value-item {
+    background-color: transparent !important;
+    border-color: transparent !important;
+    color: #FFFFFF !important;
+}
+
+/* ── Legacy .Select-* classes (kept for any non-dropdown dcc components) ─── */
+.Select-control {
+    background-color: #282828 !important;
+    border-color: #333333 !important;
+    color: #FFFFFF !important;
+}
+
+.Select-value-label {
+    color: #FFFFFF !important;
+}
+
+.Select-placeholder {
+    color: #727272 !important;
+}
+
+.Select-input > input {
+    color: #FFFFFF !important;
+}
+
+.Select-menu-outer {
+    background-color: #282828 !important;
+    border-color: #333333 !important;
+}
+
+.Select-option {
+    background-color: #282828 !important;
+    color: #FFFFFF !important;
+}
+
+.Select-option.is-focused {
+    background-color: #333333 !important;
+    color: #1DB954 !important;
+}
+
+/* ── Scrollbar styling ─────────────────────────────────────────────────────*/
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: #191414;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #333333;
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #555555;
+}
+
+/* ── Landing page tile hover ───────────────────────────────────────────────*/
+.landing-tile:hover {
+    border-color: #1DB954 !important;
+    transform: translateY(-2px);
+}
