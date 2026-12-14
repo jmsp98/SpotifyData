@@ -138,7 +138,11 @@ def main() -> None:
     args = parse_args()
 
     # 1. Data
-    data = _load_or_run_pipeline(reprocess=args.reprocess)
+    try:
+        data = _load_or_run_pipeline(reprocess=args.reprocess)
+    except FileNotFoundError as error:
+        logger.error("%s", error)
+        sys.exit(1)
 
     # 2. Port
     port = args.port or _find_open_port()

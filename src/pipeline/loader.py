@@ -55,7 +55,13 @@ class Loader:
         """
         all_records = []
 
-        json_files = self._data_dir.glob("Streaming_History_Audio_*.json")
+        json_files = sorted(self._data_dir.glob("Streaming_History_Audio_*.json"))
+        if not json_files:
+            raise FileNotFoundError(
+                "No Spotify listening history found. Copy your "
+                "Streaming_History_Audio_*.json files into "
+                f"{self._data_dir.resolve()}"
+            )
         for json_file in json_files:
             with open(json_file, "r", encoding="utf-8") as f:
                 data = json.load(f)

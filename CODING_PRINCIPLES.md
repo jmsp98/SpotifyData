@@ -130,6 +130,8 @@ Within a method, keep code at a single conceptual level:
 
 ### 7. Testability and Unit Tests
 
+> There is currently no test suite; a comprehensive one is planned. These rules apply to it once added.
+
 Design methods to be small and single-purpose, which:
 - Makes them easier to read and reason about.
 - Increases the ease and coverage of unit tests, especially for edge cases.
@@ -159,15 +161,14 @@ Public methods should orchestrate behaviour; private helpers can be unit-tested 
 - Add type hints throughout:
   - Improves readability of APIs.
   - Enables static analysis tools (e.g. mypy).
-- Use linters and formatters (e.g. flake8, black) to enforce consistency.
+- Use `black` (enforced via pre-commit) to enforce consistency.
 - Ensure OOP-heavy modules are covered by automated tests; design class APIs with testing in mind (minimal dependencies, injectable collaborators instead of hard-coded globals).
 
 ### 9. Configurability and Designed Extension Points
 
 **Key configuration artefacts:**
-- Configuration files: define features and functionality (e.g. `inputs/config.csv`).
-- Raw data inputs: Spotify JSON exports in `data/raw/`.
-- Constants: thresholds and parameters in `src/constants.py`.
+- Raw data inputs: Spotify JSON exports in `data/raw/SpotifyExtendedStreamingHistory/`.
+- Constants: thresholds and parameters in `src/pipeline/constants.py`.
 
 **Designed points of configurability:**
 - Different aggregation methods should share as much code as possible, differing mainly in grouping or time periods.
