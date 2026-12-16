@@ -1,0 +1,645 @@
+from src.artwork import ArtworkService
+import io
+import json
+import sqlite3
+import threading
+import time
+import urllib.error
+from concurrent.futures import CancelledError
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+
+def image_bytes():
+    output = io.BytesIO()
+    Image.new("RGB", (2, 2), "red").save(output, format="PNG")
+    return output.getvalue()
+
+
+class Response:
+    def __init__(self, body, content_type):
+        self.body = io.BytesIO(body)
+        self.headers = {"Content-Type": content_type}
+
+    def read(self, size=-1):
+        return self.body.read(size)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+
+def test_consent_defaults_off_and_is_remembered(tmp_path, monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Network must not be used without consent")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", forbidden)
+    service = ArtworkService(tmp_path)
+    assert not service.consent
+    assert service.fetch_artist("Example Artist").result(timeout=2) is None
+    service.set_consent(True)
+    service.close()
+
+    service = ArtworkService(tmp_path)
+    assert service.consent
+    service.set_consent(False)
+    service.close()
+    service = ArtworkService(tmp_path)
+    assert not service.consent
+    service.close()
+
+
+def test_failed_revocation_stays_disabled_until_successful_retry(tmp_path, monkeypatch):
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    replace = Path.replace
+
+    def fail_replace(path, target):
+        if path.name == "consent.tmp":
+            raise OSError("read-only storage")
+        return replace(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_replace)
+        with pytest.raises(OSError, match="read-only storage"):
+            service.set_consent(False)
+        assert not service.consent
+        assert service.fetch_artist("Example").result(timeout=2) is None
+        with pytest.raises(RuntimeError, match="revocation"):
+            service.set_consent(True)
+
+    service.set_consent(False)
+    service.close()
+    reopened = ArtworkService(tmp_path)
+    assert not reopened.consent
+    reopened.close()
+
+
+def test_failed_revocation_may_restore_consent_after_restart(tmp_path, monkeypatch):
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    with monkeypatch.context() as patch:
+
+        def fail_replace(*args):
+            raise OSError("read-only storage")
+
+        patch.setattr(Path, "replace", fail_replace)
+        with pytest.raises(OSError):
+            service.set_consent(False)
+        assert not service.consent
+    service.close()
+
+    reopened = ArtworkService(tmp_path)
+    assert reopened.consent
+    reopened.set_consent(False)
+    reopened.close()
+    reopened = ArtworkService(tmp_path)
+    assert not reopened.consent
+    reopened.close()
+
+
+def test_artist_artwork_is_downloaded_and_reused_after_restart(tmp_path, monkeypatch):
+    calls = []
+    image = image_bytes()
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        if "search.php" in request.full_url:
+            data = {
+                "artists": [
+                    {
+                        "strArtist": "Example Artist",
+                        "strArtistThumb": "https://r2.theaudiodb.com/example.png",
+                    }
+                ]
+            }
+            return Response(json.dumps(data).encode(), "application/json")
+        return Response(image, "image/png")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    result = service.fetch_artist("Example Artist").result(timeout=2)
+    assert result.data == image
+    assert result.content_type == "image/png"
+    service.close()
+
+    service = ArtworkService(tmp_path)
+    assert service.fetch_artist("Example Artist").result(timeout=2) == result
+    assert len(calls) == 2
+    service.close()
+
+
+def test_revocation_purges_cached_images_even_if_preference_write_fails(
+    tmp_path, monkeypatch
+):
+    calls = []
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        if "search.php" in request.full_url:
+            data = {
+                "artists": [
+                    {
+                        "strArtist": "Example",
+                        "strArtistThumb": "https://r2.theaudiodb.com/example.png",
+                    }
+                ]
+            }
+            return Response(json.dumps(data).encode(), "application/json")
+        return Response(image_bytes(), "image/png")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    assert service.fetch_artist("Example").result(timeout=2)
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            Path, "replace", lambda *args: (_ for _ in ()).throw(OSError("failed"))
+        )
+        with pytest.raises(OSError):
+            service.set_consent(False)
+    with sqlite3.connect(tmp_path / "artwork.sqlite3") as connection:
+        assert connection.execute("SELECT COUNT(*) FROM artwork").fetchone()[0] == 0
+    service.set_consent(False)
+    service.set_consent(True)
+    assert service.fetch_artist("Example").result(timeout=2)
+    assert len(calls) == 4
+    service.close()
+
+
+def test_expired_entries_are_deleted_during_normal_use(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "urllib.request.OpenerDirector.open",
+        lambda *args, **kwargs: Response(b'{"artists": null}', "application/json"),
+    )
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    monkeypatch.setattr("src.artwork._NEGATIVE_TTL", -1)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    assert service.fetch_artist("Expired").result(timeout=2) is None
+    monkeypatch.setattr("src.artwork._NEGATIVE_TTL", 3600)
+    assert service.fetch_artist("Current").result(timeout=2) is None
+    with sqlite3.connect(tmp_path / "artwork.sqlite3") as connection:
+        assert connection.execute("SELECT COUNT(*) FROM artwork").fetchone()[0] == 1
+    service.close()
+
+
+def test_album_matches_both_artist_and_album_and_caches_misses(tmp_path, monkeypatch):
+    calls = []
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        data = {
+            "album": [
+                {
+                    "strArtist": "Other Artist",
+                    "strAlbum": "Shared",
+                    "strAlbumThumb": "https://r2.theaudiodb.com/wrong.png",
+                },
+                {
+                    "strArtist": "Example Artist",
+                    "strAlbum": "Shared",
+                    "strAlbumThumb": "https://r2.theaudiodb.com/right.png",
+                },
+            ]
+        }
+        if "searchalbum.php" in request.full_url:
+            return Response(json.dumps(data).encode(), "application/json")
+        assert request.full_url.endswith("right.png")
+        return Response(image_bytes(), "image/png")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    assert service.fetch_album("Example Artist", "Shared").result(timeout=2)
+    assert service.fetch_album("Missing Artist", "Shared").result(timeout=2) is None
+    assert service.fetch_album("Missing Artist", "Shared").result(timeout=2) is None
+    assert len(calls) == 3
+    service.close()
+
+
+def test_disabling_consent_stops_queued_and_second_stage_requests(
+    tmp_path, monkeypatch
+):
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    class BlockingResponse(Response):
+        def read(self, size=-1):
+            started.set()
+            assert release.wait(2)
+            return super().read(size)
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        data = {
+            "artists": [
+                {
+                    "strArtist": "First",
+                    "strArtistThumb": "https://r2.theaudiodb.com/image.png",
+                }
+            ]
+        }
+        return BlockingResponse(json.dumps(data).encode(), "application/json")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    first = service.fetch_artist("First")
+    assert started.wait(2)
+    second = service.fetch_artist("Second")
+    service.set_consent(False)
+    service.set_consent(True)
+    release.set()
+    assert first.result(timeout=2) is None
+    with pytest.raises(CancelledError):
+        second.result(timeout=2)
+    assert len(calls) == 1
+    service.close()
+
+
+def test_failed_enable_does_not_allow_requests(tmp_path, monkeypatch):
+    service = ArtworkService(tmp_path)
+
+    def fail_replace(*args):
+        raise OSError("read-only storage")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_replace)
+        with pytest.raises(OSError):
+            service.set_consent(True)
+        assert not service.consent
+        assert service.fetch_artist("Example").result(timeout=2) is None
+    service.close()
+    reopened = ArtworkService(tmp_path)
+    assert not reopened.consent
+    reopened.close()
+
+
+def test_requests_are_paced_and_duplicate_requests_are_shared(tmp_path, monkeypatch):
+    calls = []
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingResponse(Response):
+        def read(self, size=-1):
+            started.set()
+            assert release.wait(2)
+            return super().read(size)
+
+    def open_url(self, request, timeout):
+        calls.append(time.monotonic())
+        return BlockingResponse(b'{"artists": null}', "application/json")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0.08)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    first = service.fetch_artist("First")
+    assert started.wait(2)
+    duplicate = service.fetch_artist("First")
+    second = service.fetch_artist("Second")
+    release.set()
+    assert first.result(timeout=2) is None
+    assert duplicate.result(timeout=2) is None
+    assert second.result(timeout=2) is None
+    assert len(calls) == 2
+    assert calls[1] - calls[0] >= 0.07
+    service.close()
+
+
+def test_rate_limit_delays_following_work_and_revocation_wakes_worker(
+    tmp_path, monkeypatch
+):
+    calls = []
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        raise urllib.error.HTTPError(request.full_url, 429, "rate limited", {}, None)
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    assert service.fetch_artist("First").result(timeout=2) is None
+    assert service.fetch_artist("First").result(timeout=2) is None
+    queued = service.fetch_artist("Second")
+    assert not queued.done()
+    service.set_consent(False)
+    if queued.cancelled():
+        with pytest.raises(CancelledError):
+            queued.result(timeout=2)
+    else:
+        assert queued.result(timeout=2) is None
+    assert len(calls) == 1
+    service.close()
+
+
+def test_unsafe_images_and_network_failures_are_cached(tmp_path, monkeypatch):
+    calls = []
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        if "Failure" in request.full_url:
+            raise urllib.error.URLError("offline")
+        data = {
+            "artists": [
+                {
+                    "strArtist": "Unsafe",
+                    "strArtistThumb": "https://r2.theaudiodb.com.attacker.test/image.png",
+                }
+            ]
+        }
+        return Response(json.dumps(data).encode(), "application/json")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    for name in ("Unsafe", "Failure"):
+        assert service.fetch_artist(name).result(timeout=2) is None
+        assert service.fetch_artist(name).result(timeout=2) is None
+    assert len(calls) == 2
+    service.close()
+
+
+def test_invalid_and_oversized_images_are_rejected(tmp_path, monkeypatch):
+    calls = []
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        if "search.php" in request.full_url:
+            name = "Large" if "Large" in request.full_url else "Invalid"
+            payload = {
+                "artists": [
+                    {
+                        "strArtist": name,
+                        "strArtistThumb": f"https://r2.theaudiodb.com/{name}.png",
+                    }
+                ]
+            }
+            return Response(json.dumps(payload).encode(), "application/json")
+        return Response(
+            (
+                b"x" * (5 * 1024 * 1024 + 1)
+                if "Large" in request.full_url
+                else b"not an image"
+            ),
+            "image/png",
+        )
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    for name in ("Large", "Invalid"):
+        assert service.fetch_artist(name).result(timeout=2) is None
+        assert service.fetch_artist(name).result(timeout=2) is None
+    assert len(calls) == 4
+    service.close()
+
+
+def test_fetch_does_not_wait_for_a_slow_connection(tmp_path, monkeypatch):
+    started = threading.Event()
+    release = threading.Event()
+    returned = threading.Event()
+
+    def open_url(self, request, timeout):
+        started.set()
+        assert release.wait(2)
+        return Response(b'{"artists": null}', "application/json")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    first = service.fetch_artist("First")
+    assert started.wait(2)
+    thread = threading.Thread(
+        target=lambda: (service.fetch_artist("Second"), returned.set())
+    )
+    thread.start()
+    try:
+        assert returned.wait(1)
+    finally:
+        release.set()
+        thread.join()
+        first.result(timeout=2)
+        service.close()
+
+
+def test_temporary_failure_is_retried_after_expiry(tmp_path, monkeypatch):
+    calls = []
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        if len(calls) == 1:
+            raise urllib.error.URLError("offline")
+        return Response(b'{"artists": null}', "application/json")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    monkeypatch.setattr("src.artwork._FAILURE_TTL", 0)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    assert service.fetch_artist("Example").result(timeout=2) is None
+    assert service.fetch_artist("Example").result(timeout=2) is None
+    assert len(calls) == 2
+    service.close()
+
+
+def test_malformed_search_and_mismatched_image_type_are_safe(tmp_path, monkeypatch):
+    calls = []
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        if "Malformed" in request.full_url:
+            return Response(b"[]", "application/json")
+        if "search.php" in request.full_url:
+            payload = {
+                "artists": [
+                    {
+                        "strArtist": "Mismatch",
+                        "strArtistThumb": "https://r2.theaudiodb.com/image.png",
+                    }
+                ]
+            }
+            return Response(json.dumps(payload).encode(), "application/json")
+        return Response(image_bytes(), "image/jpeg")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    for name in ("Malformed", "Mismatch"):
+        assert service.fetch_artist(name).result(timeout=2) is None
+        assert service.fetch_artist(name).result(timeout=2) is None
+    assert len(calls) == 3
+    service.close()
+
+
+def test_deeply_nested_json_is_a_cached_failure(tmp_path, monkeypatch):
+    calls = []
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        return Response(b"[" * 20000 + b"0" + b"]" * 20000, "application/json")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    assert service.fetch_artist("Example").result(timeout=2) is None
+    assert service.fetch_artist("Example").result(timeout=2) is None
+    assert len(calls) == 1
+    service.close()
+
+
+def test_http_error_response_is_closed(tmp_path, monkeypatch):
+    body = io.BytesIO(b"rate limited")
+    errors = []
+
+    def open_url(self, request, timeout):
+        error = urllib.error.HTTPError(request.full_url, 429, "rate limited", {}, body)
+        errors.append(error)
+        raise error
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    assert service.fetch_artist("Example").result(timeout=2) is None
+    assert body.closed
+    service.close()
+
+
+@pytest.mark.parametrize("action", ["disable", "close"])
+def test_revocation_and_close_do_not_wait_for_slow_connect(
+    tmp_path, monkeypatch, action
+):
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    calls = []
+    failures = []
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        started.set()
+        if not release.wait(5):
+            raise TimeoutError("test connection was not released")
+        data = {
+            "artists": [
+                {
+                    "strArtist": "First",
+                    "strArtistThumb": "https://r2.theaudiodb.com/image.png",
+                }
+            ]
+        }
+        return Response(json.dumps(data).encode(), "application/json")
+
+    def revoke_or_close():
+        try:
+            if action == "disable":
+                service.set_consent(False)
+            else:
+                service.close()
+        except Exception as error:
+            failures.append(error)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    first = service.fetch_artist("First")
+    assert started.wait(2)
+    second = service.fetch_artist("Second")
+    thread = threading.Thread(target=revoke_or_close)
+    thread.start()
+    try:
+        assert finished.wait(1), "operation blocked on network"
+        assert not failures
+        if action == "disable":
+            service.set_consent(True)
+    finally:
+        release.set()
+        thread.join(timeout=2)
+    assert first.result(timeout=2) is None
+    if second.cancelled():
+        assert action in ("disable", "close")
+    else:
+        assert second.result(timeout=2) is None
+    assert len(calls) == 1
+    service.close()
+
+
+def test_repeated_revocation_cancels_queued_futures(tmp_path, monkeypatch):
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        started.set()
+        assert release.wait(5)
+        return Response(b'{"artists": null}', "application/json")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    first = service.fetch_artist("First")
+    assert started.wait(2)
+    try:
+        for generation in range(3):
+            queued = [
+                service.fetch_artist(f"Artist {generation}-{i}") for i in range(127)
+            ]
+            service.set_consent(False)
+            assert all(future.cancelled() for future in queued)
+            with pytest.raises(CancelledError):
+                queued[0].result(timeout=2)
+            service.set_consent(True)
+    finally:
+        release.set()
+        assert first.result(timeout=2) is None
+        service.close()
+    assert len(calls) == 1
+
+
+def test_cancelled_caller_requests_do_not_allow_unbounded_queue(tmp_path, monkeypatch):
+    started = threading.Event()
+    release = threading.Event()
+
+    def open_url(self, request, timeout):
+        started.set()
+        assert release.wait(5)
+        return Response(b'{"artists": null}', "application/json")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    first = service.fetch_artist("First")
+    assert started.wait(2)
+    try:
+        for i in range(128):
+            future = service.fetch_artist(f"Artist {i}")
+            assert future.cancel()
+        overflow = service.fetch_artist("Overflow")
+        assert overflow.done()
+        assert overflow.result(timeout=2) is None
+    finally:
+        service.set_consent(False)
+        release.set()
+        first.result(timeout=2)
+        service.close()
