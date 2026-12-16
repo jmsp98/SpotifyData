@@ -17,6 +17,7 @@ UI feedback round restructure:
     all-time songs chart. Y-axis starts at 0.
 """
 
+import json
 from datetime import date
 
 import numpy as np
@@ -347,10 +348,11 @@ class YourMusicInFullTab:
                 Input("music-in-full-current-year", "data"),
             ],
         )
-        def render_album_detail(album_name, year):
-            if not album_name or not year:
+        def render_album_detail(album_key, year):
+            if not album_key or not year:
                 return html.Div()
-            return self._build_album_detail(album_name, int(year))
+            album_name, artist_name = json.loads(album_key)
+            return self._build_album_detail(album_name, artist_name, int(year))
 
     def _register_discovery_callback(self, app) -> None:
         """Register callback for clicking a discovered artist button.
@@ -568,35 +570,32 @@ class YourMusicInFullTab:
             style=_detail_container_style(),
         )
 
-    def _build_album_detail(self, album_name: str, year: int) -> html.Div:
+    def _build_album_detail(
+        self, album_name: str, artist_name: str, year: int
+    ) -> html.Div:
         """Build detail for an album button: top 3 songs, most played day,
         monthly bars. Title: "Top songs from ALBUM - ARTIST".
 
         :param album_name: Album name
+        :param artist_name: Album artist
         :param year: Selected year
         :return: Div with detail content
         """
         all_plays = self._data["valid_plays"]
-        albums_df = self._data.get("plays_per_album", pd.DataFrame())
         year_plays = all_plays[
-            (all_plays["year"] == year) & (all_plays["albumName"] == album_name)
+            (all_plays["year"] == year)
+            & (all_plays["albumName"] == album_name)
+            & (all_plays["artistName"] == artist_name)
         ]
 
         if year_plays.empty:
             return html.Div(
                 html.P(
-                    f"No data for {album_name} in {year}",
+                    f"No data for {album_name} - {artist_name} in {year}",
                     style={"color": TEXT_SECONDARY, "fontSize": "12px"},
                 ),
                 style=_detail_container_style(),
             )
-
-        # Get canonical artist — use the most common artist for this album in year
-        album_artist = (
-            year_plays["artistName"].mode().iloc[0]
-            if not year_plays.empty
-            else "Unknown"
-        )
 
         # Top 3 songs
         top_songs = (
@@ -629,7 +628,7 @@ class YourMusicInFullTab:
         return html.Div(
             [
                 html.P(
-                    f"Top songs from {album_name} - {album_artist}:",
+                    f"Top songs from {album_name} - {artist_name}:",
                     style={
                         "color": ACCENT,
                         "fontSize": "12px",
@@ -1118,7 +1117,7 @@ class YourMusicInFullTab:
         """Build a row of clickable buttons for top items.
 
         :param df: DataFrame with items
-        :param name_col: Column for item name (used as button index)
+        :param name_col: Column for item name (album indices also include artist)
         :param btn_type: Pattern-matching type string
         :param title: Section title
         :param artist_col: Optional column to append as "- artist" in button label
@@ -1133,10 +1132,15 @@ class YourMusicInFullTab:
             label = name
             if artist_col and artist_col in df.columns:
                 label = f"{name} - {row[artist_col]}"
+            index = (
+                json.dumps([name, str(row[artist_col])])
+                if name_col == "albumName" and artist_col
+                else name
+            )
             buttons.append(
                 html.Span(
                     label,
-                    id={"type": btn_type, "index": name},
+                    id={"type": btn_type, "index": index},
                     n_clicks=0,
                     style=_BTN_BASE_STYLE,
                 )
