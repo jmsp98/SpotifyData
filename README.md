@@ -65,6 +65,7 @@ uv sync                                  # install runtime + dev dependencies
 uv run python scripts/run_dashboard.py   # start the dashboard
 uv run python scripts/run_dashboard.py --reprocess   # ignore the cache
 uv run pre-commit install                # enable black + hygiene hooks
+uv run pytest                            # run offline synthetic-data tests
 ```
 
 ```
@@ -74,8 +75,8 @@ src/
 scripts/run_dashboard.py   # entry point
 ```
 
-There are no automated tests yet. See [CODING_PRINCIPLES.md](CODING_PRINCIPLES.md)
-for code conventions and [AGENTS.md](AGENTS.md) for notes aimed at coding agents.
+See [CODING_PRINCIPLES.md](CODING_PRINCIPLES.md) for code conventions and
+[AGENTS.md](AGENTS.md) for notes aimed at coding agents.
 
 ---
 
