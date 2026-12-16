@@ -1,0 +1,393 @@
+"""Local, consent-aware TheAudioDB artwork retrieval."""
+
+import hashlib
+import http.client
+import io
+import json
+import sqlite3
+import struct
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import warnings
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image, UnidentifiedImageError
+
+REQUEST_INTERVAL = 3.0
+_API = "https://www.theaudiodb.com/api/v1/json/123/"
+_IMAGE_LIMIT = 5 * 1024 * 1024
+_JSON_LIMIT = 1024 * 1024
+_PIXEL_LIMIT = 16_000_000
+_POSITIVE_TTL = 30 * 86400
+_NEGATIVE_TTL = 7 * 86400
+_FAILURE_TTL = 300
+
+
+@dataclass(frozen=True)
+class Artwork:
+    """Validated image bytes and their media type."""
+
+    data: bytes
+    content_type: str
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class ArtworkService:
+    """Fetch and cache artwork in a single background worker."""
+
+    def __init__(self, directory: Path = Path("data/cache/audiodb")) -> None:
+        self._directory = Path(directory)
+        self._directory.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._wake = threading.Event()
+        self._generation = 0
+        self._revocation_pending = False
+        self._cache_failed = False
+        self._closed = False
+        self._next_request = 0.0
+        self._pending: dict[str, Future[Artwork | None]] = {}
+        self._queue: deque[tuple[Future[Artwork | None], str, str, str, str, int]] = (
+            deque()
+        )
+        self._worker_active = False
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="artwork")
+        self._opener = urllib.request.build_opener(_NoRedirect())
+        try:
+            self._consent = (
+                json.loads((self._directory / "consent.json").read_text()) is True
+            )
+        except (OSError, ValueError, RecursionError):
+            self._consent = False
+        self._db = sqlite3.connect(
+            self._directory / "artwork.sqlite3", check_same_thread=False
+        )
+        self._db.execute("PRAGMA secure_delete = ON")
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS artwork (key TEXT PRIMARY KEY, expires REAL NOT NULL, data BLOB, media_type TEXT)"
+        )
+        self._db.execute("DELETE FROM artwork WHERE expires <= ?", (time.time(),))
+        self._db.commit()
+
+    @property
+    def consent(self) -> bool:
+        """Whether the user has allowed requests."""
+        with self._lock:
+            return self._consent
+
+    def set_consent(self, enabled: bool) -> None:
+        """Remember consent; disabling invalidates queued and in-flight work.
+
+        :param enabled: Explicit consent to send artist and album names.
+        """
+        if not isinstance(enabled, bool):
+            raise TypeError("Consent must be a bool")
+        cancelled: list[Future[Artwork | None]] = []
+        try:
+            with self._lock:
+                if self._closed:
+                    raise RuntimeError("Artwork service is closed")
+                if enabled and self._revocation_pending:
+                    raise RuntimeError(
+                        "Retry failed revocation before enabling consent"
+                    )
+                if not enabled:
+                    self._consent = False
+                    self._revocation_pending = True
+                    self._generation += 1
+                    self._wake.set()
+                    cancelled = [item[0] for item in self._queue]
+                    self._queue.clear()
+                    self._pending.clear()
+                temporary = self._directory / "consent.tmp"
+                try:
+                    temporary.write_text(json.dumps(enabled))
+                    temporary.replace(self._directory / "consent.json")
+                finally:
+                    if not enabled:
+                        with self._db:
+                            self._db.execute("DELETE FROM artwork")
+                self._consent = enabled
+                self._revocation_pending = False
+        finally:
+            for future in cancelled:
+                future.cancel()
+
+    def fetch_artist(self, artist: str) -> Future[Artwork | None]:
+        """Queue an artist lookup. :param artist: Artist name. :return: Result future."""
+        return self._submit("artist", artist, "")
+
+    def fetch_album(self, artist: str, album: str) -> Future[Artwork | None]:
+        """Queue an album lookup. :param artist: Album artist. :param album: Title. :return: Result future."""
+        return self._submit("album", artist, album)
+
+    def _submit(self, kind: str, artist: str, album: str) -> Future[Artwork | None]:
+        key = hashlib.sha256(
+            json.dumps(
+                [kind, artist.casefold().strip(), album.casefold().strip()],
+                ensure_ascii=False,
+            ).encode()
+        ).hexdigest()
+        with self._lock:
+            if (
+                self._closed
+                or not self._consent
+                or self._cache_failed
+                or not artist.strip()
+                or (kind == "album" and not album.strip())
+            ):
+                return self._completed(None)
+            try:
+                with self._db:
+                    self._db.execute(
+                        "DELETE FROM artwork WHERE expires <= ?", (time.time(),)
+                    )
+                row = self._db.execute(
+                    "SELECT data, media_type FROM artwork WHERE key = ? AND expires > ?",
+                    (key, time.time()),
+                ).fetchone()
+            except sqlite3.Error:
+                self._cache_failed = True
+                return self._completed(None)
+            if row is not None:
+                return self._completed(
+                    Artwork(row[0], row[1]) if row[0] is not None else None
+                )
+            if key in self._pending:
+                return self._pending[key]
+            if len(self._pending) >= 128 or len(self._queue) >= 128:
+                return self._completed(None)
+            future: Future[Artwork | None] = Future()
+            self._pending[key] = future
+            future.add_done_callback(lambda completed: self._forget(key, completed))
+            self._queue.append((future, key, kind, artist, album, self._generation))
+            if not self._worker_active:
+                self._worker_active = True
+                self._executor.submit(self._run_queue)
+            return future
+
+    def _run_queue(self) -> None:
+        while True:
+            with self._lock:
+                if not self._queue:
+                    self._worker_active = False
+                    return
+                future, key, kind, artist, album, generation = self._queue.popleft()
+                if not future.set_running_or_notify_cancel():
+                    continue
+            try:
+                result = self._lookup(key, kind, artist, album, generation)
+            except Exception as error:
+                future.set_exception(error)
+            else:
+                future.set_result(result)
+
+    @staticmethod
+    def _completed(value: Artwork | None) -> Future[Artwork | None]:
+        future: Future[Artwork | None] = Future()
+        future.set_result(value)
+        return future
+
+    def _forget(self, key: str, future: Future[Artwork | None]) -> None:
+        with self._lock:
+            if self._pending.get(key) is future:
+                del self._pending[key]
+
+    def _allowed(self, generation: int) -> bool:
+        return (
+            not self._closed
+            and self._consent
+            and not self._cache_failed
+            and self._generation == generation
+        )
+
+    def _request(self, url: str, limit: int, generation: int) -> tuple[bytes, str]:
+        while True:
+            with self._lock:
+                if not self._allowed(generation):
+                    raise InterruptedError()
+                delay = self._next_request - time.monotonic()
+                if delay <= 0:
+                    # Authorisation is reserved here; no lock is held during I/O.
+                    self._next_request = time.monotonic() + REQUEST_INTERVAL
+                    break
+                self._wake.clear()
+            self._wake.wait(delay)
+        try:
+            response = self._opener.open(
+                urllib.request.Request(
+                    url, headers={"User-Agent": "ListeningHistoryArtwork/1.0"}
+                ),
+                timeout=8,
+            )
+        except urllib.error.HTTPError as error:
+            try:
+                if error.code == 429:
+                    with self._lock:
+                        self._next_request = max(
+                            self._next_request, time.monotonic() + 60
+                        )
+            finally:
+                error.close()
+            raise
+        with response:
+            data = response.read(limit + 1)
+            if len(data) > limit:
+                raise ValueError("Response too large")
+            return (
+                data,
+                response.headers.get("Content-Type", "")
+                .split(";", 1)[0]
+                .strip()
+                .lower(),
+            )
+
+    def _lookup(
+        self, key: str, kind: str, artist: str, album: str, generation: int
+    ) -> Artwork | None:
+        result = None
+        ttl = _FAILURE_TTL
+        try:
+            query = {"s": artist}
+            if kind == "album":
+                query["a"] = album
+            endpoint = "searchalbum.php" if kind == "album" else "search.php"
+            data, _ = self._request(
+                _API + endpoint + "?" + urllib.parse.urlencode(query),
+                _JSON_LIMIT,
+                generation,
+            )
+            payload = json.loads(data)
+            if not isinstance(payload, dict):
+                raise ValueError("Invalid search response")
+            candidates = payload.get("album" if kind == "album" else "artists") or []
+            if not isinstance(candidates, list):
+                raise ValueError("Invalid search results")
+            match = next(
+                (
+                    item
+                    for item in candidates
+                    if isinstance(item, dict)
+                    and isinstance(item.get("strArtist"), str)
+                    and item["strArtist"].strip().casefold()
+                    == artist.strip().casefold()
+                    and (
+                        kind == "artist"
+                        or (
+                            isinstance(item.get("strAlbum"), str)
+                            and item["strAlbum"].strip().casefold()
+                            == album.strip().casefold()
+                        )
+                    )
+                ),
+                None,
+            )
+            url = (
+                match.get("strAlbumThumb" if kind == "album" else "strArtistThumb")
+                if match
+                else None
+            )
+            ttl = _NEGATIVE_TTL
+            if isinstance(url, str) and self._safe_image_url(url):
+                ttl = _FAILURE_TTL
+                image, media_type = self._request(url, _IMAGE_LIMIT, generation)
+                result = self._validate_image(image, media_type)
+                ttl = _POSITIVE_TTL if result else _NEGATIVE_TTL
+        except InterruptedError:
+            return None
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            RecursionError,
+            OverflowError,
+            http.client.HTTPException,
+        ):
+            pass
+        with self._lock:
+            if not self._allowed(generation):
+                return None
+            try:
+                with self._db:
+                    self._db.execute(
+                        "INSERT OR REPLACE INTO artwork VALUES (?, ?, ?, ?)",
+                        (
+                            key,
+                            time.time() + ttl,
+                            result.data if result else None,
+                            result.content_type if result else None,
+                        ),
+                    )
+            except sqlite3.Error:
+                self._cache_failed = True
+        return result
+
+    @staticmethod
+    def _safe_image_url(url: str) -> bool:
+        try:
+            parsed = urllib.parse.urlsplit(url)
+            return (
+                parsed.scheme == "https"
+                and parsed.hostname == "r2.theaudiodb.com"
+                and parsed.port in (None, 443)
+                and parsed.username is None
+                and parsed.password is None
+            )
+        except ValueError:
+            return False
+
+    @staticmethod
+    def _validate_image(data: bytes, media_type: str) -> Artwork | None:
+        formats = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
+        if media_type not in formats:
+            return None
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                with Image.open(io.BytesIO(data)) as image:
+                    if (
+                        image.format != formats[media_type]
+                        or image.width * image.height > _PIXEL_LIMIT
+                    ):
+                        return None
+                    image.verify()
+            return Artwork(data, media_type)
+        except (
+            OSError,
+            ValueError,
+            SyntaxError,
+            EOFError,
+            IndexError,
+            OverflowError,
+            RecursionError,
+            struct.error,
+            UnidentifiedImageError,
+            Image.DecompressionBombError,
+            Image.DecompressionBombWarning,
+        ):
+            return None
+
+    def close(self) -> None:
+        """Stop accepting work and invalidate outstanding requests without waiting."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._generation += 1
+            self._wake.set()
+            cancelled = [item[0] for item in self._queue]
+            self._queue.clear()
+            self._pending.clear()
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._db.close()
+        for future in cancelled:
+            future.cancel()
