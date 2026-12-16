@@ -8,7 +8,6 @@ COLUMN_MAP = {
     "platform": "platform",
     "ms_played": "msPlayed",
     "conn_country": "country",
-    "ip_addr": "ipAddress",
     "master_metadata_track_name": "trackName",
     "master_metadata_album_artist_name": "artistName",
     "master_metadata_album_album_name": "albumName",
@@ -28,3 +27,7 @@ COLUMN_MAP = {
     "offline_timestamp": "offlineTimestamp",
     "incognito_mode": "incognitoMode",
 }
+
+# Raw fields that are never kept: IP addresses are private and unused by the
+# dashboard, so they are dropped before processing and never cached.
+EXCLUDED_RAW_COLUMNS = ("ip_addr", "ipAddress")
