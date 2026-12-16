@@ -33,6 +33,9 @@ from src.dashboard.tabs.lookup import LookupTab
 
 logger = logging.getLogger(__name__)
 
+# Only this machine can reach the dashboard unless a caller opts out explicitly.
+LOOPBACK_HOST = "127.0.0.1"
+
 # ── Navigation items ─────────────────────────────────────────────────────────
 NAV_ITEMS = [
     {"id": "home", "label": "Home", "icon": "bi bi-house-fill"},
@@ -559,10 +562,13 @@ class DashboardApp:
         """Underlying Flask server (used by WSGI deployments)."""
         return self._app.server
 
-    def run(self, port: int = 8050, debug: bool = False) -> None:
+    def run(
+        self, port: int = 8050, debug: bool = False, host: str = LOOPBACK_HOST
+    ) -> None:
         """Start the Dash development server.
 
         :param port: Port number to bind
         :param debug: Enable Dash hot-reload and debug mode
+        :param host: Interface to bind; loopback keeps the dashboard private
         """
-        self._app.run(host="0.0.0.0", port=port, debug=debug)
+        self._app.run(host=host, port=port, debug=debug)

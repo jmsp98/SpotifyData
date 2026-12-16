@@ -1,5 +1,6 @@
 """Characterise cache behaviour using only temporary files."""
 
+import json
 from pathlib import Path
 
 from src.dashboard.cache import (
@@ -44,8 +45,17 @@ def test_legacy_cache_is_invalidated(history_dir: Path) -> None:
     save_cache({"result": "old"}, history_dir)
     Path("data/cache/data_hash.txt").write_text(compute_raw_data_hash(history_dir))
     assert not is_cache_valid(history_dir)
-    for version in ("listening-rules-v2", "listening-rules-v3"):
+    for version in ("listening-rules-v2", "listening-rules-v3", "listening-rules-v4"):
         Path("data/cache/data_hash.txt").write_text(
             f"{version}:{compute_raw_data_hash(history_dir)}"
         )
         assert not is_cache_valid(history_dir)
+        assert load_cache() is None
+
+    Path("data/cache/data_hash.txt").write_text(
+        json.dumps(
+            {"schema_version": 2, "data_hash": compute_raw_data_hash(history_dir)}
+        )
+    )
+    assert not is_cache_valid(history_dir)
+    assert load_cache() is None

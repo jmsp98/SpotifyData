@@ -17,6 +17,7 @@ __pycache__/
 data/config/
 
 # Data: personal Spotify exports and generated cache stay local
+.discogs-lookup-private-*
 data/raw/**
 data/processed/**
 data/cache/

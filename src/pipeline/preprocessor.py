@@ -3,7 +3,7 @@ import logging
 import numpy as np
 import pandas as pd
 from src.pipeline.constants import MIN_PLAY_MS
-from src.pipeline.column_map import COLUMN_MAP
+from src.pipeline.column_map import COLUMN_MAP, EXCLUDED_RAW_COLUMNS
 from src.pipeline.text_utils import (
     normalise_remix_delimiters,
     extract_featured_artist,
@@ -62,8 +62,9 @@ class DataPreprocessor:
         :param df: Raw DataFrame from JSON
         :return: DataFrame with normalised columns
         """
-        df = df.rename(columns=COLUMN_MAP)
-        df = df.drop(columns=["ipAddress", "incognitoMode"], errors="ignore")
+        excluded = [c for c in EXCLUDED_RAW_COLUMNS if c in df.columns]
+        df = df.drop(columns=excluded).rename(columns=COLUMN_MAP)
+        df = df.drop(columns=["incognitoMode"], errors="ignore")
         df = df.dropna(subset=["artistName", "trackName"])
         return df
 

@@ -73,6 +73,57 @@ union of the genres and styles of every candidate master. Ambiguity is counted a
 reported next to coverage. The streaming history has no release year, so choosing
 by year is not possible.
 
+### Local lookup interface
+
+`src.pipeline.discogs_lookup.build_discogs_lookup(dump, history, destination)`
+scans a local gzipped masters XML file and writes a JSON lookup. `history` is a
+DataFrame with `albumName` and `artistName`, before artist-role expansion; the
+other history columns, including listening dates, are ignored. Missing, blank or
+non-string album/artist values are omitted. `destination` and `dump` are `Path`
+objects, and the destination's parent directory must already exist. The lookup
+contains private album and artist names from the history: keep it only in an
+ignored local data directory such as `data/cache/`, and never commit or share it.
+The caller supplies the path; the builder does not enforce this privacy policy.
+Temporary lookups are created in the same directory with a
+`.discogs-lookup-private-` prefix, also ignored by this repository. Abrupt
+termination can leave these private temporary files behind; they should remain
+under the ignored local data directory and must not be committed or shared.
+The destination cannot be the dump or an alias of it. Rebuild with the complete
+changed history to refresh the lookup: this replaces the previous set of albums
+rather than incrementally merging it.
+
+`read_discogs_lookup(path)` returns a dictionary keyed by the original
+`(albumName, artistName)` pair. Each value has `matched`, `ambiguous`, `genres`
+and `styles`: labels are sorted, deduplicated lists. An unmatched album has
+`matched=False` and empty lists; a matched master can also have empty lists, so
+missing styles and missing genres can be distinguished from no match. Several
+original pairs may share a normalised match while remaining separate keys. Blank
+genre and style values are ignored and surrounding label whitespace is removed.
+
+For matching only, titles and artist names are Unicode NFC-normalised,
+case-folded, and have surrounding whitespace removed and internal whitespace
+collapsed. A trailing ` (number)` is removed from artist names on both sides to
+handle Discogs disambiguators. Accents, punctuation, and other title suffixes are
+preserved. Each individual master artist credit is matched, not a reconstructed
+joint credit; aliases and fuzzy matches are not used. These rules can conflate
+distinct artist names, so even a single match is not proof of identity. Multiple
+matching masters, not repeated credits on one master, set `ambiguous=True` and
+contribute the union of their labels. No release or listening year is used.
+
+The parser discards each master after processing it and keeps only the history's
+album keys and their results in memory. Masters with a missing or blank title or
+without any usable artist name are skipped; missing genres and styles are
+permitted. An invalid gzip/XML document or unexpected root or root child fails
+the build, even after valid masters have been processed. An empty masters list,
+or one containing only unmatchable masters, is valid and produces unmatched
+results. Input, parsing and output errors propagate to the caller, which can
+warn that a previous lookup may be incomplete. The file is replaced atomically
+only after the entire dump is read and the temporary lookup flushed and fsynced;
+a failed build leaves any previous lookup untouched. The parent directory is not
+fsynced, so the rename is not guaranteed durable across a power loss. This
+interface is local only and does not schedule refreshes or integrate the lookup
+into the dashboard.
+
 ## What Discogs says (official guidelines)
 
 Read on 16 December 2026 from the Discogs help centre. The developer pages and
