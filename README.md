@@ -45,6 +45,18 @@ the Terminal window to stop the dashboard.
 If you add newer Spotify files later, just launch again: new data is detected
 automatically.
 
+## How listening is counted
+
+Music records of at least 30 seconds count as plays; shorter records count as
+skips. Listening time includes both, regardless of the export's skip flag.
+Missing, negative, malformed and non-finite durations are excluded from both
+counts and listening time, and the Overview reports how many were excluded.
+A duration cannot exceed the time between the Unix epoch (1 January 1970 UTC)
+and the record's timestamp: that would put its start before the epoch. Records
+with an invalid, missing or pre-epoch timestamp, or an impossible duration, are
+also excluded from counts and time. Multi-hour durations within this bound are
+counted as reported. Incorrect but plausible durations can still inflate totals.
+
 ## Troubleshooting
 
 | Problem | Fix |

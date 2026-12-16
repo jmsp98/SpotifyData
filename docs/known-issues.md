@@ -3,10 +3,12 @@
 These observations are not desired behaviour. Follow-up tickets should verify
 the affected cases with synthetic regression tests before changing them.
 
-- **Confirmed: summary play count includes short records.** The pipeline
-  calculates `play_summary.total_plays` from all records, including records
-  shorter than 30 seconds, although song and album rankings exclude them.
-  Issue #14 covers consistent play, skip and listening-time rules.
+- **Confirmed: timestamp and multi-day time placement.** Export timestamps mark
+  when a record ended, but hourly charts treat them as start times. Daily totals
+  place the entire duration on the timestamp's local date, and hourly splitting
+  folds all hours into that date and month even across midnight. Long records
+  can therefore appear in the wrong hours, days or months. Correcting this needs
+  a separate timezone-aware design and tests, without changing total time.
 - **Suspected: hourly timezone handling may differ from daily totals.** The
   hourly aggregation converts local timestamps back to UTC for its common
   path, while daily totals group by local date. Verify the effect on hourly

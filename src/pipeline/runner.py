@@ -12,12 +12,32 @@ from src.pipeline.time_aggregation import TimeAggregator
 from src.pipeline.loader import Loader
 from src.pipeline.preprocessor import DataPreprocessor
 from src.pipeline.aggregations import Aggregator
+from src.pipeline.constants import MIN_PLAY_MS
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+_RECORD_COLUMNS = [
+    "timestamp",
+    "msPlayed",
+    "country",
+    "platform",
+    "trackName",
+    "artistName",
+    "albumName",
+    "featuredArtist",
+    "remixArtist",
+    "reasonStart",
+    "reasonEnd",
+    "shuffle",
+    "offline",
+    "date",
+    "month",
+    "year",
+]
 
 
 class RunPipeline:
@@ -70,7 +90,16 @@ class RunPipeline:
     def _compute_time_aggregations(self) -> None:
         """Compute hourly and daily listening time distributions."""
         logger.info("Computing listening distribution")
-        time_agg = TimeAggregator(self._all_plays)
+        records = self._all_plays[self._all_plays["msPlayed"].notna()]
+        if records.empty:
+            self._listeningpattern_hourly = pd.DataFrame(
+                columns=["month", "time_of_day", "avg_minutes_listened"]
+            )
+            self._listeningpattern_daily = pd.DataFrame(
+                columns=["date", "hours_listened"]
+            )
+            return
+        time_agg = TimeAggregator(records)
         time_agg.compute_listeningpattern_hourly()
         time_agg.compute_listeningpattern_daily()
 
@@ -91,8 +120,21 @@ class RunPipeline:
 
         :return: Dictionary of pipeline outputs keyed by name
         """
+        records = self._all_plays.loc[
+            self._all_plays["msPlayed"].notna(),
+            self._all_plays.columns.intersection(_RECORD_COLUMNS, sort=False),
+        ].copy()
+        expanded = self._aggregator.expanded_records_df
         return {
             "valid_plays": self._valid_plays,
+            "records": records,
+            "expanded_records": expanded.loc[
+                :,
+                expanded.columns.intersection(
+                    _RECORD_COLUMNS + ["originalArtistName", "artist_role"], sort=False
+                ),
+            ].copy(),
+            "skips": records[records["msPlayed"] < MIN_PLAY_MS].copy(),
             "expanded_valid_plays": self._expanded_valid_plays,
             "play_summary": self._play_summary,
             "plays_per_song": self._plays_per_song,

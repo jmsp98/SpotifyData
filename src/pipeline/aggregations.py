@@ -1,6 +1,6 @@
 import pandas as pd
 
-from src.pipeline.constants import OUTPUT_DECIMAL_PLACES
+from src.pipeline.constants import MIN_PLAY_MS, OUTPUT_DECIMAL_PLACES
 
 
 class Aggregator:
@@ -43,15 +43,17 @@ class Aggregator:
         total_milliseconds = df["msPlayed"].sum()
         total_minutes = total_milliseconds / 60000
         total_hours = total_milliseconds / 3600000
-        unique_songs = df[["artistName", "trackName"]].drop_duplicates().shape[0]
+        plays = self._valid_plays
+        unique_songs = plays[["artistName", "trackName"]].drop_duplicates().shape[0]
 
         return pd.DataFrame(
             [
                 {
-                    "total_plays": len(df),
+                    "total_plays": len(plays),
+                    "unknown_durations": int(df["msPlayed"].isna().sum()),
                     "total_time_minutes": round(total_minutes, OUTPUT_DECIMAL_PLACES),
                     "total_time_hours": round(total_hours, OUTPUT_DECIMAL_PLACES),
-                    "unique_artists": df["artistName"].nunique(),
+                    "unique_artists": plays["artistName"].nunique(),
                     "unique_songs": unique_songs,
                 }
             ]
@@ -326,9 +328,13 @@ class Aggregator:
         self._plays_per_song = self._compute_plays_per_song(self._valid_plays)
         self._plays_per_year = self._compute_plays_per_year(self._valid_plays)
 
-        # Expand once for featured/remix artists and reuse for all
-        # artist-level aggregations to avoid redundant work.
-        df_expanded = self._expand_dataframe(self._valid_plays)
+        # Resolve artist names once using the same context for plays and skips.
+        self.expanded_records_df = self._expand_dataframe(
+            self._all_plays[self._all_plays["msPlayed"].notna()]
+        )
+        df_expanded = self.expanded_records_df[
+            self.expanded_records_df["msPlayed"] >= MIN_PLAY_MS
+        ].copy()
         self._expanded_valid_plays = df_expanded
 
         self._plays_per_artist = self._plays_per_artist_from_expanded(df_expanded)
@@ -343,6 +349,39 @@ class Aggregator:
         self._plays_per_album_year = self._compute_plays_per_album_year(
             self._valid_plays
         )
+
+        for result, source, keys in [
+            (self._plays_per_artist, self.expanded_records_df, ["artistName"]),
+            (
+                self._plays_per_artist_day,
+                self.expanded_records_df,
+                ["artistName", "date"],
+            ),
+            (
+                self._plays_per_artist_year,
+                self.expanded_records_df,
+                ["artistName", "year"],
+            ),
+            (self._plays_per_album, self._all_plays, ["albumName", "artistName"]),
+            (
+                self._plays_per_album_year,
+                self._all_plays,
+                ["albumName", "artistName", "year"],
+            ),
+        ]:
+            if result.empty:
+                continue
+            totals = (
+                source.groupby(keys)["msPlayed"]
+                .sum()
+                .div(60000)
+                .round(OUTPUT_DECIMAL_PLACES)
+            )
+            result["time_played_mins"] = (
+                pd.MultiIndex.from_frame(result[keys]).map(totals)
+                if len(keys) > 1
+                else result[keys[0]].map(totals)
+            )
 
         return self
 

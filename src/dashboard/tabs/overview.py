@@ -263,6 +263,16 @@ class OverviewTab:
                         "fontWeight": "700",
                     },
                 ),
+                (
+                    html.P(
+                        f"{int(summary.iloc[0]['unknown_durations'])} music records have "
+                        "missing or invalid durations or timestamps and are excluded from plays, "
+                        "skips and listening time.",
+                        style={"color": TEXT_SECONDARY},
+                    )
+                    if summary.iloc[0]["unknown_durations"]
+                    else None
+                ),
                 stat_cards,
                 highlight_row,
                 create_section_header("Listening Over Time"),
@@ -280,7 +290,7 @@ class OverviewTab:
                 html.Div(id="overview-album-detail", style={"marginTop": "8px"}),
                 create_section_header("Daily Listening Behaviour"),
                 day_highlight_row,
-                self._build_listening_clock(hourly, all_plays),
+                self._build_listening_clock(hourly, self._data["records"]),
                 create_section_header("Weekly Listening Behaviour"),
                 week_highlight_row,
                 self._build_day_of_week(daily, all_plays),

@@ -59,6 +59,7 @@ class SongsTab:
         self._plays_per_song = data["plays_per_song"]
         self._plays_per_year = data["plays_per_year"]
         self._valid_plays = data["valid_plays"]
+        self._records = data["records"]
         self._years = [int(y) for y in sorted(self._plays_per_year["year"].unique())]
 
     def get_layout(self) -> html.Div:
@@ -241,9 +242,12 @@ class SongsTab:
         top_keys_df = year_songs[["artistName", "trackName"]].drop_duplicates()
         vp_filtered = vp.merge(top_keys_df, on=["artistName", "trackName"], how="inner")
 
-        # Hours per song
+        # Hours per song include skips, while day counts remain play-only.
+        time_records = self._records[self._records["year"] == year].merge(
+            top_keys_df, on=["artistName", "trackName"], how="inner"
+        )
         song_hours = (
-            vp_filtered.groupby(["artistName", "trackName"])["msPlayed"]
+            time_records.groupby(["artistName", "trackName"])["msPlayed"]
             .sum()
             .reset_index()
         )

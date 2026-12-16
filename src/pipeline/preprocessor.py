@@ -1,7 +1,8 @@
 # src/preprocessor.py
 import logging
+import numpy as np
 import pandas as pd
-from src.pipeline.constants import MIN_PLAY_MS, MAX_PLAY_MS
+from src.pipeline.constants import MIN_PLAY_MS
 from src.pipeline.column_map import COLUMN_MAP, EXCLUDED_RAW_COLUMNS
 from src.pipeline.text_utils import (
     normalise_remix_delimiters,
@@ -44,7 +45,7 @@ class DataPreprocessor:
         df = self._add_featured_artist(df)
         df = self._add_remix_artist(df)
 
-        df = self._fix_invalid_durations(df)
+        df = self._validate_durations(df)
 
         df = self._normalise_timezone(df)
         df = self._add_date_columns(df)
@@ -63,6 +64,7 @@ class DataPreprocessor:
         """
         excluded = [c for c in EXCLUDED_RAW_COLUMNS if c in df.columns]
         df = df.drop(columns=excluded).rename(columns=COLUMN_MAP)
+        df = df.drop(columns=["incognitoMode"], errors="ignore")
         df = df.dropna(subset=["artistName", "trackName"])
         return df
 
@@ -72,7 +74,11 @@ class DataPreprocessor:
         :param df: DataFrame with timestamp column
         :return: DataFrame with parsed timestamps
         """
-        df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+        if "timestamp" not in df:
+            df["timestamp"] = None
+        df["timestamp"] = pd.to_datetime(
+            df["timestamp"], utc=True, format="mixed", errors="coerce"
+        )
         return df
 
     def _normalise_track_names(self, df: pd.DataFrame) -> pd.DataFrame:
@@ -154,64 +160,40 @@ class DataPreprocessor:
         df["remixArtist"] = df["trackName"].apply(get_remix_artist)
         return df
 
-    def _fix_invalid_durations(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Fix play durations that exceed maximum threshold.
+    def _validate_durations(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Reject durations that cannot fit between the Unix epoch and the timestamp.
 
-        :param df: DataFrame with msPlayed and timestamp columns
-        :return: DataFrame with corrected play durations
+        :param df: DataFrame with optional msPlayed column
+        :return: DataFrame with validated numeric durations
         """
-        df = df.sort_values("timestamp").reset_index(drop=True)
-
-        df = self._calculate_derived_durations(df)
-        df = self._replace_invalid_with_derived(df)
-        df = self._clip_remaining_invalid_durations(df)
-
-        df = df.drop(columns=["next_timestamp", "derived_msPlayed"])
-        return df
-
-    def _calculate_derived_durations(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Calculate play duration from time between consecutive plays.
-
-        :param df: Sorted DataFrame with timestamp column
-        :return: DataFrame with derived_msPlayed column
-        """
-        df["next_timestamp"] = df["timestamp"].shift(-1)
-        time_difference = (
-            df["next_timestamp"] - df["timestamp"]
-        ).dt.total_seconds() * 1000
-        df["derived_msPlayed"] = time_difference
-        return df
-
-    def _replace_invalid_with_derived(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Replace invalid play durations with derived durations where possible.
-
-        :param df: DataFrame with msPlayed and derived_msPlayed columns
-        :return: DataFrame with corrected msPlayed values
-        """
-        invalid_mask = df["msPlayed"] > MAX_PLAY_MS
-        logger.info(
-            f"Found {invalid_mask.sum()} plays over {MAX_PLAY_MS / 60000:.0f} minutes"
+        if "msPlayed" not in df:
+            df["msPlayed"] = float("nan")
+        durations = pd.to_numeric(df["msPlayed"].astype("str"), errors="coerce").astype(
+            "float64"
         )
-
-        can_replace_mask = (
-            invalid_mask & df["derived_msPlayed"].notna() & (df["derived_msPlayed"] > 0)
+        durations = durations.mask(
+            df["msPlayed"].map(lambda value: isinstance(value, bool))
         )
-
-        df.loc[can_replace_mask, "msPlayed"] = df.loc[
-            can_replace_mask, "derived_msPlayed"
-        ]
-        return df
-
-    def _clip_remaining_invalid_durations(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Clip play durations that are still invalid after replacement attempt.
-
-        :param df: DataFrame with corrected msPlayed column
-        :return: DataFrame with clipped msPlayed values
-        """
-        still_invalid_mask = df["msPlayed"] > MAX_PLAY_MS
-        clipped_values = df.loc[still_invalid_mask, "msPlayed"].clip(upper=5 * 60000)
-        df.loc[still_invalid_mask, "msPlayed"] = clipped_values
-        return df
+        # Preserve sub-millisecond precision without converting to nanoseconds,
+        # which can overflow for otherwise representable timestamps.
+        timestamps = df["timestamp"]
+        epoch_ms = (
+            timestamps.astype("int64").astype("float64")
+            / {
+                "s": 0.001,
+                "ms": 1,
+                "us": 1000,
+                "ns": 1000000,
+            }[timestamps.dt.unit]
+        )
+        valid = timestamps.notna() & (epoch_ms >= 0)
+        df["msPlayed"] = durations.where(
+            valid & (durations >= 0) & np.isfinite(durations) & (durations <= epoch_ms)
+        )
+        unknown_count = df["msPlayed"].isna().sum()
+        if unknown_count:
+            logger.warning("Excluded %d records with unknown duration", unknown_count)
+        return df.sort_values("timestamp").reset_index(drop=True)
 
     def _normalise_timezone(self, df: pd.DataFrame) -> pd.DataFrame:
         """Convert timestamps to UTC and remove timezone info for grouping.
