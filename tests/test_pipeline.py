@@ -3,10 +3,146 @@
 from datetime import date
 import json
 from pathlib import Path
+import subprocess
+import sys
 
 import pandas as pd
+import pytest
 
 from src.pipeline.runner import RunPipeline
+
+
+def test_album_enrichment_precedes_artist_expansion(history_dir: Path) -> None:
+    """Album labels follow their original artist onto featured and remix rows."""
+
+    def enrich(albums: pd.DataFrame) -> pd.DataFrame:
+        assert set(zip(albums["albumName"], albums["artistName"])) == {
+            ("Shared", "Artist A"),
+            ("Shared", "Artist B"),
+            ("Other", "Mixer"),
+        }
+        return albums.assign(
+            label=albums["artistName"].map(
+                {"Artist A": "A label", "Artist B": "B label", "Mixer": "M label"}
+            )
+        )
+
+    pipeline = RunPipeline(data_dir=history_dir, album_enricher=enrich)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    expanded = data["expanded_records"]
+    assert set(
+        zip(expanded["artistName"], expanded["artist_role"], expanded["label"])
+    ) >= {
+        ("Guest", "featured", "A label"),
+        ("Mixer", "remix", "B label"),
+    }
+    assert data["skips"]["label"].tolist() == ["A label"]
+    assert set(data["valid_plays"]["label"]) == {"A label", "B label", "M label"}
+    assert (
+        "B label"
+        in data["expanded_valid_plays"]
+        .loc[data["expanded_valid_plays"]["artist_role"] == "remix", "label"]
+        .tolist()
+    )
+    assert data["play_summary"].iloc[0]["total_plays"] == 3
+    assert data["play_summary"].iloc[0]["total_time_minutes"] == 4.0
+
+
+def test_enrichment_rejects_duplicate_album_keys(history_dir: Path) -> None:
+    """An accidental many-to-many join cannot inflate plays or listening time."""
+
+    def enrich(albums: pd.DataFrame) -> pd.DataFrame:
+        return pd.concat([albums, albums]).assign(label="synthetic")
+
+    pipeline = RunPipeline(data_dir=history_dir, album_enricher=enrich)
+    with pytest.raises(ValueError, match="unique"):
+        pipeline.run()
+
+
+def test_enrichment_does_not_match_missing_album_keys(history_dir: Path) -> None:
+    """Records without an album remain unlabelled even if the adapter returns one."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    records[0]["master_metadata_album_album_name"] = None
+    path.write_text(json.dumps(records), encoding="utf-8")
+
+    def enrich(albums: pd.DataFrame) -> pd.DataFrame:
+        return pd.concat(
+            [
+                albums.assign(label="matched"),
+                pd.DataFrame(
+                    [{"albumName": None, "artistName": "Artist A", "label": "wrong"}]
+                ),
+            ],
+            ignore_index=True,
+        )
+
+    pipeline = RunPipeline(data_dir=history_dir, album_enricher=enrich)
+    pipeline.run()
+    assert pd.isna(pipeline.get_all_data()["skips"].iloc[0]["label"])
+
+
+def test_enrichment_requires_album_and_artist_keys(history_dir: Path) -> None:
+    """An adapter omitting key columns fails with a clear ValueError, not a KeyError."""
+    pipeline = RunPipeline(
+        data_dir=history_dir,
+        album_enricher=lambda albums: albums[["albumName"]].assign(label="x"),
+    )
+    with pytest.raises(ValueError, match="artistName"):
+        pipeline.run()
+
+
+def test_noop_enrichment_preserves_results(history_dir: Path) -> None:
+    """An enricher adding no columns leaves every pipeline result unchanged."""
+    baseline = RunPipeline(data_dir=history_dir)
+    baseline.run()
+    enriched = RunPipeline(data_dir=history_dir, album_enricher=lambda albums: albums)
+    enriched.run()
+    for name, frame in baseline.get_all_data().items():
+        pd.testing.assert_frame_equal(frame, enriched.get_all_data()[name])
+
+
+def test_pipeline_reads_explicit_history_path(
+    history_dir: Path, tmp_path: Path
+) -> None:
+    """The pipeline uses the supplied path rather than its default data directory."""
+    isolated_history = tmp_path / "isolated-history"
+    history_dir.rename(isolated_history)
+    pipeline = RunPipeline(data_dir=isolated_history)
+    pipeline.run()
+    assert pipeline.get_all_data()["play_summary"].iloc[0]["total_plays"] == 3
+
+
+def test_enrichment_cannot_add_ip_columns(history_dir: Path) -> None:
+    """A metadata adapter cannot reintroduce a dropped IP field."""
+    pipeline = RunPipeline(
+        data_dir=history_dir,
+        album_enricher=lambda albums: albums.assign(ip_addr="192.0.2.1"),
+    )
+    with pytest.raises(ValueError, match="non-private"):
+        pipeline.run()
+
+
+def test_pipeline_import_does_not_configure_root_logging(tmp_path: Path) -> None:
+    """A fresh process can import the runner without installing root handlers."""
+    root = Path(__file__).resolve().parent.parent
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import logging, sys; "
+            f"sys.path.insert(0, {str(root)!r}); "
+            "assert not logging.root.handlers; "
+            "import src.pipeline.runner; "
+            "assert not logging.root.handlers",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_play_threshold_and_album_identity(pipeline_data: dict) -> None:

@@ -50,34 +50,46 @@ def compute_raw_data_hash(data_dir: Path = RAW_DATA_DIR) -> str:
     return hasher.hexdigest()
 
 
-def _read_metadata() -> Optional[dict]:
+def _read_metadata(cache_dir: Path) -> Optional[dict]:
     """Read the cache metadata file, returning None if absent or unreadable.
 
+    :param cache_dir: Directory containing cache files
     :return: Parsed metadata dictionary, or None
     """
-    if not HASH_FILE.exists():
+    hash_file = cache_dir / HASH_FILE.name
+    if not hash_file.exists():
         return None
     try:
-        metadata = json.loads(HASH_FILE.read_text(encoding="utf-8"))
+        metadata = json.loads(hash_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return metadata if isinstance(metadata, dict) else None
 
 
-def is_cache_valid(data_dir: Path = RAW_DATA_DIR) -> bool:
+def is_cache_valid(
+    data_dir: Path = RAW_DATA_DIR,
+    cache_dir: Path = CACHE_DIR,
+    enrichment_fingerprint: str | None = None,
+) -> bool:
     """Check whether the cached pipeline output is still valid.
 
     :param data_dir: Directory containing raw data files
+    :param cache_dir: Directory containing cache files
+    :param enrichment_fingerprint: Non-sensitive digest or revision of the exact
+        enrichment input, if enabled; change it whenever that input changes
     :return: True if cache exists, uses the current schema and data has not changed
     """
-    if not CACHE_FILE.exists():
+    if not (cache_dir / CACHE_FILE.name).exists():
         return False
 
-    metadata = _read_metadata()
+    metadata = _read_metadata(cache_dir)
     if metadata is None or metadata.get("schema_version") != CACHE_SCHEMA_VERSION:
         return False
 
-    return metadata.get("data_hash") == compute_raw_data_hash(data_dir)
+    return (
+        metadata.get("data_hash") == compute_raw_data_hash(data_dir)
+        and metadata.get("enrichment_fingerprint") == enrichment_fingerprint
+    )
 
 
 def _without_ip_fields(pipeline_data: dict) -> dict:
@@ -108,7 +120,12 @@ def _contains_ip_fields(pipeline_data: dict) -> bool:
     )
 
 
-def save_cache(pipeline_data: dict, data_dir: Path = RAW_DATA_DIR) -> None:
+def save_cache(
+    pipeline_data: dict,
+    data_dir: Path = RAW_DATA_DIR,
+    cache_dir: Path = CACHE_DIR,
+    enrichment_fingerprint: str | None = None,
+) -> None:
     """Persist pipeline results and the corresponding metadata.
 
     Metadata is removed before the pickle is written, so an interrupted save
@@ -116,37 +133,50 @@ def save_cache(pipeline_data: dict, data_dir: Path = RAW_DATA_DIR) -> None:
 
     :param pipeline_data: Dictionary of name -> DataFrame / object pairs
     :param data_dir: Directory containing raw data files (for hashing)
+    :param cache_dir: Directory in which to store cache files
+    :param enrichment_fingerprint: Non-sensitive digest or revision of the exact
+        enrichment input, if enabled; use the same value when checking validity
     """
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
     current_hash = compute_raw_data_hash(data_dir)
+    cache_file = cache_dir / CACHE_FILE.name
+    hash_file = cache_dir / HASH_FILE.name
 
-    HASH_FILE.unlink(missing_ok=True)
-    with open(CACHE_FILE, "wb") as f:
+    hash_file.unlink(missing_ok=True)
+    with open(cache_file, "wb") as f:
         pickle.dump(
             _without_ip_fields(pipeline_data), f, protocol=pickle.HIGHEST_PROTOCOL
         )
 
-    metadata = {"schema_version": CACHE_SCHEMA_VERSION, "data_hash": current_hash}
-    HASH_FILE.write_text(json.dumps(metadata), encoding="utf-8")
-    logger.info("Pipeline cache saved to %s", CACHE_FILE)
+    metadata = {
+        "schema_version": CACHE_SCHEMA_VERSION,
+        "data_hash": current_hash,
+        "enrichment_fingerprint": enrichment_fingerprint,
+    }
+    hash_file.write_text(json.dumps(metadata), encoding="utf-8")
+    logger.info("Pipeline cache saved to %s", cache_file)
 
 
-def load_cache() -> Optional[dict]:
+def load_cache(cache_dir: Path = CACHE_DIR) -> Optional[dict]:
     """Load cached pipeline results from disk.
 
+    Call is_cache_valid with the current inputs before using the result.
+
+    :param cache_dir: Directory containing cache files
     :return: Dictionary of cached DataFrames / objects, or None on failure
     """
-    if not CACHE_FILE.exists():
+    cache_file = cache_dir / CACHE_FILE.name
+    if not cache_file.exists():
         return None
 
     # Check the schema before unpickling so legacy files are never deserialised.
-    metadata = _read_metadata()
+    metadata = _read_metadata(cache_dir)
     if metadata is None or metadata.get("schema_version") != CACHE_SCHEMA_VERSION:
         logger.warning("Cache rejected: outdated or missing metadata")
         return None
 
     try:
-        with open(CACHE_FILE, "rb") as f:
+        with open(cache_file, "rb") as f:
             data = pickle.load(f)
     except Exception as exc:
         logger.warning("Failed to load cache: %s", exc)
@@ -156,5 +186,5 @@ def load_cache() -> Optional[dict]:
         logger.warning("Cache rejected: unexpected contents; it will be rebuilt")
         return None
 
-    logger.info("Loaded pipeline cache from %s", CACHE_FILE)
+    logger.info("Loaded pipeline cache from %s", cache_file)
     return data
