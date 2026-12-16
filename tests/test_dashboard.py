@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from dash import html
 from dash.development.base_component import Component
 from plotly.utils import PlotlyJSONEncoder
@@ -90,6 +91,218 @@ def test_album_layout_shows_qualifying_albums_by_artist(history_dir: Path) -> No
         (row[1], row[2]) for row in rows if len(row) >= 3 and row[1] == "Shared"
     }
     assert album_artists == {("Shared", "Artist A"), ("Shared", "Artist B")}
+
+
+def test_overview_album_buttons_distinguish_same_title(history_dir: Path) -> None:
+    """Same-title albums have separately selectable overview buttons."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    for artist in ("Artist A", "Artist B"):
+        for track in range(5):
+            records.append(
+                {
+                    **records[2],
+                    "master_metadata_album_artist_name": artist,
+                    "master_metadata_track_name": f"{artist} track {track}",
+                }
+            )
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline()
+    pipeline.run()
+    buttons = [
+        c
+        for c in _components(OverviewTab(pipeline.get_all_data()).get_layout())
+        if isinstance(getattr(c, "id", None), dict)
+        and c.id.get("type") == "overview-album-btn"
+    ]
+    shared = [button for button in buttons if button.children.startswith("Shared - ")]
+    assert len(shared) == 2
+    assert shared[0].id != shared[1].id
+
+
+@pytest.fixture
+def same_title_data(history_dir: Path) -> dict:
+    """Build qualifying albums with deliberately awkward names and distinct songs."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[2]
+    records = []
+    for artist, album, song_prefix in (
+        ('A - "雪"', 'Shared - ["x"] \\', "Alpha"),
+        ('B \\ "雪"', 'Shared - ["x"] \\', "Beta"),
+        ("Artist C", "Different", "Gamma"),
+    ):
+        for track in range(5):
+            records.append(
+                {
+                    **template,
+                    "ts": f"2024-02-0{track + 1}T12:00:00Z",
+                    "master_metadata_album_artist_name": artist,
+                    "master_metadata_album_album_name": album,
+                    "master_metadata_track_name": f"{song_prefix} {track}",
+                }
+            )
+    records.append({**records[0], "ts": "2023-02-01T12:00:00Z"})
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline()
+    pipeline.run()
+    return pipeline.get_all_data()
+
+
+def _json_components(node: object) -> list[dict]:
+    """Collect serialised Dash components from a callback response."""
+    if isinstance(node, dict):
+        return ([node] if "type" in node and "props" in node else []) + [
+            child for value in node.values() for child in _json_components(value)
+        ]
+    if isinstance(node, list):
+        return [child for value in node for child in _json_components(value)]
+    return []
+
+
+@pytest.mark.parametrize("tab", ["overview", "music-in-full"])
+def test_album_selection_preserves_identity_in_details(
+    same_title_data: dict, tab: str
+) -> None:
+    """Rendered buttons select only their album in lists and chart figures."""
+    app = DashboardApp(same_title_data)
+    client = app.server.test_client()
+    assert client.get("/_dash-layout").status_code == 200
+    if tab == "overview":
+        layout = json.loads(
+            json.dumps(OverviewTab(same_title_data).get_layout(), cls=PlotlyJSONEncoder)
+        )
+    else:
+        layout = _year_comparison_response(same_title_data, 2024)
+    buttons = [
+        component["props"]
+        for component in _json_components(layout)
+        if isinstance(component["props"].get("id"), dict)
+        and component["props"]["id"].get("type") == f"{tab}-album-btn"
+    ]
+    assert len(buttons) == 3
+    assert len({button["id"]["index"] for button in buttons}) == 3
+    for artist, album, prefix in (
+        ('A - "雪"', 'Shared - ["x"] \\', "Alpha"),
+        ('B \\ "雪"', 'Shared - ["x"] \\', "Beta"),
+        ("Artist C", "Different", "Gamma"),
+    ):
+        button = next(b for b in buttons if b["children"] == f"{album} - {artist}")
+        clicked_id = json.dumps(button["id"], sort_keys=True, separators=(",", ":"))
+        pattern_id = json.dumps(
+            {"index": ["ALL"], "type": f"{tab}-album-btn"},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        response = client.post(
+            "/_dash-update-component",
+            json={
+                "output": f"{tab}-selected-album.data",
+                "outputs": {"id": f"{tab}-selected-album", "property": "data"},
+                "inputs": [
+                    {"id": pattern_id, "property": "n_clicks", "value": [1, 0, 0]}
+                ],
+                "state": [
+                    {"id": f"{tab}-selected-album", "property": "data", "value": None}
+                ],
+                "changedPropIds": [f"{clicked_id}.n_clicks"],
+            },
+        )
+        assert response.status_code == 200
+        selected = response.get_json()["response"][f"{tab}-selected-album"]["data"]
+        assert selected == button["id"]["index"]
+        toggle_off = client.post(
+            "/_dash-update-component",
+            json={
+                "output": f"{tab}-selected-album.data",
+                "outputs": {"id": f"{tab}-selected-album", "property": "data"},
+                "inputs": [
+                    {"id": pattern_id, "property": "n_clicks", "value": [2, 0, 0]}
+                ],
+                "state": [
+                    {
+                        "id": f"{tab}-selected-album",
+                        "property": "data",
+                        "value": selected,
+                    }
+                ],
+                "changedPropIds": [f"{clicked_id}.n_clicks"],
+            },
+        )
+        assert toggle_off.status_code == 200
+        assert (
+            toggle_off.get_json()["response"][f"{tab}-selected-album"]["data"] is None
+        )
+        inputs = [
+            {"id": f"{tab}-selected-album", "property": "data", "value": selected}
+        ]
+        if tab == "music-in-full":
+            inputs.append(
+                {"id": "music-in-full-current-year", "property": "data", "value": 2024}
+            )
+        response = client.post(
+            "/_dash-update-component",
+            json={
+                "output": f"{tab}-album-detail.children",
+                "outputs": {"id": f"{tab}-album-detail", "property": "children"},
+                "inputs": inputs,
+                "state": [],
+                "changedPropIds": [f"{tab}-selected-album.data"],
+            },
+        )
+        assert response.status_code == 200
+        detail = response.get_json()["response"][f"{tab}-album-detail"]["children"]
+        components = _json_components(detail)
+        assert any(
+            c["props"].get("children") == f"Top songs from {album} - {artist}:"
+            for c in components
+        )
+        song_items = [c["props"]["children"] for c in components if c["type"] == "Li"]
+        assert len(song_items) == 3
+        assert all(item.startswith(prefix) for item in song_items)
+        figure = next(c["props"]["figure"] for c in components if c["type"] == "Graph")
+        assert {trace["name"] for trace in figure["data"]} == {
+            f"{prefix} {i}" for i in range(5)
+        }
+        assert sum(sum(trace["y"]) for trace in figure["data"]) == (
+            6 if tab == "overview" and prefix == "Alpha" else 5
+        )
+
+        if tab == "music-in-full" and prefix == "Beta":
+            inputs[1]["value"] = 2023
+            response = client.post(
+                "/_dash-update-component",
+                json={
+                    "output": f"{tab}-album-detail.children",
+                    "outputs": {"id": f"{tab}-album-detail", "property": "children"},
+                    "inputs": inputs,
+                    "state": [],
+                    "changedPropIds": ["music-in-full-current-year.data"],
+                },
+            )
+            assert response.status_code == 200
+            detail = response.get_json()["response"][f"{tab}-album-detail"]["children"]
+            assert any(
+                c["props"].get("children") == f"No data for {album} - {artist} in 2023"
+                for c in _json_components(detail)
+            )
+
+
+def test_unique_album_cards_count_artist_title_pairs(same_title_data: dict) -> None:
+    """Overview and both yearly comparison modes count same-title albums separately."""
+    layout = json.loads(
+        json.dumps(OverviewTab(same_title_data).get_layout(), cls=PlotlyJSONEncoder)
+    )
+    cards = [c for c in _json_components(layout) if c["type"] == "Card"]
+    album_card = next(c for c in cards if "Unique Albums" in json.dumps(c))
+    assert any(c["props"].get("children") == "3" for c in _json_components(album_card))
+    for compare, delta in (("avg", "+50% vs avg"), (2023, "+200% vs 2023")):
+        result = _year_comparison_response(same_title_data, 2024, compare)
+        cards = [c for c in _json_components(result) if c["type"] == "Card"]
+        album_card = next(c for c in cards if "Unique Albums" in json.dumps(c))
+        assert any(
+            c["props"].get("children") == "3" for c in _json_components(album_card)
+        )
+        assert delta in json.dumps(album_card)
 
 
 def test_overview_layout_contains_summary_and_synthetic_rankings(
@@ -239,7 +452,9 @@ def test_dashboard_opens_with_only_skips(history_dir: Path) -> None:
     )
 
 
-def _year_comparison_response(data: dict, year: int) -> dict:
+def _year_comparison_response(
+    data: dict, year: int, compare: str | int = "avg"
+) -> dict:
     """Request the real year comparison callback from the Dash server."""
     response = (
         DashboardApp(data)
@@ -257,7 +472,7 @@ def _year_comparison_response(data: dict, year: int) -> dict:
                     {
                         "id": "music-in-full-compare",
                         "property": "value",
-                        "value": "avg",
+                        "value": compare,
                     },
                 ],
                 "state": [],

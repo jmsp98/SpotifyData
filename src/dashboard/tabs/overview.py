@@ -13,6 +13,7 @@ Sections (top to bottom):
   - Weekly Listening Behaviour (day-of-week bars)
 """
 
+import json
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -423,7 +424,8 @@ class OverviewTab:
         def render_album_detail(album_key):
             if not album_key:
                 return html.Div()
-            return self._build_album_detail(album_key)
+            album_name, artist_name = json.loads(album_key)
+            return self._build_album_detail(album_name, artist_name)
 
     # ── Top 20 tables ────────────────────────────────────────────────────
 
@@ -506,7 +508,7 @@ class OverviewTab:
         """Build a row of clickable buttons for top items.
 
         :param df: DataFrame with items
-        :param name_col: Column for item name (used as button index)
+        :param name_col: Column for item name (album indices also include artist)
         :param btn_type: Pattern-matching type string
         :param title: Section title
         :param artist_col: Optional column to append as "- artist" in label
@@ -521,10 +523,15 @@ class OverviewTab:
             label = name
             if artist_col and artist_col in df.columns:
                 label = f"{name} - {row[artist_col]}"
+            index = (
+                json.dumps([name, str(row[artist_col])])
+                if name_col == "albumName" and artist_col
+                else name
+            )
             buttons.append(
                 html.Span(
                     label,
-                    id={"type": btn_type, "index": name},
+                    id={"type": btn_type, "index": index},
                     n_clicks=0,
                     style=_BTN_BASE_STYLE,
                 )
@@ -709,30 +716,28 @@ class OverviewTab:
             style=_detail_container_style(),
         )
 
-    def _build_album_detail(self, album_key: str) -> html.Div:
+    def _build_album_detail(self, album_name: str, artist_name: str) -> html.Div:
         """Build detail for an album: top 3 songs, most played day,
         stacked yearly bar chart (songs as stacks, Other for ≤1 play).
 
-        :param album_key: Album name
+        :param album_name: Album name
+        :param artist_name: Album artist
         :return: Div with detail content
         """
         all_plays = self._data["valid_plays"]
-        album_plays = all_plays[all_plays["albumName"] == album_key]
+        album_plays = all_plays[
+            (all_plays["albumName"] == album_name)
+            & (all_plays["artistName"] == artist_name)
+        ]
 
         if album_plays.empty:
             return html.Div(
                 html.P(
-                    f"No data for {album_key}",
+                    f"No data for {album_name} - {artist_name}",
                     style={"color": TEXT_SECONDARY, "fontSize": "12px"},
                 ),
                 style=_detail_container_style(),
             )
-
-        album_artist = (
-            album_plays["artistName"].mode().iloc[0]
-            if not album_plays.empty
-            else "Unknown"
-        )
 
         # Top 3 songs
         top_songs = (
@@ -765,7 +770,7 @@ class OverviewTab:
         return html.Div(
             [
                 html.P(
-                    f"Top songs from {album_key} - {album_artist}:",
+                    f"Top songs from {album_name} - {artist_name}:",
                     style={
                         "color": ACCENT,
                         "fontSize": "12px",
@@ -1328,9 +1333,10 @@ class OverviewTab:
         """
         if "albumName" not in valid_plays.columns:
             return 0
-        albums = valid_plays["albumName"].dropna()
-        albums = albums[albums != ""]
-        return albums.nunique()
+        albums = valid_plays[
+            valid_plays["albumName"].notna() & (valid_plays["albumName"] != "")
+        ]
+        return len(albums[["albumName", "artistName"]].drop_duplicates())
 
     @staticmethod
     def _calculate_listening_streak(daily: pd.DataFrame) -> int:
