@@ -59,6 +59,14 @@ cancellation. `close()` does not wait for the worker, but a running network
 read may delay Python interpreter exit because `ThreadPoolExecutor` threads are
 joined at shutdown. The socket timeout is not a total request deadline.
 
+If cache cleanup, reading or writing fails during a fetch, the service stops
+authorising further lookups for the lifetime of that instance, including queued
+work. This prevents repeated requests without a reliable cache. A validated image
+already fetched when a write fails is still returned to its caller, but is not
+guaranteed to be cached. Fix the storage problem and create a new service to
+retry; consent and revocation behaviour remain unchanged. Construction and
+explicit consent changes can still raise storage errors.
+
 Results are exact case-insensitive, whitespace-trimmed matches; an album must
 match both its title and artist. Images must come from HTTPS
 `r2.theaudiodb.com`, without redirects, and decode as JPEG, PNG or WebP with

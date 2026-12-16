@@ -33,6 +33,113 @@ class Response:
         pass
 
 
+@pytest.mark.parametrize("failure", ["prune", "read"])
+def test_cache_read_failure_returns_none_without_network(
+    tmp_path, monkeypatch, failure
+):
+    state = {"failure": None}
+    connect = sqlite3.connect
+
+    class FaultyConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if (state["failure"] == "prune" and sql.startswith("DELETE")) or (
+                state["failure"] == "read" and sql.startswith("SELECT")
+            ):
+                raise sqlite3.OperationalError("storage unavailable")
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(
+        "src.artwork.sqlite3.connect",
+        lambda *args, **kwargs: connect(*args, **kwargs, factory=FaultyConnection),
+    )
+    calls = []
+    monkeypatch.setattr(
+        "urllib.request.OpenerDirector.open", lambda *args, **kwargs: calls.append(args)
+    )
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    state["failure"] = failure
+    assert service.fetch_artist("Example").result(timeout=2) is None
+    state["failure"] = None
+    assert service.fetch_artist("Example").result(timeout=2) is None
+    assert calls == []
+    service.set_consent(False)
+    service.set_consent(True)
+    assert service.fetch_artist("Example").result(timeout=2) is None
+    service.close()
+
+
+@pytest.mark.parametrize("failure", ["insert", "commit"])
+def test_cache_write_failure_returns_artwork_and_stops_further_requests(
+    tmp_path, monkeypatch, failure
+):
+    state = {"failure": None, "inserting": False}
+    connect = sqlite3.connect
+
+    class FaultyConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.startswith("INSERT"):
+                state["inserting"] = True
+                if state["failure"] == "insert":
+                    raise sqlite3.OperationalError("storage unavailable")
+            return super().execute(sql, *args)
+
+        def __exit__(self, *args):
+            if state["inserting"] and state["failure"] == "commit":
+                state["inserting"] = False
+                super().__exit__(
+                    sqlite3.OperationalError, sqlite3.OperationalError(), None
+                )
+                raise sqlite3.OperationalError("commit failed")
+            state["inserting"] = False
+            return super().__exit__(*args)
+
+    monkeypatch.setattr(
+        "src.artwork.sqlite3.connect",
+        lambda *args, **kwargs: connect(*args, **kwargs, factory=FaultyConnection),
+    )
+    calls = []
+    started = threading.Event()
+    release = threading.Event()
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        if "search.php" in request.full_url:
+            started.set()
+            assert release.wait(5)
+            data = {
+                "artists": [
+                    {
+                        "strArtist": "Example",
+                        "strArtistThumb": "https://r2.theaudiodb.com/example.png",
+                    }
+                ]
+            }
+            return Response(json.dumps(data).encode(), "application/json")
+        return Response(image_bytes(), "image/png")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork.REQUEST_INTERVAL", 0)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    state["failure"] = failure
+    first = service.fetch_artist("Example")
+    assert started.wait(2)
+    queued = service.fetch_artist("Already queued")
+    release.set()
+    result = first.result(timeout=2)
+    assert result.data == image_bytes()
+    assert queued.result(timeout=2) is None
+    state["failure"] = None
+    assert service.fetch_artist("Example").result(timeout=2) is None
+    assert service.fetch_artist("Another").result(timeout=2) is None
+    assert len(calls) == 2
+    with connect(tmp_path / "artwork.sqlite3") as connection:
+        assert connection.execute("SELECT COUNT(*) FROM artwork").fetchone()[0] == 0
+    service.set_consent(False)
+    service.close()
+
+
 def test_consent_defaults_off_and_is_remembered(tmp_path, monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("Network must not be used without consent")

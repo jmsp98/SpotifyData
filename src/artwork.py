@@ -52,6 +52,7 @@ class ArtworkService:
         self._wake = threading.Event()
         self._generation = 0
         self._revocation_pending = False
+        self._cache_failed = False
         self._closed = False
         self._next_request = 0.0
         self._pending: dict[str, Future[Artwork | None]] = {}
@@ -137,22 +138,26 @@ class ArtworkService:
             ).encode()
         ).hexdigest()
         with self._lock:
-            if not self._closed:
-                with self._db:
-                    self._db.execute(
-                        "DELETE FROM artwork WHERE expires <= ?", (time.time(),)
-                    )
             if (
                 self._closed
                 or not self._consent
+                or self._cache_failed
                 or not artist.strip()
                 or (kind == "album" and not album.strip())
             ):
                 return self._completed(None)
-            row = self._db.execute(
-                "SELECT data, media_type FROM artwork WHERE key = ? AND expires > ?",
-                (key, time.time()),
-            ).fetchone()
+            try:
+                with self._db:
+                    self._db.execute(
+                        "DELETE FROM artwork WHERE expires <= ?", (time.time(),)
+                    )
+                row = self._db.execute(
+                    "SELECT data, media_type FROM artwork WHERE key = ? AND expires > ?",
+                    (key, time.time()),
+                ).fetchone()
+            except sqlite3.Error:
+                self._cache_failed = True
+                return self._completed(None)
             if row is not None:
                 return self._completed(
                     Artwork(row[0], row[1]) if row[0] is not None else None
@@ -198,7 +203,12 @@ class ArtworkService:
                 del self._pending[key]
 
     def _allowed(self, generation: int) -> bool:
-        return not self._closed and self._consent and self._generation == generation
+        return (
+            not self._closed
+            and self._consent
+            and not self._cache_failed
+            and self._generation == generation
+        )
 
     def _request(self, url: str, limit: int, generation: int) -> tuple[bytes, str]:
         while True:
@@ -306,16 +316,19 @@ class ArtworkService:
         with self._lock:
             if not self._allowed(generation):
                 return None
-            self._db.execute(
-                "INSERT OR REPLACE INTO artwork VALUES (?, ?, ?, ?)",
-                (
-                    key,
-                    time.time() + ttl,
-                    result.data if result else None,
-                    result.content_type if result else None,
-                ),
-            )
-            self._db.commit()
+            try:
+                with self._db:
+                    self._db.execute(
+                        "INSERT OR REPLACE INTO artwork VALUES (?, ?, ?, ?)",
+                        (
+                            key,
+                            time.time() + ttl,
+                            result.data if result else None,
+                            result.content_type if result else None,
+                        ),
+                    )
+            except sqlite3.Error:
+                self._cache_failed = True
         return result
 
     @staticmethod
