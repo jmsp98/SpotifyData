@@ -11,6 +11,26 @@ from src.dashboard.cache import (
 )
 
 
+def test_cache_isolation_and_enrichment_invalidation(
+    history_dir: Path, tmp_path: Path
+) -> None:
+    """Independent cache directories track the optional enrichment input."""
+    first = tmp_path / "first-cache"
+    second = tmp_path / "second-cache"
+    save_cache({"result": "enriched"}, history_dir, first, "revision-a")
+    assert is_cache_valid(history_dir, first, "revision-a")
+    assert load_cache(first) == {"result": "enriched"}
+    assert not is_cache_valid(history_dir, first, "revision-b")
+    assert not is_cache_valid(history_dir, first)
+    assert not is_cache_valid(history_dir, second, "revision-a")
+    assert load_cache(second) is None
+    save_cache({"result": "plain"}, history_dir, second)
+    assert is_cache_valid(history_dir, second)
+    assert not is_cache_valid(history_dir, second, "revision-a")
+    assert is_cache_valid(history_dir, first, "revision-a")
+    assert load_cache(second) == {"result": "plain"}
+
+
 def test_cache_round_trip_and_raw_history_invalidation(history_dir: Path) -> None:
     """Only a changed, added or removed audio export invalidates saved output."""
     assert not is_cache_valid(history_dir)

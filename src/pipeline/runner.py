@@ -5,19 +5,17 @@ no catalog building, no song listening patterns.
 """
 
 import logging
+from collections.abc import Callable
+from pathlib import Path
 
 import pandas as pd
 
 from src.pipeline.time_aggregation import TimeAggregator
-from src.pipeline.loader import Loader
+from src.pipeline.loader import DATA_DIR, Loader
 from src.pipeline.preprocessor import DataPreprocessor
 from src.pipeline.aggregations import Aggregator
 from src.pipeline.constants import MIN_PLAY_MS
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s",
-)
 logger = logging.getLogger(__name__)
 
 _RECORD_COLUMNS = [
@@ -43,7 +41,24 @@ _RECORD_COLUMNS = [
 class RunPipeline:
     """Pipeline runner that loads, preprocesses, and aggregates listening data."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        data_dir: Path = DATA_DIR,
+        album_enricher: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
+    ) -> None:
+        """Configure the input and optional album enrichment.
+
+        The enricher receives distinct non-empty (albumName, artistName) keys
+        and returns at most one row per key with additional metadata columns.
+        Unmatched albums retain missing metadata. It must not return private
+        listening fields or alter existing or artist-expansion columns.
+
+        :param data_dir: Directory containing streaming history JSON files
+        :param album_enricher: Optional function returning album metadata
+        """
+        self._data_dir = data_dir
+        self._album_enricher = album_enricher
+        self._enrichment_columns: list[str] = []
         self._all_plays: pd.DataFrame | None = None
         self._valid_plays: pd.DataFrame | None = None
 
@@ -53,7 +68,7 @@ class RunPipeline:
         :return: All plays DataFrame (including sub-threshold)
         """
         logger.info("Loading streaming history")
-        loader = Loader()
+        loader = Loader(self._data_dir)
         loader.load()
 
         preprocessor = DataPreprocessor()
@@ -61,6 +76,47 @@ class RunPipeline:
 
         self._all_plays = preprocessor.all_plays
         self._valid_plays = preprocessor.valid_plays
+        self._enrichment_columns = []
+
+        if self._album_enricher is not None and "albumName" in self._all_plays:
+            keys = ["albumName", "artistName"]
+            albums = self._all_plays.loc[
+                self._all_plays["albumName"].notna()
+                & self._all_plays["albumName"].ne(""),
+                keys,
+            ].drop_duplicates()
+            metadata = self._album_enricher(albums.copy())
+            missing_keys = [k for k in keys if k not in metadata.columns]
+            if missing_keys:
+                raise ValueError(
+                    "Album enrichment must return columns: " + ", ".join(missing_keys)
+                )
+            if metadata.duplicated(keys).any():
+                raise ValueError(
+                    "Album enrichment must have unique album and artist keys"
+                )
+            self._enrichment_columns = [c for c in metadata.columns if c not in keys]
+            if set(self._enrichment_columns) & (
+                set(self._all_plays.columns)
+                | set(_RECORD_COLUMNS)
+                | {
+                    "ipAddress",
+                    "ip_addr",
+                    "incognitoMode",
+                    "artist_role",
+                    "originalArtistName",
+                }
+            ):
+                raise ValueError("Album enrichment must only add non-private columns")
+            metadata = metadata[
+                metadata["albumName"].notna() & metadata["albumName"].ne("")
+            ]
+            self._all_plays = self._all_plays.merge(
+                metadata, on=keys, how="left", validate="many_to_one", sort=False
+            )
+            self._valid_plays = self._all_plays[
+                self._all_plays["msPlayed"] >= MIN_PLAY_MS
+            ].copy()
 
         return self._all_plays
 
@@ -122,7 +178,9 @@ class RunPipeline:
         """
         records = self._all_plays.loc[
             self._all_plays["msPlayed"].notna(),
-            self._all_plays.columns.intersection(_RECORD_COLUMNS, sort=False),
+            self._all_plays.columns.intersection(
+                _RECORD_COLUMNS + self._enrichment_columns, sort=False
+            ),
         ].copy()
         expanded = self._aggregator.expanded_records_df
         return {
@@ -131,7 +189,10 @@ class RunPipeline:
             "expanded_records": expanded.loc[
                 :,
                 expanded.columns.intersection(
-                    _RECORD_COLUMNS + ["originalArtistName", "artist_role"], sort=False
+                    _RECORD_COLUMNS
+                    + self._enrichment_columns
+                    + ["originalArtistName", "artist_role"],
+                    sort=False,
                 ),
             ].copy(),
             "skips": records[records["msPlayed"] < MIN_PLAY_MS].copy(),
