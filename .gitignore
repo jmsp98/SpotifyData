@@ -20,6 +20,8 @@ data/config/
 data/raw/**
 data/processed/**
 data/cache/
+data/discogs/
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 !data/raw/SpotifyExtendedStreamingHistory/.gitkeep
+scratch/
