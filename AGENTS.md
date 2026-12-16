@@ -31,7 +31,7 @@ Entry point: `scripts/run_dashboard.py` (`--reprocess`, `--port`, `--debug`).
 - Albums are keyed on `(albumName, artistName)`, never on name alone.
 - British English in code comments and UI text; full month names ("July").
 - Never commit anything under `data/` (raw exports, cache, `data/config/` tokens).
-- No tests exist yet; a full test package is planned.
+- Run synthetic-data tests with `uv run pytest`; they do not use real history.
 
 ## Spotify terms (effective 7 January 2027)
 
@@ -49,3 +49,17 @@ Entry point: `scripts/run_dashboard.py` (`--reprocess`, `--port`, `--debug`).
 `setup.command` (one-time, installs uv and dependencies) and `launch.command`
 (runs the dashboard) must stay executable and work when double-clicked. Keep
 their messages plain English.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the canonical triage roles. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context glossary and ADRs. See `docs/agents/domain.md`.
