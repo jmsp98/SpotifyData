@@ -17,6 +17,7 @@ RAW_DATA_DIR = Path("data/raw/SpotifyExtendedStreamingHistory")
 CACHE_DIR = Path("data/cache")
 CACHE_FILE = CACHE_DIR / "pipeline_cache.pkl"
 HASH_FILE = CACHE_DIR / "data_hash.txt"
+CACHE_VERSION = "listening-rules-v4"
 
 
 def compute_raw_data_hash(data_dir: Path = RAW_DATA_DIR) -> str:
@@ -48,7 +49,7 @@ def is_cache_valid(data_dir: Path = RAW_DATA_DIR) -> bool:
 
     stored_hash = HASH_FILE.read_text().strip()
     current_hash = compute_raw_data_hash(data_dir)
-    return stored_hash == current_hash
+    return stored_hash == f"{CACHE_VERSION}:{current_hash}"
 
 
 def save_cache(pipeline_data: dict, data_dir: Path = RAW_DATA_DIR) -> None:
@@ -63,7 +64,7 @@ def save_cache(pipeline_data: dict, data_dir: Path = RAW_DATA_DIR) -> None:
     with open(CACHE_FILE, "wb") as f:
         pickle.dump(pipeline_data, f, protocol=pickle.HIGHEST_PROTOCOL)
 
-    HASH_FILE.write_text(current_hash)
+    HASH_FILE.write_text(f"{CACHE_VERSION}:{current_hash}")
     logger.info("Pipeline cache saved to %s", CACHE_FILE)
 
 

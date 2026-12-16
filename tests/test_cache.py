@@ -2,7 +2,12 @@
 
 from pathlib import Path
 
-from src.dashboard.cache import is_cache_valid, load_cache, save_cache
+from src.dashboard.cache import (
+    compute_raw_data_hash,
+    is_cache_valid,
+    load_cache,
+    save_cache,
+)
 
 
 def test_cache_round_trip_and_raw_history_invalidation(history_dir: Path) -> None:
@@ -32,3 +37,15 @@ def test_corrupt_cache_is_not_loaded(history_dir: Path) -> None:
     save_cache({"result": "synthetic"}, history_dir)
     Path("data/cache/pipeline_cache.pkl").write_bytes(b"not a pickle")
     assert load_cache() is None
+
+
+def test_legacy_cache_is_invalidated(history_dir: Path) -> None:
+    """An unchanged export must not reuse a cache made under old counting rules."""
+    save_cache({"result": "old"}, history_dir)
+    Path("data/cache/data_hash.txt").write_text(compute_raw_data_hash(history_dir))
+    assert not is_cache_valid(history_dir)
+    for version in ("listening-rules-v2", "listening-rules-v3"):
+        Path("data/cache/data_hash.txt").write_text(
+            f"{version}:{compute_raw_data_hash(history_dir)}"
+        )
+        assert not is_cache_valid(history_dir)

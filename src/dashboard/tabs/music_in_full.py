@@ -874,11 +874,12 @@ class YourMusicInFullTab:
         albums_df = self._data.get("plays_per_album", pd.DataFrame())
 
         year_plays = all_plays[all_plays["year"] == year]
+        year_records = self._data["records"][self._data["records"]["year"] == year]
         year_expanded = expanded[expanded["year"] == year]
         year_daily = self._get_year_daily(daily, year)
 
         # Summary stats
-        total_ms = year_plays["msPlayed"].sum()
+        total_ms = year_records["msPlayed"].sum()
         total_hours = total_ms / 3600000
         total_plays_count = len(year_plays)
         unique_artists = year_plays["artistName"].nunique()
@@ -1013,7 +1014,7 @@ class YourMusicInFullTab:
             highlight_row,
             day_highlight_row,
             create_section_header(f"Seasonal Listening Pattern — {year}"),
-            self._build_seasonal_heatmap(year_plays, year),
+            self._build_seasonal_heatmap(year_records, year),
             create_section_header(f"Top 10 — {year}"),
             tables_section,
             create_section_header("Artist Details"),
@@ -1026,9 +1027,9 @@ class YourMusicInFullTab:
             album_buttons,
             html.Div(id="music-in-full-album-detail", style={"marginTop": "8px"}),
             create_section_header("Daily Listening Behaviour"),
-            self._build_listening_clock(year_plays, year, compare),
+            self._build_listening_clock(year_records, year, compare),
             create_section_header("Monthly Listening"),
-            self._build_monthly_bars(year_plays, year, compare),
+            self._build_monthly_bars(year_records, year, compare),
             create_section_header(f"New Discoveries — {year}"),
             self._build_discoveries_section(all_plays, expanded, year),
         ]
@@ -1163,7 +1164,7 @@ class YourMusicInFullTab:
         :param compare: Comparison target or None
         :return: Div with two polar charts
         """
-        all_plays = self._data["valid_plays"]
+        all_plays = self._data["records"]
 
         # Year hourly data
         n_days_year = max(
@@ -1332,7 +1333,7 @@ class YourMusicInFullTab:
         :param compare: Comparison target or None
         :return: Plotly Graph component
         """
-        all_plays = self._data["valid_plays"]
+        all_plays = self._data["records"]
 
         df = year_plays.copy()
         df["month_num"] = pd.to_datetime(df["timestamp"]).dt.month
@@ -1637,30 +1638,27 @@ class YourMusicInFullTab:
         :return: List of stat cards with deltas
         """
         all_plays = self._data["valid_plays"]
+        records = self._data["records"]
         daily = self._data["listeningpattern_daily"]
 
         if compare == "avg":
-            years = sorted(all_plays["year"].unique())
+            years = sorted(records["year"].unique())
             n_years = max(len(years), 1)
-            comp_hours = all_plays["msPlayed"].sum() / 3600000 / n_years
+            comp_hours = records["msPlayed"].sum() / 3600000 / n_years
             comp_plays = len(all_plays) / n_years
-            comp_artists = all_plays.groupby("year")["artistName"].nunique().mean()
-            comp_songs = (
-                all_plays.groupby("year")
-                .apply(
-                    lambda g: g[["artistName", "trackName"]].drop_duplicates().shape[0]
-                )
-                .mean()
+            comp_artists = (
+                all_plays.groupby("year")["artistName"].nunique().sum() / n_years
             )
+            comp_songs = (
+                len(all_plays.drop_duplicates(["year", "artistName", "trackName"]))
+                / n_years
+            )
+            albums = all_plays[
+                all_plays["albumName"].notna() & (all_plays["albumName"] != "")
+            ]
             comp_albums = (
-                all_plays.groupby("year")
-                .apply(
-                    lambda g: g["albumName"]
-                    .dropna()
-                    .loc[g["albumName"] != ""]
-                    .nunique()
-                )
-                .mean()
+                len(albums.drop_duplicates(["year", "artistName", "albumName"]))
+                / n_years
             )
             comp_streak = 0
             for y in years:
@@ -1671,7 +1669,9 @@ class YourMusicInFullTab:
         else:
             comp_year = int(compare)
             comp_plays_df = all_plays[all_plays["year"] == comp_year]
-            comp_hours = comp_plays_df["msPlayed"].sum() / 3600000
+            comp_hours = (
+                records.loc[records["year"] == comp_year, "msPlayed"].sum() / 3600000
+            )
             comp_plays = len(comp_plays_df)
             comp_artists = comp_plays_df["artistName"].nunique()
             comp_songs = (
@@ -1684,7 +1684,11 @@ class YourMusicInFullTab:
 
         def _delta(current: float, baseline: float) -> tuple[str, bool]:
             if baseline == 0:
-                return "+100%", True
+                return (
+                    f"0% vs {compare_label}"
+                    if current == 0
+                    else f"N/A vs {compare_label}"
+                ), True
             pct = (current - baseline) / baseline * 100
             sign = "+" if pct >= 0 else ""
             return f"{sign}{pct:.0f}% vs {compare_label}", pct >= 0
@@ -1754,7 +1758,7 @@ class YourMusicInFullTab:
 
         :return: List of year integers
         """
-        all_plays = self._data.get("valid_plays")
+        all_plays = self._data.get("records")
         if all_plays is None or "year" not in all_plays.columns:
             return []
         return sorted(int(y) for y in all_plays["year"].unique())
@@ -1779,9 +1783,8 @@ class YourMusicInFullTab:
         """
         if "albumName" not in plays.columns:
             return 0
-        albums = plays["albumName"].dropna()
-        albums = albums[albums != ""]
-        return albums.nunique()
+        albums = plays[plays["albumName"].notna() & (plays["albumName"] != "")]
+        return len(albums[["albumName", "artistName"]].drop_duplicates())
 
     @staticmethod
     def _get_top_item(

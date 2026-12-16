@@ -171,24 +171,37 @@ class TimeAggregator:
 
         remaining_minutes = duration_minutes
         current_hour = start_time.hour
-        minutes_into_hour = start_time.minute
+        minutes_into_hour = (
+            start_time.minute
+            + start_time.second / 60
+            + start_time.microsecond / 60000000
+        )
 
-        while remaining_minutes > 0:
-            minutes_left_in_hour = 60 - minutes_into_hour
-            minutes_in_this_hour = min(remaining_minutes, minutes_left_in_hour)
-
+        first_minutes = min(remaining_minutes, 60 - minutes_into_hour)
+        if first_minutes:
             records.append(
                 {
                     "month": month_str,
                     "date": date,
                     "hour": current_hour,
-                    "minutes_listened": minutes_in_this_hour,
+                    "minutes_listened": first_minutes,
                 }
             )
-
-            remaining_minutes -= minutes_in_this_hour
-            current_hour = (current_hour + 1) % 24
-            minutes_into_hour = 0
+        remaining_minutes -= first_minutes
+        # Fold complete days into 24 bins instead of allocating one row per hour.
+        full_days, remaining_minutes = divmod(remaining_minutes, 1440)
+        for offset in range(1, 25):
+            extra = min(max(remaining_minutes - (offset - 1) * 60, 0), 60)
+            minutes = full_days * 60 + extra
+            if minutes:
+                records.append(
+                    {
+                        "month": month_str,
+                        "date": date,
+                        "hour": (current_hour + offset) % 24,
+                        "minutes_listened": minutes,
+                    }
+                )
 
         return records
 

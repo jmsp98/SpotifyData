@@ -171,6 +171,26 @@ class LookupTab:
             .reset_index()
         )
 
+        # Keep play-derived counts and dates, but include skip time in each total.
+        for result, source, keys in [
+            (artist_monthly, self._data["expanded_records"], ["artistName", "month"]),
+            (artist_yearly, self._data["expanded_records"], ["artistName", "year"]),
+            (artist_summary, self._data["expanded_records"], ["artistName"]),
+            (song_monthly, self._data["records"], ["artistName", "trackName", "month"]),
+            (song_yearly, self._data["records"], ["artistName", "trackName", "year"]),
+            (song_summary, self._data["records"], ["artistName", "trackName"]),
+        ]:
+            time_source = source.copy()
+            time_source["month"] = pd.to_datetime(
+                time_source["timestamp"]
+            ).dt.to_period("M")
+            totals = time_source.groupby(keys)["msPlayed"].sum()
+            result["total_ms"] = (
+                pd.MultiIndex.from_frame(result[keys]).map(totals)
+                if len(keys) > 1
+                else result[keys[0]].map(totals)
+            )
+
         # Per-song hourly/daily pattern
         song_hour_day = (
             song_df.groupby(["artistName", "trackName", "_hour", "_day_num"])
@@ -541,7 +561,7 @@ class LookupTab:
                 line=dict(color=ACCENT, width=2),
                 fillcolor="rgba(34, 211, 238, 0.2)",
                 hovertemplate=(
-                    f"{artist_name}<br>" "%{x}<br>" "%{y} plays<extra></extra>"
+                    f"{artist_name}<br>%{{x}}<br>%{{y}} plays<extra></extra>"
                 ),
             )
         )
@@ -561,7 +581,7 @@ class LookupTab:
                         line=dict(color=CHART_COLOURS[1], width=2),
                         fillcolor="rgba(176, 38, 255, 0.15)",
                         hovertemplate=(
-                            f"{compare_with}<br>" "%{x}<br>" "%{y} plays<extra></extra>"
+                            f"{compare_with}<br>%{{x}}<br>%{{y}} plays<extra></extra>"
                         ),
                     )
                 )
@@ -611,7 +631,7 @@ class LookupTab:
                 line=dict(color=ACCENT, width=2),
                 fillcolor="rgba(34, 211, 238, 0.2)",
                 hovertemplate=(
-                    f"{track_name}<br>" "%{x}<br>" "%{y} plays<extra></extra>"
+                    f"{track_name}<br>%{{x}}<br>%{{y}} plays<extra></extra>"
                 ),
             )
         )
@@ -635,9 +655,7 @@ class LookupTab:
                             line=dict(color=CHART_COLOURS[1], width=2),
                             fillcolor="rgba(176, 38, 255, 0.15)",
                             hovertemplate=(
-                                f"{comp_track}<br>"
-                                "%{x}<br>"
-                                "%{y} plays<extra></extra>"
+                                f"{comp_track}<br>%{{x}}<br>%{{y}} plays<extra></extra>"
                             ),
                         )
                     )
@@ -752,7 +770,7 @@ class LookupTab:
                 name=artist_name,
                 marker_color=ACCENT,
                 hovertemplate=(
-                    f"{artist_name}<br>" "%{x}<br>" "%{y:,} plays<extra></extra>"
+                    f"{artist_name}<br>%{{x}}<br>%{{y:,}} plays<extra></extra>"
                 ),
             )
         )
@@ -768,9 +786,7 @@ class LookupTab:
                         name=compare_with,
                         marker_color=CHART_COLOURS[1],
                         hovertemplate=(
-                            f"{compare_with}<br>"
-                            "%{x}<br>"
-                            "%{y:,} plays<extra></extra>"
+                            f"{compare_with}<br>%{{x}}<br>%{{y:,}} plays<extra></extra>"
                         ),
                     )
                 )
@@ -810,7 +826,7 @@ class LookupTab:
                 name=track_name[:30],
                 marker_color=ACCENT,
                 hovertemplate=(
-                    f"{track_name}<br>" "%{x}<br>" "%{y:,} plays<extra></extra>"
+                    f"{track_name}<br>%{{x}}<br>%{{y:,}} plays<extra></extra>"
                 ),
             )
         )
@@ -934,7 +950,7 @@ class LookupTab:
                     name=song[:30],
                     marker_color=CHART_COLOURS[i % len(CHART_COLOURS)],
                     hovertemplate=(
-                        f"{song[:30]}<br>" "%{x}<br>" "%{y:,} plays<extra></extra>"
+                        f"{song[:30]}<br>%{{x}}<br>%{{y:,}} plays<extra></extra>"
                     ),
                 )
             )

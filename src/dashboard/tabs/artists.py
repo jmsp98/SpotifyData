@@ -58,6 +58,7 @@ class ArtistsTab:
 
     def __init__(self, data: dict) -> None:
         self._expanded = data["expanded_valid_plays"]
+        self._expanded_records = data["expanded_records"]
         self._artist_year = data["plays_per_artist_year"]
         self._artist_day = data["plays_per_artist_day"]
         self._years = [int(y) for y in sorted(self._expanded["year"].unique())]
@@ -174,6 +175,8 @@ class ArtistsTab:
         :return: Styled table Div
         """
         agg = rank_top_artists(self._expanded, n=_TOP_N)
+        times = self._expanded_records.groupby("artistName")["msPlayed"].sum()
+        agg["mins"] = agg["artistName"].map(times)
 
         top_names = agg["artistName"].tolist()
 
@@ -251,6 +254,9 @@ class ArtistsTab:
         """
         year_plays = self._expanded[self._expanded["year"] == year]
         agg = rank_top_artists(self._expanded, n=_TOP_N, year=year)
+        records = self._expanded_records[self._expanded_records["year"] == year]
+        times = records.groupby("artistName")["msPlayed"].sum()
+        agg["mins"] = agg["artistName"].map(times)
 
         top_names = agg["artistName"].tolist()
 
