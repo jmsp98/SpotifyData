@@ -16,5 +16,3 @@ the affected cases with synthetic regression tests before changing them.
 - **Suspected: overview detail selection may conflate names.** Song and album
   detail controls appear to use names without artist identity. Verify the
   affected interactions; issue #10 covers album identity.
-- **Date filtering is not yet available.** The Genres view covers all included
-  listening; the global date selector and consistent filtering are follow-up #21.
