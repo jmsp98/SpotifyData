@@ -1,12 +1,15 @@
 """Synthetic checks for classification rankings and coverage."""
 
 import json
+from datetime import datetime, timezone
 
 import pandas as pd
 import pytest
+from dash import Dash, html
 from plotly.utils import PlotlyJSONEncoder
 
 from src.dashboard.app import DashboardApp
+from src.dashboard.cache import load_cache, save_cache
 from src.dashboard.tabs.genres import GenresTab
 from src.pipeline.runner import RunPipeline
 
@@ -40,7 +43,15 @@ def _json(component) -> str:
     return json.dumps(component, cls=PlotlyJSONEncoder)
 
 
-def _update(data: dict, labels: str, measure: str) -> str:
+def _update(
+    data: dict,
+    labels: str,
+    measure: str,
+    period: str = "all",
+    year: int | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> str:
     response = (
         DashboardApp(data)
         .server.test_client()
@@ -52,6 +63,10 @@ def _update(data: dict, labels: str, measure: str) -> str:
                 "inputs": [
                     {"id": "genres-labels", "property": "value", "value": labels},
                     {"id": "genres-measure", "property": "value", "value": measure},
+                    {"id": "genres-period", "property": "value", "value": period},
+                    {"id": "genres-year", "property": "value", "value": year},
+                    {"id": "genres-dates", "property": "start_date", "value": start},
+                    {"id": "genres-dates", "property": "end_date", "value": end},
                 ],
                 "changedPropIds": ["genres-labels.value", "genres-measure.value"],
                 "state": [],
@@ -196,3 +211,258 @@ def test_genres_navigation_is_visible(classified_data: dict) -> None:
     response = DashboardApp(classified_data).server.test_client().get("/_dash-layout")
     assert response.status_code == 200
     assert b"nav-genres" in response.data and b"landing-tile-genres" in response.data
+
+
+@pytest.mark.parametrize("records", [pd.DataFrame(), pd.DataFrame({"year": []})])
+def test_genres_layout_with_empty_records_has_no_year_options(
+    records: pd.DataFrame,
+) -> None:
+    layout = GenresTab({"records": records}).get_layout()
+    year_control = next(
+        child
+        for child in layout.children
+        if getattr(child, "id", None) == "genres-year-control"
+    )
+    assert year_control.children.options == []
+    assert year_control.children.value is None
+    assert "Date selection applies only to Genres" in _json(layout)
+
+
+def test_genres_layout_with_no_year_column_or_values(classified_data: dict) -> None:
+    records = classified_data["records"].copy()
+    for without_years in (records.drop(columns="year"), records.assign(year=None)):
+        layout = GenresTab({"records": without_years}).get_layout()
+        year_control = next(
+            child
+            for child in layout.children
+            if getattr(child, "id", None) == "genres-year-control"
+        )
+        assert year_control.children.options == []
+        assert year_control.children.value is None
+
+
+@pytest.mark.parametrize(
+    ("period", "year", "start", "end", "expected"),
+    [
+        ("all", None, None, None, "No included listening"),
+        ("rolling", None, None, None, "No included listening"),
+        ("year", 2024, None, None, "No included listening"),
+        ("custom", None, "2024-01-01", "2024-12-31", "No included listening"),
+        ("year", None, None, None, "Choose a valid date range"),
+        ("custom", None, None, None, "Choose a valid date range"),
+    ],
+)
+def test_genres_date_callback_with_empty_records(
+    period: str,
+    year: int | None,
+    start: str | None,
+    end: str | None,
+    expected: str,
+) -> None:
+    app = Dash(__name__)
+    GenresTab({"records": pd.DataFrame()}).register_callbacks(app)
+    app.layout = html.Div()
+    response = app.server.test_client().post(
+        "/_dash-update-component",
+        json={
+            "output": "genres-results.children",
+            "outputs": {"id": "genres-results", "property": "children"},
+            "inputs": [
+                {"id": "genres-labels", "property": "value", "value": "styles"},
+                {"id": "genres-measure", "property": "value", "value": "time"},
+                {"id": "genres-period", "property": "value", "value": period},
+                {"id": "genres-year", "property": "value", "value": year},
+                {"id": "genres-dates", "property": "start_date", "value": start},
+                {"id": "genres-dates", "property": "end_date", "value": end},
+            ],
+            "changedPropIds": ["genres-period.value"],
+            "state": [],
+        },
+    )
+    assert response.status_code == 200
+    assert expected in response.get_data(as_text=True)
+
+
+def test_genres_date_selection_uses_inclusive_utc_dates(classified_data: dict) -> None:
+    def select(start: str, end: str) -> str:
+        return _update(
+            classified_data, "styles", "time", "custom", start=start, end=end
+        )
+
+    earlier = select("2023-12-31", "2023-12-31")
+    assert "100.0%" in earlier
+    assert "0 min 59.999 sec" in earlier
+    later = select("2024-01-01", "2024-01-01")
+    assert "0.0%" in later
+    assert "1 min 0 sec" in later
+    assert "No included listening" in select("2022-01-01", "2022-01-01")
+    assert "Choose a valid date range" in select("2024-01-02", "2024-01-01")
+
+
+def test_genres_date_selection_without_timestamps(classified_data: dict) -> None:
+    records = classified_data["records"].drop(columns="timestamp")
+    app = Dash(__name__)
+    GenresTab({"records": records}).register_callbacks(app)
+    app.layout = html.Div()
+    response = app.server.test_client().post(
+        "/_dash-update-component",
+        json={
+            "output": "genres-results.children",
+            "outputs": {"id": "genres-results", "property": "children"},
+            "inputs": [
+                {"id": "genres-labels", "property": "value", "value": "styles"},
+                {"id": "genres-measure", "property": "value", "value": "time"},
+                {"id": "genres-period", "property": "value", "value": "year"},
+                {"id": "genres-year", "property": "value", "value": 2024},
+                {"id": "genres-dates", "property": "start_date", "value": None},
+                {"id": "genres-dates", "property": "end_date", "value": None},
+            ],
+            "changedPropIds": ["genres-period.value"],
+            "state": [],
+        },
+    )
+    assert response.status_code == 200
+    result = response.get_data(as_text=True)
+    assert "Dates are unavailable for this listening history." in result
+    assert "Choose a valid date range" not in result
+
+
+def test_genres_year_and_cache_round_trip(
+    classified_data: dict, history_dir, tmp_path
+) -> None:
+    cache_dir = tmp_path / "genre-cache"
+    save_cache(classified_data, history_dir, cache_dir)
+    cached = load_cache(cache_dir)
+    result = _update(cached, "genres", "plays", "year", 2024)
+    assert _rows(result) == [
+        ["1", "Rock", "1", "No"],
+        ["-", "Unclassified", "1", "No"],
+    ]
+    assert "50.0%" in result
+    assert "No included listening" in _update(cached, "styles", "time", "year", 2022)
+    layout = _json(GenresTab(cached).get_layout())
+    assert "applies only to Genres" in layout
+    assert "years may be incomplete" in layout
+    assert '"value": "all"' in layout
+
+
+def test_rolling_period_uses_utc_calendar_and_excludes_future(
+    classified_data: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2025, 1, 1, 12, tzinfo=timezone.utc)
+
+    monkeypatch.setattr("src.dashboard.tabs.genres.datetime", FixedClock)
+    result = _update(classified_data, "genres", "plays", "rolling")
+    assert _rows(result) == [["-", "Unclassified", "1", "No"]]
+    assert "0.0%" in result
+
+    records = pd.concat([classified_data["records"].iloc[[0]]] * 4, ignore_index=True)
+    records["timestamp"] = pd.to_datetime(
+        [
+            "2024-01-01 23:59:59",
+            "2024-01-02 00:00:00",
+            "2025-01-01 23:59:59",
+            "2025-01-02 00:00:00",
+        ]
+    )
+    result = _update(
+        {**classified_data, "records": records}, "styles", "plays", "rolling"
+    )
+    assert _rows(result) == [
+        ["1", "Dance", "2", "Yes"],
+        ["2", "Indie", "2", "Yes"],
+        ["-", "Unclassified", "0", "No"],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("today", "timestamps"),
+    [
+        (
+            (2024, 2, 29),
+            [
+                "2023-02-28 23:59:59",
+                "2023-03-01 00:00:00",
+                "2024-02-29 23:59:59",
+                "2024-03-01 00:00:00",
+            ],
+        ),
+        (
+            (2025, 2, 28),
+            [
+                "2024-02-28 23:59:59",
+                "2024-02-29 00:00:00",
+                "2025-02-28 23:59:59",
+                "2025-03-01 00:00:00",
+            ],
+        ),
+    ],
+)
+def test_rolling_period_includes_leap_day_boundaries(
+    classified_data: dict,
+    monkeypatch: pytest.MonkeyPatch,
+    today: tuple[int, int, int],
+    timestamps: list[str],
+) -> None:
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(*today, 12, tzinfo=timezone.utc)
+
+    monkeypatch.setattr("src.dashboard.tabs.genres.datetime", FixedClock)
+    records = pd.concat([classified_data["records"].iloc[[0]]] * 4, ignore_index=True)
+    records["timestamp"] = pd.to_datetime(timestamps)
+    result = _update(
+        {**classified_data, "records": records}, "styles", "plays", "rolling"
+    )
+    assert _rows(result) == [
+        ["1", "Dance", "2", "Yes"],
+        ["2", "Indie", "2", "Yes"],
+        ["-", "Unclassified", "0", "No"],
+    ]
+
+
+def test_custom_dates_must_be_complete_and_valid(classified_data: dict) -> None:
+    for start, end in [
+        (None, "2024-01-01"),
+        ("bad", "2024-01-01"),
+        ("2024-01-01T12:00:00", "2024-01-02"),
+    ]:
+        assert "Choose a valid date range" in _update(
+            classified_data, "styles", "time", "custom", start=start, end=end
+        )
+
+
+@pytest.mark.parametrize(
+    ("period", "year_display", "date_display"),
+    [("all", "none", "none"), ("year", "block", "none"), ("custom", "none", "block")],
+)
+def test_genres_period_controls_visibility(
+    classified_data: dict, period: str, year_display: str, date_display: str
+) -> None:
+    response = (
+        DashboardApp(classified_data)
+        .server.test_client()
+        .post(
+            "/_dash-update-component",
+            json={
+                "output": "..genres-year-control.style...genres-date-control.style..",
+                "outputs": [
+                    {"id": "genres-year-control", "property": "style"},
+                    {"id": "genres-date-control", "property": "style"},
+                ],
+                "inputs": [
+                    {"id": "genres-period", "property": "value", "value": period}
+                ],
+                "changedPropIds": ["genres-period.value"],
+                "state": [],
+            },
+        )
+    )
+    assert response.status_code == 200
+    result = response.get_json()["response"]
+    assert result["genres-year-control"]["style"]["display"] == year_display
+    assert result["genres-date-control"]["style"]["display"] == date_display
