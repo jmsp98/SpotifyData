@@ -10,6 +10,135 @@ import pandas as pd
 import pytest
 
 from src.pipeline.runner import RunPipeline
+from src.pipeline.preprocessor import DataPreprocessor
+
+
+def test_pipeline_excludes_non_music_from_mixed_history(history_dir: Path) -> None:
+    """Podcast and audiobook audio rows and video files cannot affect statistics."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    music = {**json.loads(path.read_text(encoding="utf-8"))[2], "episode_name": ""}
+    podcast = {
+        **music,
+        "master_metadata_track_name": None,
+        "episode_name": "Episode",
+        "ms_played": 90000,
+    }
+    audiobook = {
+        **music,
+        "master_metadata_track_name": None,
+        "audiobook_title": "Book",
+        "ms_played": 90000,
+    }
+    path.write_text(json.dumps([music, podcast, audiobook]), encoding="utf-8")
+    (history_dir / "Streaming_History_Video_2024.json").write_text(
+        json.dumps([{**music, "master_metadata_track_name": "Video"}]),
+        encoding="utf-8",
+    )
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    assert data["play_summary"].iloc[0]["total_plays"] == 1
+    assert data["records"]["trackName"].tolist() == ["Dance (Mixer Remix)"]
+    assert data["records"]["msPlayed"].sum() == 60000
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "episode_name",
+        "episode_show_name",
+        "spotify_episode_uri",
+        "audiobook_title",
+        "audiobook_uri",
+        "audiobook_chapter_uri",
+        "audiobook_chapter_title",
+    ],
+)
+def test_pipeline_preserves_music_with_non_music_identifiers(
+    history_dir: Path, field: str
+) -> None:
+    """Extraneous non-music metadata cannot discard an identifiable song."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    music = json.loads(path.read_text(encoding="utf-8"))[2]
+    path.write_text(
+        json.dumps([music, {**music, field: "synthetic"}]), encoding="utf-8"
+    )
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    assert data["play_summary"].iloc[0]["total_plays"] == 2
+    assert data["records"]["msPlayed"].sum() == 120000
+
+
+@pytest.mark.parametrize("value", ["", " ", "\t\n", None])
+def test_pipeline_preserves_music_with_blank_non_music_metadata(
+    history_dir: Path, value: str | None
+) -> None:
+    """Empty and whitespace-only episode and audiobook values are not identifiers."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    music = json.loads(path.read_text(encoding="utf-8"))[2]
+    music.update(episode_name=value, audiobook_title=value)
+    path.write_text(json.dumps([music]), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    assert pipeline.get_all_data()["records"]["trackName"].tolist() == [
+        "Dance (Mixer Remix)"
+    ]
+
+
+@pytest.mark.parametrize("track", [None, "", " \t"])
+@pytest.mark.parametrize(
+    ("field", "normalised"),
+    [
+        ("episode_name", "episodeName"),
+        ("episode_show_name", "episodeShowName"),
+        ("spotify_episode_uri", "spotifyEpisodeURI"),
+        ("audiobook_title", "audiobookTitle"),
+        ("audiobook_uri", "audiobookURI"),
+        ("audiobook_chapter_uri", "audiobookChapterURI"),
+        ("audiobook_chapter_title", "audiobookChapterTitle"),
+    ],
+)
+def test_non_music_filter_requires_absent_track_and_nonblank_identifier(
+    track: str | None, field: str, normalised: str
+) -> None:
+    """Exclude actual non-music, not rows whose non-music fields are blank."""
+    rows = pd.DataFrame(
+        [
+            {
+                "master_metadata_track_name": track,
+                "master_metadata_album_artist_name": "Artist",
+                field: value,
+            }
+            for value in ("  content  ", " \t ")
+        ]
+    )
+    result = DataPreprocessor()._normalise_columns(rows)
+    if track is None:
+        # The existing missing-track rule subsequently removes this row.
+        assert result.empty
+    else:
+        assert result[normalised].tolist() == [" \t "]
+
+
+def test_pipeline_handles_non_music_only_audio_export(history_dir: Path) -> None:
+    """An audio export with no music metadata yields no music records."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    path.write_text(
+        json.dumps(
+            [
+                {
+                    "ts": "2024-01-01T01:00:00Z",
+                    "ms_played": 60000,
+                    "episode_name": "Episode",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    assert pipeline.get_all_data()["records"].empty
 
 
 def test_album_enrichment_precedes_artist_expansion(history_dir: Path) -> None:

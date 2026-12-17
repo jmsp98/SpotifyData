@@ -47,6 +47,9 @@ automatically.
 
 ## How listening is counted
 
+The dashboard includes music only. Podcasts and audiobooks in audio exports are
+excluded, and video history files are not read.
+
 Music records from 30 seconds up to and including one hour count as plays;
 shorter records count as skips. Listening time includes both, regardless of the
 export's skip flag. Records longer than one hour are excluded from all listening
@@ -61,6 +64,18 @@ with an invalid, missing or pre-epoch timestamp, or an impossible duration, are
 also excluded from counts and time. These unknown durations are not included in
 the longer-than-one-hour review. Incorrect but plausible durations of one hour
 or less can still inflate totals.
+
+In artist detail charts, songs with at most the greater of five plays or 2% of
+the artist's plays (rounded down to a whole play) are grouped as Other. Overview
+uses all-time plays; Your Music in Full uses plays in the selected year. Album
+detail charts show every song. The Lookup artist-by-year chart instead shows the
+top eight songs and groups the rest as Other, to keep its labelled legend manageable. Discovery
+details show every song in the selected year and group single-play songs in the
+all-time chart to retain detail in the smaller discovery-year breakdown.
+
+Lookup compares individual artists or songs with each other. It does not offer
+an average: the previous artist baseline counted all music plays per active
+month, and the song baseline applied an arbitrary multiplier to that number.
 
 ## Troubleshooting
 

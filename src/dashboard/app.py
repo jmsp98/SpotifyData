@@ -609,6 +609,11 @@ class DashboardApp:
                                 "maxWidth": "520px",
                             },
                         ),
+                        html.P(
+                            "Podcast and audiobook records without a song, and video, "
+                            "are excluded from this dashboard.",
+                            style={"color": TEXT_SECONDARY, "fontSize": "14px"},
+                        ),
                         review,
                         # Nav tiles
                         html.Div(

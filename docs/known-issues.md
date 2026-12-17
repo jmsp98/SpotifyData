@@ -13,6 +13,10 @@ the affected cases with synthetic regression tests before changing them.
   hourly aggregation converts local timestamps back to UTC for its common
   path, while daily totals group by local date. Verify the effect on hourly
   charts with timezone-sensitive synthetic data before changing it.
-- **Suspected: overview detail selection may conflate names.** Song and album
-  detail controls appear to use names without artist identity. Verify the
-  affected interactions; issue #10 covers album identity.
+- **Confirmed: song detail selection conflates names.** Overview and yearly
+  song detail controls use the song title without the artist, so same-title
+  songs can be combined. Album detail controls use both album and artist.
+- **Confirmed: discovery year differs from the glossary.** The current chart
+  requires more than five plays in a year and applies an additional cumulative
+  play threshold, rather than using the first included record. Correcting
+  discovery semantics needs a separate change and synthetic regression tests.

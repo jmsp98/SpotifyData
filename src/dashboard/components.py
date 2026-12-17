@@ -23,6 +23,15 @@ from src.dashboard.theme import (
 )
 
 
+def artist_other_threshold(total_plays: int) -> int:
+    """Return the inclusive Other threshold for an artist in the displayed period.
+
+    :param total_plays: Artist plays in the displayed period
+    :return: Greater of five plays or two percent, rounded down
+    """
+    return max(5, total_plays // 50)
+
+
 def create_stat_card(
     title: str,
     value: str,

@@ -42,6 +42,7 @@ from src.dashboard.theme import (
     DEFAULT_MARGIN,
 )
 from src.dashboard.components import (
+    artist_other_threshold,
     create_stat_card,
     create_stat_card_with_delta,
     create_stat_cards_row,
@@ -452,9 +453,9 @@ class YourMusicInFullTab:
             best_day_str = "N/A"
 
         # Stacked monthly bar chart by song
-        # threshold = max(5, 2% of year artist plays)
+        # Match the all-time view's rule, using this chart's selected year.
         total_year_plays = len(year_plays)
-        other_threshold = max(5, int(total_year_plays * 0.02))
+        other_threshold = artist_other_threshold(total_year_plays)
         fig = _build_stacked_month_bar(
             year_plays, year, other_threshold=other_threshold
         )
@@ -1978,17 +1979,6 @@ class YourMusicInFullTab:
             .sort_values(ascending=False)
         )
         return all_time_counts.index.tolist()
-
-    @staticmethod
-    def _empty_chart() -> dcc.Graph:
-        """Return an empty chart placeholder.
-
-        :return: Empty Plotly Graph
-        """
-        return dcc.Graph(
-            figure=go.Figure().update_layout(**PLOTLY_LAYOUT, height=200),
-            config={"displayModeBar": False},
-        )
 
 
 # ── Module-level helpers ─────────────────────────────────────────────────────

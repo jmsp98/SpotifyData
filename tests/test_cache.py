@@ -95,6 +95,28 @@ def test_previous_duration_rules_cache_is_invalidated(history_dir: Path) -> None
     assert load_cache() is None
 
 
+def test_previous_content_rules_cache_is_invalidated(history_dir: Path) -> None:
+    """Caches made before non-music filtering are rebuilt even with unchanged files."""
+    save_cache({"result": "old"}, history_dir)
+    metadata_file = Path("data/cache/data_hash.txt")
+    metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
+    metadata["schema_version"] = 4
+    metadata_file.write_text(json.dumps(metadata), encoding="utf-8")
+    assert not is_cache_valid(history_dir)
+    assert load_cache() is None
+
+
+def test_overly_broad_content_filter_cache_is_invalidated(history_dir: Path) -> None:
+    """Rebuild cached results which may have lost identifiable music."""
+    save_cache({"result": "old"}, history_dir)
+    metadata_file = Path("data/cache/data_hash.txt")
+    metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
+    metadata["schema_version"] = 5
+    metadata_file.write_text(json.dumps(metadata), encoding="utf-8")
+    assert not is_cache_valid(history_dir)
+    assert load_cache() is None
+
+
 def test_cache_retains_reviewable_overlong_records(history_dir: Path) -> None:
     """Excluded records survive a cache round trip without private IP fields."""
     path = history_dir / "Streaming_History_Audio_2024.json"
