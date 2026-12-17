@@ -121,8 +121,39 @@ warn that a previous lookup may be incomplete. The file is replaced atomically
 only after the entire dump is read and the temporary lookup flushed and fsynced;
 a failed build leaves any previous lookup untouched. The parent directory is not
 fsynced, so the rename is not guaranteed durable across a power loss. This
-interface is local only and does not schedule refreshes or integrate the lookup
-into the dashboard.
+interface is local only. Dashboard startup selects the lexicographically latest
+`*masters.xml.gz` in `data/discogs/`, including `masters.xml.gz`. It rebuilds the
+lookup when history, dump path, size or modification time, lookup contents, or
+matching implementation change. An unchanged dump is not scanned on every launch.
+The dashboard never downloads a dump. Lookup and revision state remain in ignored
+`data/cache/`; the lookup contains private album and artist names.
+
+A missing, unreadable or invalid dump displays an incomplete-data warning and
+retains the last valid lookup. Failed builds are retried on subsequent launches;
+an unavailable dump permits reuse of a cache for unchanged inputs. A readable but
+malformed dump is rebuilt, fails again, and is therefore retried on every launch
+until the dump is replaced. A malformed local lookup JSON is treated as absent:
+with a readable valid dump it is rebuilt without a warning, and with an
+unavailable dump the incomplete-data warning is shown. The dump fingerprint is
+its path, size and modification time (stat); a replacement that keeps the same
+path, size and mtime is not detected, so the lookup is not refreshed until the
+history, lookup or matching implementation changes. Records carry
+`matched`, `ambiguous`, `genres`, and `styles` before artist-role expansion.
+An unmatched album has `matched=False`; a match without styles has `matched=True`
+and an empty styles list. Empty lists therefore mean the enricher was asked and
+the master had no such labels, or there was no match to report any.
+
+`matched=None` denotes an album the enricher was asked about but for which no
+usable lookup result is available. This covers two cases: the lookup is
+unavailable (for example, after a failed refresh, including new albums), and the
+album has no lookup row at all. In both cases the genre and style fields are
+empty lists.
+
+The pipeline only asks the enricher about albums with a non-empty album title.
+Records whose album title is missing or empty are not passed to the enricher, so
+their `matched`, `ambiguous`, `genres` and `styles` fields are missing (not
+`None` and not empty lists). Consumers must treat missing values differently from
+`matched=None`.
 
 ## What Discogs says (official guidelines)
 

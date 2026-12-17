@@ -25,8 +25,14 @@ from threading import Timer
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.dashboard.cache import is_cache_valid, load_cache, save_cache
+from src.dashboard.cache import (
+    compute_raw_data_hash,
+    is_cache_valid,
+    load_cache,
+    save_cache,
+)
 from src.dashboard.app import DashboardApp
+from src.pipeline.discogs_enrichment import DiscogsEnrichment
 from src.pipeline.runner import RunPipeline
 
 logging.basicConfig(
@@ -69,13 +75,14 @@ def _open_browser(port: int) -> None:
 # ── Pipeline execution ───────────────────────────────────────────────────────
 
 
-def _run_pipeline() -> dict:
+def _run_pipeline(enrichment: DiscogsEnrichment) -> dict:
     """Execute the data pipeline and return the results dictionary.
 
+    :param enrichment: Local Discogs lookup coordinator for this launch
     :return: Dictionary of pipeline outputs (DataFrames and objects)
     """
     logger.info("Running data pipeline …")
-    pipeline = RunPipeline()
+    pipeline = RunPipeline(album_enricher=enrichment.enrich)
     pipeline.run()
     return pipeline.get_all_data()
 
@@ -86,15 +93,21 @@ def _load_or_run_pipeline(reprocess: bool) -> dict:
     :param reprocess: If True, ignore any existing cache and re-run
     :return: Dictionary of pipeline outputs
     """
-    if not reprocess and is_cache_valid():
+    enrichment = DiscogsEnrichment(compute_raw_data_hash())
+    if (
+        not reprocess
+        and not enrichment.needs_refresh
+        and is_cache_valid(enrichment_fingerprint=enrichment.fingerprint)
+    ):
         logger.info("Cache is valid — loading cached data")
         data = load_cache()
         if data is not None:
             return data
         logger.warning("Cache load failed — falling back to pipeline run")
 
-    data = _run_pipeline()
-    save_cache(data)
+    data = _run_pipeline(enrichment)
+    data["discogs_warning"] = enrichment.warning
+    save_cache(data, enrichment_fingerprint=enrichment.fingerprint)
     return data
 
 

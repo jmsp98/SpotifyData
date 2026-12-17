@@ -28,6 +28,7 @@ from src.dashboard.cache import (
     save_cache,
 )
 from src.pipeline.runner import RunPipeline
+from src.pipeline.discogs_enrichment import DiscogsEnrichment
 
 IP_FIELD = "ipAddress"
 
@@ -155,7 +156,12 @@ def test_launcher_rebuilds_over_legacy_cache_with_ip(history_dir: Path) -> None:
 
     assert _frames_with_ip_field(data) == []
     assert data["valid_plays"]["trackName"].tolist() == ["Synthetic Track"]
-    assert is_cache_valid(history_dir)
+    assert is_cache_valid(
+        history_dir,
+        enrichment_fingerprint=DiscogsEnrichment(
+            compute_raw_data_hash(history_dir)
+        ).fingerprint,
+    )
     persisted = load_cache()
     assert persisted is not None
     assert _frames_with_ip_field(persisted) == []
@@ -186,7 +192,12 @@ def test_launcher_main_binds_loopback_and_skips_browser(
 
     assert calls == [{"host": "127.0.0.1", "port": 8052, "debug": False}]
     assert opened == []
-    assert is_cache_valid(history_dir)
+    assert is_cache_valid(
+        history_dir,
+        enrichment_fingerprint=DiscogsEnrichment(
+            compute_raw_data_hash(history_dir)
+        ).fingerprint,
+    )
 
 
 def test_launch_command_is_executable_and_syntactically_valid() -> None:
