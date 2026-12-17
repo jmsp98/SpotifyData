@@ -43,10 +43,12 @@ Double-click **`launch.command`**. Your browser opens the dashboard. The first
 start processes your data and takes a little while; later starts are fast. Close
 the Terminal window to stop the dashboard.
 
-If you add newer Spotify files later, just launch again: new data is detected
-automatically. The dashboard reads every matching file and does not remove
-overlapping records. Avoid keeping overlapping exports together: they can count
-the same listening more than once. Keep backups before replacing any files.
+If you add newer Spotify files later, the dashboard detects changed files when
+you launch again, but it does not detect overlapping records or warn you about
+them. Overlapping exports can count the same listening more than once. Stop the
+dashboard before changing files, keep private backups, and check which files you
+need before replacing or combining exports. A newer export may not contain all
+your older history. Never upload your history or cache files for help.
 
 ## Rediscover music
 
