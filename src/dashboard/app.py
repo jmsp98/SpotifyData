@@ -152,6 +152,23 @@ class DashboardApp:
                                 if self._data.get("discogs_warning")
                                 else []
                             )
+                            + [
+                                html.Div(
+                                    [
+                                        html.H2(
+                                            id="shared-period-title",
+                                            style={
+                                                "color": WHITE,
+                                                "marginBottom": "20px",
+                                                "fontWeight": "700",
+                                            },
+                                        ),
+                                        self._tabs["genres"].get_period_layout(),
+                                    ],
+                                    id="shared-period-control",
+                                    style={"display": "none"},
+                                )
+                            ]
                             + tab_panels,
                             id="page-content",
                             style={
@@ -402,6 +419,21 @@ class DashboardApp:
                 {"display": "block"} if tid == active_tab else {"display": "none"}
                 for tid in tab_ids
             ]
+
+        @self._app.callback(
+            Output("shared-period-control", "style"), Input("active-tab", "data")
+        )
+        def toggle_period(active_tab: str):
+            return {
+                "display": "block" if active_tab in ("genres", "lookup") else "none",
+                "marginBottom": "24px",
+            }
+
+        @self._app.callback(
+            Output("shared-period-title", "children"), Input("active-tab", "data")
+        )
+        def title_period(active_tab: str):
+            return {"genres": "Genres", "lookup": "Lookup"}.get(active_tab, "")
 
     def _register_lazy_rendering(self) -> None:
         """Render tab content lazily on first visit.

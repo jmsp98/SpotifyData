@@ -125,10 +125,10 @@ class GenresTab:
         ):
             self._warning = "Discogs classification data is not available."
 
-    def get_layout(self) -> html.Div:
-        """Build the initial styles view.
+    def get_period_layout(self) -> html.Div:
+        """Build the period controls shared by Genres and Lookup.
 
-        :return: Genres tab layout
+        :return: Persistent period controls
         """
         years = sorted(
             self._records.get("year", pd.Series(dtype=int))
@@ -139,13 +139,10 @@ class GenresTab:
         )
         return html.Div(
             [
-                html.H2(
-                    "Genres",
-                    style={"color": WHITE, "marginBottom": "20px", "fontWeight": "700"},
-                ),
                 html.P(
-                    "Date selection applies only to Genres. Dates use the record's end date in UTC, inclusive. "
-                    "Results reflect imported history only; years may be incomplete.",
+                    "This period applies to Genres and Lookup only. Overview, Artists, Songs and Albums show all history; "
+                    "Your Music in Full keeps its own year comparison. "
+                    "Dates use the record's end date in UTC, inclusive. Imported years may be incomplete.",
                     style={"color": TEXT_SECONDARY},
                 ),
                 html.Label("Listening period", htmlFor="genres-period"),
@@ -183,6 +180,16 @@ class GenresTab:
                     "Last 12 months includes today and starts the day after the same UTC date 12 months ago.",
                     style={"color": TEXT_SECONDARY, "marginTop": "12px"},
                 ),
+            ]
+        )
+
+    def get_layout(self) -> html.Div:
+        """Build the initial styles view.
+
+        :return: Genres tab layout
+        """
+        return html.Div(
+            [
                 (
                     html.P(self._warning, style={"color": TEXT_SECONDARY})
                     if self._warning

@@ -217,7 +217,7 @@ def test_genres_navigation_is_visible(classified_data: dict) -> None:
 def test_genres_layout_with_empty_records_has_no_year_options(
     records: pd.DataFrame,
 ) -> None:
-    layout = GenresTab({"records": records}).get_layout()
+    layout = GenresTab({"records": records}).get_period_layout()
     year_control = next(
         child
         for child in layout.children
@@ -225,13 +225,13 @@ def test_genres_layout_with_empty_records_has_no_year_options(
     )
     assert year_control.children.options == []
     assert year_control.children.value is None
-    assert "Date selection applies only to Genres" in _json(layout)
+    assert "Genres and Lookup" in _json(layout)
 
 
 def test_genres_layout_with_no_year_column_or_values(classified_data: dict) -> None:
     records = classified_data["records"].copy()
     for without_years in (records.drop(columns="year"), records.assign(year=None)):
-        layout = GenresTab({"records": without_years}).get_layout()
+        layout = GenresTab({"records": without_years}).get_period_layout()
         year_control = next(
             child
             for child in layout.children
@@ -340,8 +340,8 @@ def test_genres_year_and_cache_round_trip(
     ]
     assert "50.0%" in result
     assert "No included listening" in _update(cached, "styles", "time", "year", 2022)
-    layout = _json(GenresTab(cached).get_layout())
-    assert "applies only to Genres" in layout
+    layout = _json(GenresTab(cached).get_period_layout())
+    assert "Genres and Lookup only" in layout
     assert "years may be incomplete" in layout
     assert '"value": "all"' in layout
 

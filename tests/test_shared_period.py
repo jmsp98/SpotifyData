@@ -1,0 +1,383 @@
+"""Synthetic callback checks for the shared Genres and Lookup period."""
+
+import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from threading import Lock
+
+import pandas as pd
+import pytest
+
+from src.dashboard.app import DashboardApp
+from src.dashboard.tabs import lookup
+from src.dashboard.tabs.lookup import LookupTab
+from src.pipeline.runner import RunPipeline
+
+
+def _lookup(
+    client,
+    period,
+    year=None,
+    start=None,
+    end=None,
+    value="Mixer",
+    comparison="Artist B",
+):
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": "lookup-content.children",
+            "outputs": {"id": "lookup-content", "property": "children"},
+            "inputs": [
+                {"id": "lookup-type", "property": "value", "value": "artist"},
+                {"id": "lookup-search", "property": "value", "value": value},
+                {"id": "lookup-compare", "property": "value", "value": comparison},
+                {"id": "genres-period", "property": "value", "value": period},
+                {"id": "genres-year", "property": "value", "value": year},
+                {"id": "genres-dates", "property": "start_date", "value": start},
+                {"id": "genres-dates", "property": "end_date", "value": end},
+            ],
+            "state": [],
+            "changedPropIds": ["genres-period.value"],
+        },
+    )
+    assert response.status_code == 200
+    return response.get_data(as_text=True)
+
+
+def test_lookup_uses_selected_utc_range_and_isolates_requests(pipeline_data):
+    client = DashboardApp(pipeline_data).server.test_client()
+    all_time = _lookup(client, "all")
+    january = _lookup(client, "custom", start="2024-01-01", end="2024-01-01")
+    assert "2024-07" in all_time
+    assert "2024-07" not in january
+    assert "2024-01" in january
+    assert "2024-07" in _lookup(client, "all")
+    assert "Select an artist or song" in _lookup(client, "year", 2023)
+    assert "Choose a valid date range" in _lookup(client, "custom")
+    assert "No included listening" in _lookup(client, "year", 2022)
+
+
+def test_lookup_skip_only_period_has_no_profile(history_dir):
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    records[0]["ts"] = "2023-12-30T12:00:00Z"
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    client = DashboardApp(pipeline.get_all_data()).server.test_client()
+    result = _lookup(client, "custom", start="2023-12-30", end="2023-12-30")
+    assert "Select an artist or song" in result
+
+
+def test_lookup_options_follow_selected_period(pipeline_data):
+    client = DashboardApp(pipeline_data).server.test_client()
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": "..lookup-search.options...lookup-compare.options..",
+            "outputs": [
+                {"id": "lookup-search", "property": "options"},
+                {"id": "lookup-compare", "property": "options"},
+            ],
+            "inputs": [
+                {"id": "lookup-type", "property": "value", "value": "artist"},
+                {"id": "genres-period", "property": "value", "value": "year"},
+                {"id": "genres-year", "property": "value", "value": 2023},
+                {"id": "genres-dates", "property": "start_date", "value": None},
+                {"id": "genres-dates", "property": "end_date", "value": None},
+            ],
+            "state": [],
+            "changedPropIds": ["genres-year.value"],
+        },
+    )
+    assert response.status_code == 200
+    result = response.get_json()["response"]
+    options = result["lookup-search"]["options"]
+    assert {option["value"] for option in options} == {"Artist A", "Guest"}
+    assert result["lookup-compare"]["options"] == options
+
+
+def test_lookup_prunes_unavailable_selections_via_callback(pipeline_data):
+    client = DashboardApp(pipeline_data).server.test_client()
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": "..lookup-search.value...lookup-compare.value..",
+            "outputs": [
+                {"id": "lookup-search", "property": "value"},
+                {"id": "lookup-compare", "property": "value"},
+            ],
+            "inputs": [
+                {
+                    "id": "lookup-search",
+                    "property": "options",
+                    "value": [{"label": "Artist A", "value": "Artist A"}],
+                }
+            ],
+            "state": [
+                {"id": "lookup-search", "property": "value", "value": "Artist A"},
+                {"id": "lookup-compare", "property": "value", "value": "Mixer"},
+            ],
+            "changedPropIds": ["lookup-search.options"],
+        },
+    )
+    assert response.status_code == 200
+    result = response.get_json()["response"]
+    assert result["lookup-search"]["value"] == "Artist A"
+    assert result["lookup-compare"]["value"] is None
+
+
+@pytest.mark.parametrize("search_type", ["artist", "song"])
+def test_period_options_and_values_follow_real_callback_chain(
+    pipeline_data, search_type
+):
+    client = DashboardApp(pipeline_data).server.test_client()
+    selections = {
+        "artist": ("Artist A", "Mixer"),
+        "song": ("Artist A|||Duet (feat. Guest)", "Mixer|||Solo"),
+    }
+    primary, comparison = selections[search_type]
+    options_response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": "..lookup-search.options...lookup-compare.options..",
+            "outputs": [
+                {"id": "lookup-search", "property": "options"},
+                {"id": "lookup-compare", "property": "options"},
+            ],
+            "inputs": [
+                {"id": "lookup-type", "property": "value", "value": search_type},
+                {"id": "genres-period", "property": "value", "value": "year"},
+                {"id": "genres-year", "property": "value", "value": 2023},
+                {"id": "genres-dates", "property": "start_date", "value": None},
+                {"id": "genres-dates", "property": "end_date", "value": None},
+            ],
+            "state": [],
+            "changedPropIds": ["genres-year.value"],
+        },
+    )
+    assert options_response.status_code == 200
+    options = options_response.get_json()["response"]["lookup-search"]["options"]
+    assert primary in {option["value"] for option in options}
+    assert comparison not in {option["value"] for option in options}
+    for selected, compared, expected in (
+        (primary, comparison, (primary, None)),
+        (comparison, primary, (None, primary)),
+        (primary, primary, (primary, primary)),
+        (None, None, (None, None)),
+    ):
+        response = client.post(
+            "/_dash-update-component",
+            json={
+                "output": "..lookup-search.value...lookup-compare.value..",
+                "outputs": [
+                    {"id": "lookup-search", "property": "value"},
+                    {"id": "lookup-compare", "property": "value"},
+                ],
+                "inputs": [
+                    {"id": "lookup-search", "property": "options", "value": options}
+                ],
+                "state": [
+                    {"id": "lookup-search", "property": "value", "value": selected},
+                    {"id": "lookup-compare", "property": "value", "value": compared},
+                ],
+                "changedPropIds": ["lookup-search.options"],
+            },
+        )
+        assert response.status_code == 200
+        result = response.get_json()["response"]
+        assert (
+            result["lookup-search"]["value"],
+            result["lookup-compare"]["value"],
+        ) == expected
+
+
+def test_period_cache_is_bounded_and_rolling_uses_utc_date(pipeline_data, monkeypatch):
+    calls = []
+    original = lookup.select_period
+
+    def counted(*args, **kwargs):
+        calls.append((args[1], kwargs.get("today"), kwargs.get("year")))
+        return original(*args, **kwargs)
+
+    class Clock:
+        current = date(2024, 1, 1)
+
+        @classmethod
+        def now(cls, tz):
+            assert tz is lookup.timezone.utc
+            return pd.Timestamp(cls.current, tz="UTC")
+
+    monkeypatch.setattr(lookup, "select_period", counted)
+    monkeypatch.setattr(lookup, "datetime", Clock)
+    tab = LookupTab(pipeline_data)
+    get = tab._get_period_tab
+    assert get("all", None, None, None) is tab
+    assert get("rolling", 2023, "ignored", None) is get("rolling", 2024, None, None)
+    Clock.current = date(2024, 1, 2)
+    get("rolling", None, None, None)
+    assert [call[1] for call in calls] == [date(2024, 1, 1), date(2024, 1, 2)]
+    for year in range(2020, 2025):
+        get("year", year, None, None)
+    get("rolling", None, None, None)
+    assert len(calls) == 8
+    with pytest.raises(ValueError):
+        get("custom", None, None, None)
+    assert (
+        get("year", 2024, None, None)
+        ._data["records"]
+        .equals(original(pipeline_data, "year", year=2024)["records"])
+    )
+
+
+def test_concurrent_sessions_share_only_derived_period_data(pipeline_data, monkeypatch):
+    calls = []
+    lock = Lock()
+    original = lookup.select_period
+
+    def counted(*args, **kwargs):
+        with lock:
+            calls.append(args[1])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(lookup, "select_period", counted)
+    dashboard = DashboardApp(pipeline_data)
+
+    def request(value):
+        with dashboard.server.test_client() as client:
+            return _lookup(client, "year", 2024, value=value)
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(
+            executor.map(request, ["Mixer", "Artist B", "Mixer", "Artist B"])
+        )
+    assert calls == ["year"]
+    assert all("2024-07" in result for result in results[::2])
+    assert all("2024-07" not in result for result in results[1::2])
+    other = DashboardApp(pipeline_data)
+    with other.server.test_client() as client:
+        _lookup(client, "year", 2024)
+    assert calls == ["year", "year"]
+
+
+def test_concurrent_sessions_prune_their_own_values(pipeline_data):
+    dashboard = DashboardApp(pipeline_data)
+    options = [{"label": name, "value": name} for name in ("Artist A", "Guest")]
+
+    def request(values):
+        with dashboard.server.test_client() as client:
+            response = client.post(
+                "/_dash-update-component",
+                json={
+                    "output": "..lookup-search.value...lookup-compare.value..",
+                    "outputs": [
+                        {"id": "lookup-search", "property": "value"},
+                        {"id": "lookup-compare", "property": "value"},
+                    ],
+                    "inputs": [
+                        {"id": "lookup-search", "property": "options", "value": options}
+                    ],
+                    "state": [
+                        {
+                            "id": "lookup-search",
+                            "property": "value",
+                            "value": values[0],
+                        },
+                        {
+                            "id": "lookup-compare",
+                            "property": "value",
+                            "value": values[1],
+                        },
+                    ],
+                    "changedPropIds": ["lookup-search.options"],
+                },
+            )
+            assert response.status_code == 200
+            result = response.get_json()["response"]
+            return result["lookup-search"]["value"], result["lookup-compare"]["value"]
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(
+            executor.map(request, [("Artist A", "Mixer"), ("Guest", "Artist A")])
+        )
+    assert results == [("Artist A", None), ("Guest", "Artist A")]
+
+
+def test_stale_comparison_is_not_rendered_before_pruning(pipeline_data):
+    client = DashboardApp(pipeline_data).server.test_client()
+    result = _lookup(client, "year", 2023, value="Artist A", comparison="Mixer")
+    assert "Artist A" in result
+    assert "Mixer" not in result
+    assert "Select an artist or song" in _lookup(
+        client, "year", 2023, value="Mixer", comparison="Artist A"
+    )
+
+
+def test_missing_dates_reported_by_callbacks(pipeline_data):
+    data = dict(pipeline_data)
+    data["expanded_records"] = data["expanded_records"].drop(columns="timestamp")
+    # Construct the app first: Lookup's all-time summaries require timestamps.
+    dashboard = DashboardApp(pipeline_data)
+    dashboard._tabs["lookup"]._data = data
+    client = dashboard.server.test_client()
+    assert "Dates are unavailable" in _lookup(client, "year", 2024)
+
+
+def test_shared_selector_is_persistent_and_scope_is_explicit(pipeline_data):
+    client = DashboardApp(pipeline_data).server.test_client()
+    layout = client.get("/_dash-layout")
+    assert layout.status_code == 200
+    text = json.dumps(layout.get_json())
+    assert '"id": "genres-period"' in text
+    assert "Genres and Lookup" in text
+    assert "Overview, Artists, Songs and Albums" in text
+    assert text.count('"id": "genres-period"') == 1
+    assert text.index('"id": "shared-period-title"') < text.index(
+        '"id": "genres-period"'
+    )
+
+
+@pytest.mark.parametrize(("tab", "title"), [("genres", "Genres"), ("lookup", "Lookup")])
+def test_shared_heading_identifies_active_tab(pipeline_data, tab, title):
+    client = DashboardApp(pipeline_data).server.test_client()
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": "shared-period-title.children",
+            "outputs": {"id": "shared-period-title", "property": "children"},
+            "inputs": [{"id": "active-tab", "property": "data", "value": tab}],
+            "state": [],
+            "changedPropIds": ["active-tab.data"],
+        },
+    )
+    assert response.status_code == 200
+    assert response.get_json()["response"]["shared-period-title"]["children"] == title
+
+
+@pytest.mark.parametrize(
+    ("tab", "display"),
+    [
+        ("genres", "block"),
+        ("lookup", "block"),
+        ("music_in_full", "none"),
+        ("overview", "none"),
+    ],
+)
+def test_selector_visibility_matches_scope(pipeline_data, tab, display):
+    client = DashboardApp(pipeline_data).server.test_client()
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": "shared-period-control.style",
+            "outputs": {"id": "shared-period-control", "property": "style"},
+            "inputs": [{"id": "active-tab", "property": "data", "value": tab}],
+            "state": [],
+            "changedPropIds": ["active-tab.data"],
+        },
+    )
+    assert response.status_code == 200
+    assert (
+        response.get_json()["response"]["shared-period-control"]["style"]["display"]
+        == display
+    )
