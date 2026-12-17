@@ -1,5 +1,6 @@
 """Local, consent-aware TheAudioDB artwork retrieval."""
 
+import fcntl
 import hashlib
 import http.client
 import io
@@ -48,6 +49,15 @@ class ArtworkService:
     def __init__(self, directory: Path = Path("data/cache/audiodb")) -> None:
         self._directory = Path(directory)
         self._directory.mkdir(parents=True, exist_ok=True)
+        self._directory_lock = (self._directory / ".lock").open("a+b")
+        try:
+            fcntl.flock(self._directory_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            self._directory_lock.close()
+            raise RuntimeError("Artwork cache is already in use") from error
+        except BaseException:
+            self._directory_lock.close()
+            raise
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self._generation = 0
@@ -61,22 +71,33 @@ class ArtworkService:
         )
         self._worker_active = False
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="artwork")
-        self._opener = urllib.request.build_opener(_NoRedirect())
         try:
-            self._consent = (
-                json.loads((self._directory / "consent.json").read_text()) is True
+            self._opener = urllib.request.build_opener(_NoRedirect())
+            try:
+                self._consent = (
+                    json.loads((self._directory / "consent.json").read_text()) is True
+                )
+            except (OSError, ValueError, RecursionError):
+                self._consent = False
+            self._db = sqlite3.connect(
+                self._directory / "artwork.sqlite3", check_same_thread=False
             )
-        except (OSError, ValueError, RecursionError):
-            self._consent = False
-        self._db = sqlite3.connect(
-            self._directory / "artwork.sqlite3", check_same_thread=False
-        )
-        self._db.execute("PRAGMA secure_delete = ON")
-        self._db.execute(
-            "CREATE TABLE IF NOT EXISTS artwork (key TEXT PRIMARY KEY, expires REAL NOT NULL, data BLOB, media_type TEXT)"
-        )
-        self._db.execute("DELETE FROM artwork WHERE expires <= ?", (time.time(),))
-        self._db.commit()
+            try:
+                self._db.execute("PRAGMA secure_delete = ON")
+                self._db.execute(
+                    "CREATE TABLE IF NOT EXISTS artwork (key TEXT PRIMARY KEY, expires REAL NOT NULL, data BLOB, media_type TEXT)"
+                )
+                self._db.execute(
+                    "DELETE FROM artwork WHERE expires <= ?", (time.time(),)
+                )
+                self._db.commit()
+            except BaseException:
+                self._db.close()
+                raise
+        except BaseException:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._directory_lock.close()
+            raise
 
     @property
     def consent(self) -> bool:
@@ -176,20 +197,41 @@ class ArtworkService:
             return future
 
     def _run_queue(self) -> None:
-        while True:
-            with self._lock:
-                if not self._queue:
-                    self._worker_active = False
-                    return
-                future, key, kind, artist, album, generation = self._queue.popleft()
-                if not future.set_running_or_notify_cancel():
-                    continue
-            try:
-                result = self._lookup(key, kind, artist, album, generation)
-            except Exception as error:
-                future.set_exception(error)
-            else:
-                future.set_result(result)
+        relinquished = False
+        try:
+            while True:
+                with self._lock:
+                    if not self._queue:
+                        self._worker_active = False
+                        if self._closed:
+                            self._directory_lock.close()
+                        relinquished = True
+                        return
+                    future, key, kind, artist, album, generation = self._queue.popleft()
+                    if not future.set_running_or_notify_cancel():
+                        continue
+                try:
+                    result = self._lookup(key, kind, artist, album, generation)
+                except BaseException as error:
+                    future.set_exception(error)
+                    if not isinstance(error, Exception):
+                        raise
+                else:
+                    future.set_result(result)
+        finally:
+            if not relinquished:
+                with self._lock:
+                    self._cache_failed = True
+                    cancelled = [item[0] for item in self._queue]
+                    self._queue.clear()
+                try:
+                    for future in cancelled:
+                        future.cancel()
+                finally:
+                    with self._lock:
+                        self._worker_active = False
+                        if self._closed:
+                            self._directory_lock.close()
 
     @staticmethod
     def _completed(value: Artwork | None) -> Future[Artwork | None]:
@@ -387,7 +429,9 @@ class ArtworkService:
             cancelled = [item[0] for item in self._queue]
             self._queue.clear()
             self._pending.clear()
-            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._executor.shutdown(wait=False)
             self._db.close()
+            if not self._worker_active:
+                self._directory_lock.close()
         for future in cancelled:
             future.cancel()
