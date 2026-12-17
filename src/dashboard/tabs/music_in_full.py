@@ -54,6 +54,12 @@ from src.dashboard.components import (
     rank_top_songs,
     rank_top_albums,
 )
+from src.pipeline.listening_analytics import (
+    calculate_listening_streak,
+    calculate_monthly_average,
+    calculate_monthly_listening,
+    find_legacy_discoveries,
+)
 
 _TOP_N = 10
 _DISCOVERY_N = 20
@@ -887,7 +893,7 @@ class YourMusicInFullTab:
             year_plays[["artistName", "trackName"]].drop_duplicates().shape[0]
         )
         unique_albums = self._count_unique_albums(year_plays)
-        year_streak = self._calculate_year_streak(year_daily)
+        year_streak = calculate_listening_streak(year_daily)
 
         # Row 1 — stat cards
         if compare is not None:
@@ -1031,7 +1037,7 @@ class YourMusicInFullTab:
             create_section_header("Monthly Listening"),
             self._build_monthly_bars(year_records, year, compare),
             create_section_header(f"New Discoveries — {year}"),
-            self._build_discoveries_section(all_plays, expanded, year),
+            self._build_discoveries_section(expanded, year),
         ]
 
         return html.Div(children)
@@ -1340,15 +1346,7 @@ class YourMusicInFullTab:
         """
         all_plays = self._data["records"]
 
-        df = year_plays.copy()
-        df["month_num"] = pd.to_datetime(df["timestamp"]).dt.month
-        year_monthly = (
-            df.groupby("month_num")["msPlayed"]
-            .sum()
-            .reindex(range(1, 13), fill_value=0)
-            / 3600000  # hours
-            / 24  # days
-        )
+        year_monthly = calculate_monthly_listening(year_plays)
 
         fig = go.Figure()
 
@@ -1367,19 +1365,11 @@ class YourMusicInFullTab:
         # Purple RIGHT (compare second)
         if compare is not None:
             if compare == "avg":
-                comp_monthly = self._compute_monthly_average(all_plays)
+                comp_monthly = calculate_monthly_average(all_plays)
                 comp_label = "All-Time Avg"
             else:
                 comp_plays = self._get_compare_plays(all_plays, compare)
-                comp_df = comp_plays.copy()
-                comp_df["month_num"] = pd.to_datetime(comp_df["timestamp"]).dt.month
-                comp_monthly = (
-                    comp_df.groupby("month_num")["msPlayed"]
-                    .sum()
-                    .reindex(range(1, 13), fill_value=0)
-                    / 3600000
-                    / 24
-                )
+                comp_monthly = calculate_monthly_listening(comp_plays)
                 comp_label = str(compare)
 
             fig.add_trace(
@@ -1412,79 +1402,6 @@ class YourMusicInFullTab:
             margin=dict(l=50, r=20, t=30, b=60),
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
-
-    def _compute_monthly_average(self, all_plays: pd.DataFrame) -> pd.Series:
-        """Compute proper monthly average from complete 12-month periods.
-
-        Walk backwards from the most recent complete month in 12-month
-        chunks. Only include complete 12-month periods. Average each
-        calendar month across those periods. Units: days.
-
-        :param all_plays: Full valid plays DataFrame
-        :return: Series indexed 1-12 with average days per month
-        """
-        timestamps = pd.to_datetime(all_plays["timestamp"])
-        min_date = timestamps.min()
-        max_date = timestamps.max()
-
-        # Find the last complete month
-        last_month_end = max_date.replace(day=1) - pd.Timedelta(days=1)
-        last_complete_month = last_month_end.month
-        last_complete_year = last_month_end.year
-
-        # Walk backwards in 12-month chunks
-        # End of the most recent complete 12-month period
-        end_year = last_complete_year
-        end_month = last_complete_month
-
-        df = all_plays.copy()
-        df["timestamp_dt"] = timestamps
-        df["ym"] = df["timestamp_dt"].dt.to_period("M")
-
-        monthly_totals = df.groupby("ym")["msPlayed"].sum().reset_index()
-        monthly_totals["month_num"] = monthly_totals["ym"].dt.month
-        monthly_totals["days"] = monthly_totals["msPlayed"] / 3600000 / 24
-
-        # Determine complete 12-month periods
-        # A period is 12 consecutive months ending at (end_year, end_month)
-        # going back in 12-month chunks
-        period_count = 0
-        month_sums = pd.Series(0.0, index=range(1, 13))
-
-        current_end = pd.Period(f"{end_year}-{end_month:02d}", "M")
-        while True:
-            current_start = current_end - 11  # 12 months back
-
-            # Check if we have data for all 12 months in this period
-            period_months = pd.period_range(current_start, current_end, freq="M")
-
-            # Check if start is before our data begins
-            if current_start.start_time < min_date.replace(
-                day=1, hour=0, minute=0, second=0, microsecond=0
-            ):
-                break
-
-            # Get data for this period
-            period_data = monthly_totals[monthly_totals["ym"].isin(period_months)]
-            if len(period_data) < 12:
-                # Incomplete period — stop
-                break
-
-            for _, row in period_data.iterrows():
-                month_sums[row["month_num"]] += row["days"]
-
-            period_count += 1
-            current_end = current_start - 1  # Move to previous period
-
-        if period_count == 0:
-            # Fallback: simple average across all months
-            return (
-                monthly_totals.groupby("month_num")["days"]
-                .mean()
-                .reindex(range(1, 13), fill_value=0)
-            )
-
-        return month_sums / period_count
 
     def _build_seasonal_heatmap(self, year_plays: pd.DataFrame, year: int) -> dcc.Graph:
         """Build 7x52 heatmap grid for the year.
@@ -1579,19 +1496,15 @@ class YourMusicInFullTab:
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
-    def _build_discoveries_section(
-        self, all_plays: pd.DataFrame, expanded: pd.DataFrame, year: int
-    ) -> html.Div:
+    def _build_discoveries_section(self, expanded: pd.DataFrame, year: int) -> html.Div:
         """Build new discoveries section. Artists ranked by ALL-TIME total
-        listening from expanded_valid_plays, filtered to those first heard
-        in the given year.
+        plays from expanded_valid_plays, using the existing year-view threshold.
 
-        :param all_plays: Full valid plays DataFrame
         :param expanded: Full expanded_valid_plays DataFrame
         :param year: Selected year
         :return: Div with discovery buttons and detail area
         """
-        new_artists = self._find_new_discoveries(all_plays, expanded, year)
+        new_artists = find_legacy_discoveries(expanded, year)
 
         if not new_artists:
             return html.P(
@@ -1668,7 +1581,7 @@ class YourMusicInFullTab:
             comp_streak = 0
             for y in years:
                 yd = self._get_year_daily(daily, y)
-                comp_streak += self._calculate_year_streak(yd)
+                comp_streak += calculate_listening_streak(yd)
             comp_streak = comp_streak / n_years
             compare_label = "avg"
         else:
@@ -1684,7 +1597,7 @@ class YourMusicInFullTab:
             )
             comp_albums = self._count_unique_albums(comp_plays_df)
             comp_daily = self._get_year_daily(daily, comp_year)
-            comp_streak = self._calculate_year_streak(comp_daily)
+            comp_streak = calculate_listening_streak(comp_daily)
             compare_label = str(comp_year)
 
         def _delta(current: float, baseline: float) -> tuple[str, bool]:
@@ -1884,101 +1797,6 @@ class YourMusicInFullTab:
             int(row["plays"]),
             date_str,
         )
-
-    @staticmethod
-    def _calculate_year_streak(year_daily: pd.DataFrame) -> int:
-        """Calculate longest listening streak within a year.
-
-        :param year_daily: Daily data for one year
-        :return: Longest streak in days
-        """
-        if year_daily.empty:
-            return 0
-
-        df = year_daily.copy()
-        df["date"] = pd.to_datetime(df["date"])
-        active_days = (
-            df[df["hours_listened"] > 0]["date"].sort_values().reset_index(drop=True)
-        )
-
-        if active_days.empty:
-            return 0
-
-        diffs = active_days.diff().dt.days
-        streak = 1
-        max_streak = 1
-        for d in diffs.iloc[1:]:
-            if d == 1:
-                streak += 1
-                max_streak = max(max_streak, streak)
-            else:
-                streak = 1
-
-        return max_streak
-
-    @staticmethod
-    def _find_new_discoveries(
-        all_plays: pd.DataFrame, expanded: pd.DataFrame, year: int
-    ) -> list[str]:
-        """Find artists whose discovery year is the given year, ranked by
-        ALL-TIME total plays from expanded_valid_plays.
-
-        Discovery year = max(first_year_plays_over_5, first_year_95pct_cumulative).
-        The 95% cumulative rule catches artists you technically heard before
-        but only "properly" discovered later (e.g. hearing 40 plays over
-        5 years then 880 in one year). Artists with ≤5 plays in every year
-        are excluded.
-
-        :param all_plays: Full valid plays DataFrame (unused, kept for compat)
-        :param expanded: Full expanded_valid_plays DataFrame
-        :param year: Year to check
-        :return: List of newly discovered artist names (up to _DISCOVERY_N)
-        """
-        # Count plays per artist per year from expanded DF
-        plays_per_year = (
-            expanded.groupby(["artistName", "year"]).size().reset_index(name="plays")
-        )
-        plays_per_year = plays_per_year.sort_values(["artistName", "year"])
-
-        # Method 1: first year with >5 plays per artist
-        above5 = plays_per_year[plays_per_year["plays"] > 5]
-        if above5.empty:
-            return []
-        first_above5 = above5.groupby("artistName")["year"].first()
-
-        # Only consider artists that have at least one year with >5 plays
-        valid_artists = first_above5.index
-        ppy = plays_per_year[plays_per_year["artistName"].isin(valid_artists)].copy()
-
-        # Method 2: first year where cumulative up to previous year is < 5% of total
-        totals = ppy.groupby("artistName")["plays"].sum()
-        ppy["cumsum"] = ppy.groupby("artistName")["plays"].cumsum()
-        # cumsum at previous year = cumsum - current plays
-        ppy["prev_cumsum"] = ppy["cumsum"] - ppy["plays"]
-        ppy["total"] = ppy["artistName"].map(totals)
-        # First year where prev_cumsum < 5% of total
-        below_threshold = ppy[ppy["prev_cumsum"] < ppy["total"] * 0.05]
-        first_95pct = below_threshold.groupby("artistName")["year"].last()
-
-        # Combine: discovery_year = max(first_above5, first_95pct)
-        discovery = pd.DataFrame(
-            {"first_above5": first_above5, "first_95pct": first_95pct}
-        )
-        discovery["discovery_year"] = discovery.max(axis=1).astype(int)
-
-        # Artists discovered this year
-        new_names = set(discovery[discovery["discovery_year"] == year].index)
-        if not new_names:
-            return []
-
-        # Rank by all-time total plays from expanded DF
-        all_time_counts = (
-            expanded[expanded["artistName"].isin(new_names)]
-            .groupby("artistName")
-            .size()
-            .sort_values(ascending=False)
-        )
-        return all_time_counts.index.tolist()
 
 
 # ── Module-level helpers ─────────────────────────────────────────────────────
