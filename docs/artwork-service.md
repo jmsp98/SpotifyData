@@ -1,7 +1,8 @@
 # Artwork service
 
-`src.artwork.ArtworkService` is a standalone foundation; it is not connected to
-the dashboard or launchers. A nonblocking, advisory operating-system lock permits
+`src.artwork.ArtworkService` powers optional artwork for the dashboard's all-time
+top 10 artists only. There is no pre-download launcher yet. A nonblocking,
+advisory operating-system lock permits
 only one service instance per cache directory, across processes. A second instance
 raises `RuntimeError` rather than independently using the cache or consent. The
 lock remains held after `close()` until any running worker exits; try again later
@@ -12,15 +13,18 @@ platforms without `fcntl` are not supported. Use a local filesystem: advisory
 locking on network filesystems can depend on the filesystem, mount options and
 server configuration, so cross-process or cross-host exclusivity is not assured.
 
-The request pacing deadline is not persisted across service restarts. Exclusivity
-therefore does not by itself ensure pacing across successive processes. A future
-pre-download launcher must coordinate this as well as consent and revocation; it
-must not bypass the lock or silently run another instance.
+Before a first network request, an empty `request-started` marker and its
+directory are synchronised. If the marker exists on startup, the service waits
+a full minute before its first request, conservatively covering a 429 received
+by the previous process. The marker contains no listening information; do not
+remove or replace it. A marker synchronisation failure stops all requests for
+that session. This depends on filesystem durability and all users of the cache
+cooperating with its lock. Separate cache directories do not coordinate pacing.
 
 ```python
 from src.artwork import ArtworkService
 
-service = ArtworkService()  # data/cache/audiodb; pass a Path to override
+service = ArtworkService()  # project/data/cache/audiodb; pass a Path to override
 service.set_consent(True)  # only after the user explicitly agrees
 future = service.fetch_album("Example Artist", "Example Album")
 # In a later callback, after future.done():
@@ -28,6 +32,31 @@ artwork = future.result()  # Artwork(data: bytes, content_type: str), or None
 service.set_consent(False)
 service.close()
 ```
+
+The default directory is anchored to the project, independent of the working
+directory. A different explicit directory has independent consent and pacing;
+earlier caches created relative to another working directory are not migrated.
+
+Every dashboard route requires a Host allowed by the bind address and port
+configured by `DashboardApp.run()`, not by request or forwarded headers. The
+launcher binds `127.0.0.1`; both `127.0.0.1` and `localhost` are accepted on
+the configured port. Explicit numeric IP bindings accept only that IP, with
+brackets for IPv6. Wildcard binds such as `0.0.0.0` and `::` are rejected before
+the server starts. To access the dashboard remotely, explicitly bind the desired
+numeric IP. `localhost` binds IPv4 loopback, not IPv6. Other hostnames, IPv6
+scope identifiers and port 0 are rejected at startup.
+Port 80 also accepts a portless Host. Before `run()`, including direct WSGI use,
+the only accepted authorities are `127.0.0.1:8050`, `localhost:8050`, and
+portless `localhost` (the Flask test client default). Direct WSGI deployments
+on other authorities and HTTPS reverse proxies are not supported.
+
+If an Origin is supplied it must match the HTTP Host; cross-site fetch metadata
+is rejected. The artwork callback additionally requires an Origin. Embedding
+is disabled to prevent clickjacking. These checks protect against web origins and
+DNS rebinding, not malicious local programs. Explicit remote binding is
+unauthenticated: any remote client able to connect can forge the Host header,
+so Host validation is not LAN authentication. Do not expose the dashboard to
+untrusted networks.
 
 `consent` is a read-only boolean, defaults to false and is remembered across
 clean restarts. Only pass `True` after explaining that artist and album names will
@@ -120,6 +149,6 @@ they do not provide confidentiality. SQLite secure deletion is enabled, but this
 is not a guarantee of erasure from backups, filesystem snapshots or
 storage-device remnants.
 
-When a future integration displays an image, it must attribute and link to
+When an integration displays an image, it must attribute and link to
 TheAudioDB, respect applicable image licences and provide a graceful placeholder
 when no image is available. See `docs/api/theaudiodb.md` for source terms.

@@ -1,5 +1,6 @@
 from src.artwork import ArtworkService
 import io
+import inspect
 import json
 import subprocess
 import sys
@@ -12,6 +13,15 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
+
+
+def test_default_directory_is_independent_of_current_working_directory(
+    tmp_path, monkeypatch
+):
+    default = inspect.signature(ArtworkService).parameters["directory"].default
+    assert default == Path(__file__).resolve().parents[1] / "data/cache/audiodb"
+    monkeypatch.chdir(tmp_path)
+    assert inspect.signature(ArtworkService).parameters["directory"].default == default
 
 
 def image_bytes():
@@ -33,6 +43,44 @@ class Response:
 
     def __exit__(self, *args):
         pass
+
+
+def test_restart_respects_rate_limit_after_previous_request(tmp_path, monkeypatch):
+    calls = []
+
+    def open_url(self, request, timeout):
+        calls.append(time.monotonic())
+        if len(calls) == 1:
+            raise urllib.error.HTTPError(request.full_url, 429, "limited", {}, None)
+        return Response(b'{"artists": null}', "application/json")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    monkeypatch.setattr("src.artwork._RESTART_DELAY", 0.2)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    assert service.fetch_artist("First").result(timeout=2) is None
+    service.close()
+    service = ArtworkService(tmp_path)
+    start = time.monotonic()
+    assert service.fetch_artist("Second").result(timeout=2) is None
+    assert calls[1] - start >= 0.18
+    service.close()
+
+
+def test_pacing_marker_sync_failure_prevents_network(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "urllib.request.OpenerDirector.open", lambda *args, **kwargs: calls.append(1)
+    )
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    with monkeypatch.context() as patch:
+        patch.setattr("os.fsync", lambda _: (_ for _ in ()).throw(OSError("disk")))
+        assert service.fetch_artist("First").result(timeout=2) is None
+    assert service.cache_failed
+    assert service.fetch_artist("Second").result(timeout=2) is None
+    assert calls == []
+    service.close()
 
 
 def test_cache_directory_is_exclusive_across_processes(tmp_path):

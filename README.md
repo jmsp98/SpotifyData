@@ -2,7 +2,8 @@
 
 Explore your own listening history in your browser: top artists, songs
 and albums, yearly "Your Music in Full" summaries, listening clocks, and a lookup for any
-artist. Everything runs on your Mac. Your data never leaves your computer.
+artist. The dashboard runs on your Mac. If you opt in to artwork, it sends
+artist names to TheAudioDB as described below.
 
 ## What you need
 
@@ -44,6 +45,23 @@ the Terminal window to stop the dashboard.
 
 If you add newer Spotify files later, just launch again: new data is detected
 automatically.
+
+## Optional Artist Artwork
+
+Open **Optional artist artwork** in the dashboard to review the privacy notice
+and explicitly allow artwork. With permission, the Artists tab can display
+images for the all-time top 10 artists when that section is open. Artist names
+and your IP address are shared with [TheAudioDB](https://www.theaudiodb.com/).
+Permission is remembered; images and lookup results are stored locally for a
+limited time. Select **Turn off and delete artwork** to revoke permission and
+delete the artwork cache. A request already authorised may still start or finish
+afterwards. If a warning says revocation failed, fix the storage problem and
+retry; it may not have been saved. If artwork is unavailable because another
+artwork process holds the cache, close it, restart and retry revocation.
+
+Yearly and other dashboard views, albums, custom ranges and a pre-download
+launcher are not yet supported. Missing images use placeholders; the rest of
+the dashboard works offline.
 
 ## How listening is counted
 
@@ -99,6 +117,15 @@ uv run python scripts/run_dashboard.py --reprocess   # ignore the cache
 uv run pre-commit install                # enable black + hygiene hooks
 uv run pytest                            # run offline synthetic-data tests
 ```
+
+The launcher is local-only. For deliberate remote access through the Python API,
+bind `DashboardApp.run(host="<numeric IP>", port=8050)` to the specific interface
+and use that IP and port in the browser. Remote access is unauthenticated: any
+remote client can forge a Host header. Host validation protects against DNS
+rebinding, not LAN authentication. Do not expose the dashboard to an untrusted
+network. Wildcard binds are rejected; hostnames (other than `localhost`) and
+HTTPS proxies are not supported.
+See [dashboard access details](docs/artwork-service.md) for the authority policy.
 
 ```
 src/

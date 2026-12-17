@@ -32,6 +32,7 @@ from src.dashboard.cache import (
     save_cache,
 )
 from src.dashboard.app import DashboardApp
+from src.artwork import ArtworkService
 from src.pipeline.discogs_enrichment import DiscogsEnrichment
 from src.pipeline.runner import RunPipeline
 
@@ -62,6 +63,24 @@ def _find_open_port(
             if sock.connect_ex(("127.0.0.1", port)) != 0:
                 return port
     raise RuntimeError(f"No open port found in range {start}–{start + attempts - 1}")
+
+
+def _port_number(value: str) -> int:
+    """Parse an explicit ``--port`` value, rejecting anything outside 1..65535.
+
+    :param value: Raw command-line text for the port
+    :return: The validated port number
+    :raises argparse.ArgumentTypeError: If the value is not an integer in range
+    """
+    try:
+        port = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid port: {value!r}") from None
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError(
+            f"port must be between 1 and 65535, not {port}"
+        )
+    return port
 
 
 def _open_browser(port: int) -> None:
@@ -129,14 +148,14 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--port",
-        type=int,
+        type=_port_number,
         default=None,
         help=f"Port for the Dash server (default: auto-detect from {DEFAULT_PORT})",
     )
     parser.add_argument(
         "--debug",
         action="store_true",
-        help="Enable Dash debug / hot-reload mode",
+        help="Enable Dash debug mode (without hot reload)",
     )
     parser.add_argument(
         "--no-browser",
@@ -158,20 +177,36 @@ def main() -> None:
         sys.exit(1)
 
     # 2. Port
-    port = args.port or _find_open_port()
+    port = args.port if args.port is not None else _find_open_port()
     logger.info("Using port %d", port)
 
     # 3. Build app
     logger.info("Building dashboard application …")
-    dashboard = DashboardApp(data)
+    try:
+        artwork = ArtworkService()
+    except Exception:
+        logger.exception(
+            "Artwork service unavailable; dashboard will continue without artwork"
+        )
+        artwork = None
+    try:
+        dashboard = DashboardApp(data, artwork_service=artwork)
 
-    # 4. Open browser after a short delay (server needs time to bind)
-    if not args.no_browser:
-        Timer(1.5, _open_browser, args=[port]).start()
+        # 4. Open browser after a short delay (server needs time to bind)
+        if not args.no_browser:
+            Timer(1.5, _open_browser, args=[port]).start()
 
-    # 5. Start server (blocks)
-    logger.info("Starting Dash server on http://127.0.0.1:%d", port)
-    dashboard.run(port=port, debug=args.debug)
+        # 5. Start server (blocks)
+        logger.info("Starting Dash server on http://127.0.0.1:%d", port)
+        dashboard.run(port=port, debug=args.debug)
+    finally:
+        if artwork is not None:
+            try:
+                artwork.close()
+            except Exception:
+                logger.exception(
+                    "Could not close artwork storage safely; recovery may be required"
+                )
 
 
 if __name__ == "__main__":

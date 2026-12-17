@@ -6,6 +6,8 @@ is called at init time so Dash can resolve callback IDs upfront (required when
 ``suppress_callback_exceptions=True``).
 """
 
+import base64
+import ipaddress
 import logging
 from decimal import Decimal
 from typing import Optional
@@ -13,6 +15,7 @@ from typing import Optional
 import dash
 import dash_bootstrap_components as dbc
 from dash import html, dcc, Input, Output, State
+from flask import abort, request
 
 from src.dashboard.theme import (
     BLACK,
@@ -32,6 +35,8 @@ from src.dashboard.tabs.songs import SongsTab
 from src.dashboard.tabs.albums import AlbumsTab
 from src.dashboard.tabs.genres import GenresTab
 from src.dashboard.tabs.lookup import LookupTab
+from src.dashboard.components import rank_top_artists
+from src.artwork import ArtworkService
 
 logger = logging.getLogger(__name__)
 
@@ -78,10 +83,16 @@ class DashboardApp:
     time and reduce the initial payload sent to the browser.
 
     :param data: Dictionary of pipeline outputs (DataFrames and objects)
+    :param artwork_service: Optional consent-aware artwork service
     """
 
-    def __init__(self, data: dict) -> None:
+    def __init__(
+        self, data: dict, artwork_service: ArtworkService | None = None
+    ) -> None:
         self._data = data
+        self._artwork = artwork_service
+        # Flask's default test client uses portless localhost before run().
+        self._authorities = {"localhost", "localhost:8050", f"{LOOPBACK_HOST}:8050"}
         self._app = dash.Dash(
             __name__,
             assets_folder=str(
@@ -95,6 +106,26 @@ class DashboardApp:
             suppress_callback_exceptions=True,
         )
         self._app.title = "Listening History Dashboard"
+
+        @self._app.server.before_request
+        def validate_authority():
+            host = request.headers.get("Host", "").lower()
+            if host not in self._authorities:
+                abort(403)
+            origin = request.headers.get("Origin")
+            if origin is not None and origin.lower() != f"http://{host}":
+                abort(403)
+            if request.headers.get("Sec-Fetch-Site", "same-origin") not in {
+                "same-origin",
+                "none",
+            }:
+                abort(403)
+
+        @self._app.server.after_request
+        def prevent_embedding(response):
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+            return response
 
         # Instantiate tab objects (lightweight — no chart building yet)
         self._tabs = {
@@ -152,6 +183,7 @@ class DashboardApp:
                                 if self._data.get("discogs_warning")
                                 else []
                             )
+                            + [self._artwork_controls()]
                             + [
                                 html.Div(
                                     [
@@ -289,12 +321,180 @@ class DashboardApp:
 
     # ── Callbacks ────────────────────────────────────────────────────────
 
+    def _artwork_controls(self) -> html.Div:
+        """Explain and control the optional artwork feature."""
+        return html.Div(
+            [
+                html.Button(
+                    "Optional artist artwork",
+                    id="artwork-toggle",
+                    n_clicks=0,
+                    **{"aria-expanded": "false", "aria-controls": "artwork-controls"},
+                ),
+                html.Div(
+                    [
+                        html.P(
+                            "Only with your permission, the all-time top 10 artist names "
+                            "are sent to TheAudioDB over the internet when you open Artists "
+                            "and this section. TheAudioDB can see your IP address. "
+                            "Permission is remembered; images and lookup results are stored "
+                            "locally for a limited time. Turning artwork off deletes the cache. "
+                            "A request already authorised may still start or finish after "
+                            "you turn it off."
+                        ),
+                        html.Button(
+                            "Allow artist artwork", id="artwork-enable", n_clicks=0
+                        ),
+                        html.Button(
+                            "Turn off and delete artwork",
+                            id="artwork-disable",
+                            n_clicks=0,
+                        ),
+                        html.Div(id="artwork-gallery"),
+                    ],
+                    id="artwork-controls",
+                    style={"display": "none"},
+                ),
+                html.P(id="artwork-status", role="status"),
+                dcc.Interval(id="artwork-poll", interval=3000, n_intervals=0),
+            ],
+            style={"color": TEXT_SECONDARY, "marginBottom": "16px"},
+        )
+
+    def _register_artwork(self) -> None:
+        """Register consent and nonblocking artist artwork updates."""
+
+        @self._app.callback(
+            Output("artwork-controls", "style"),
+            Output("artwork-toggle", "aria-expanded"),
+            Input("artwork-toggle", "n_clicks"),
+        )
+        def toggle_artwork(clicks):
+            is_open = bool((clicks or 0) % 2)
+            return {"display": "block" if is_open else "none"}, str(is_open).lower()
+
+        @self._app.callback(
+            Output("artwork-status", "children"),
+            Output("artwork-gallery", "children"),
+            Input("artwork-enable", "n_clicks"),
+            Input("artwork-disable", "n_clicks"),
+            Input("artwork-poll", "n_intervals"),
+            Input("active-tab", "data"),
+            Input("artwork-toggle", "n_clicks"),
+        )
+        def artwork_update(_enable, _disable, _poll, active, toggle_clicks):
+            if (
+                request.headers.get("Origin", "").lower()
+                != f"http://{request.headers.get('Host', '').lower()}"
+                or request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+            ):
+                abort(403)
+            service = self._artwork
+            if service is None:
+                return (
+                    "Artwork is unavailable. Permission may still be enabled from an "
+                    "earlier session. Close other artwork processes or fix storage, "
+                    "restart and retry turning it off.",
+                    [],
+                )
+            try:
+                triggered = dash.ctx.triggered_id
+                if triggered == "artwork-disable":
+                    service.set_consent(False)
+                elif (
+                    triggered == "artwork-enable"
+                    and not service.consent_recovery_required
+                ):
+                    service.set_consent(True)
+                if service.consent_recovery_required:
+                    return (
+                        "Artwork is off. Recovery is required: fix any storage problem "
+                        "and retry Turn off and delete artwork before enabling it. "
+                        "Permission or cache deletion may not have been saved.",
+                        [],
+                    )
+                if not service.consent:
+                    return "Artwork is off. No artist names are sent.", []
+                if service.cache_failed:
+                    return (
+                        "Artwork storage failed. Fix the storage problem and restart "
+                        "the dashboard; artwork requests have stopped.",
+                        [],
+                    )
+                if active != "artists" or not (toggle_clicks or 0) % 2:
+                    return (
+                        "Artwork is on for the all-time top artists. Open Artists and expand this section to see it.",
+                        [],
+                    )
+                names = rank_top_artists(self._data["expanded_valid_plays"], n=10)[
+                    "artistName"
+                ]
+                cards = []
+                for name in names:
+                    future = service.fetch_artist(name)
+                    image = None
+                    if future.done() and not future.cancelled():
+                        try:
+                            image = future.result()
+                        except Exception:
+                            pass
+                    visual = html.Div(
+                        "Artwork placeholder",
+                        style={
+                            "backgroundColor": CARD_BG,
+                            "padding": "16px",
+                            "minHeight": "80px",
+                        },
+                    )
+                    if image is not None and image.content_type in {
+                        "image/jpeg",
+                        "image/png",
+                        "image/webp",
+                    }:
+                        encoded = base64.b64encode(image.data).decode("ascii")
+                        visual = html.Img(
+                            src=f"data:{image.content_type};base64,{encoded}",
+                            alt=f"Artwork for {name}",
+                            style={
+                                "width": "100px",
+                                "height": "100px",
+                                "objectFit": "cover",
+                            },
+                        )
+                    cards.append(
+                        html.Div([visual, html.Div(name)], style={"width": "130px"})
+                    )
+                gallery = [
+                    html.P(
+                        "All-time top artists. Artwork may be loading or unavailable, including when offline."
+                    ),
+                    html.Div(
+                        cards,
+                        style={"display": "flex", "flexWrap": "wrap", "gap": "12px"},
+                    ),
+                    html.A(
+                        "Artwork from TheAudioDB",
+                        href="https://www.theaudiodb.com/",
+                        target="_blank",
+                        rel="noopener noreferrer",
+                    ),
+                ]
+                return "Artwork is on. Turn it off above at any time.", gallery
+            except Exception:
+                logger.exception("Artwork operation failed")
+                return (
+                    "Artwork operation failed. Permission or cache deletion may not "
+                    "have been saved. Fix storage and retry turning artwork off.",
+                    [],
+                )
+
     def _register_callbacks(self) -> None:
         """Register all application-level Dash callbacks."""
         self._register_sidebar_toggle()
         self._register_navigation()
         self._register_tab_visibility()
         self._register_lazy_rendering()
+        self._register_artwork()
 
         # Let each tab register its own callbacks (e.g. Your Music in Full year picker,
         # Lookup search). This must happen at init so Dash knows the IDs.
@@ -699,7 +899,44 @@ class DashboardApp:
         """Start the Dash development server.
 
         :param port: Port number to bind
-        :param debug: Enable Dash hot-reload and debug mode
-        :param host: Interface to bind; loopback keeps the dashboard private
+        :param debug: Enable Dash debug mode without the reloader
+        :param host: Specific numeric IP or localhost; remote binding is unauthenticated
         """
-        self._app.run(host=host, port=port, debug=debug)
+        if (
+            not isinstance(port, int)
+            or isinstance(port, bool)
+            or not 1 <= port <= 65535
+        ):
+            raise ValueError("Port must be between 1 and 65535")
+        if not isinstance(host, str):
+            raise ValueError("Host must be localhost or a numeric IP address")
+        try:
+            address = ipaddress.ip_address(
+                LOOPBACK_HOST if host == "localhost" else host
+            )
+        except ValueError as error:
+            raise ValueError(
+                "Host must be localhost or a numeric IP address"
+            ) from error
+        if address.version == 6 and address.scope_id is not None:
+            raise ValueError("IPv6 scope identifiers are not supported")
+        if address.is_unspecified or (
+            address.version == 6
+            and address.ipv4_mapped is not None
+            and address.ipv4_mapped.is_unspecified
+        ):
+            raise ValueError("Wildcard host addresses are not supported")
+        authority_host = f"[{address}]" if address.version == 6 else str(address)
+        hosts = {authority_host}
+        if address == ipaddress.ip_address(LOOPBACK_HOST):
+            hosts.add("localhost")
+        self._authorities = {f"{name}:{port}" for name in hosts}
+        if port == 80:
+            self._authorities.update(hosts)
+        options = {"use_reloader": False} if debug else {}
+        self._app.run(
+            host=LOOPBACK_HOST if host == "localhost" else host,
+            port=port,
+            debug=debug,
+            **options,
+        )

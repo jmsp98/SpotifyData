@@ -22,6 +22,7 @@ from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
 REQUEST_INTERVAL = 3.0
+_RESTART_DELAY = 60.0
 _API = "https://www.theaudiodb.com/api/v1/json/123/"
 _IMAGE_LIMIT = 5 * 1024 * 1024
 _JSON_LIMIT = 1024 * 1024
@@ -47,7 +48,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class ArtworkService:
     """Fetch and cache artwork in a single background worker."""
 
-    def __init__(self, directory: Path = Path("data/cache/audiodb")) -> None:
+    def __init__(
+        self,
+        directory: Path = Path(__file__).resolve().parent.parent / "data/cache/audiodb",
+    ) -> None:
         self._directory = Path(directory)
         self._directory.mkdir(parents=True, exist_ok=True)
         self._directory_lock = (self._directory / ".lock").open("a+b")
@@ -65,7 +69,12 @@ class ArtworkService:
         self._revocation_pending = False
         self._cache_failed = False
         self._closed = False
-        self._next_request = 0.0
+        self._next_request = (
+            time.monotonic() + _RESTART_DELAY
+            if (self._directory / "request-started").exists()
+            else 0.0
+        )
+        self._request_marker_ready = False
         self._pending: dict[str, Future[Artwork | None]] = {}
         self._queue: deque[tuple[Future[Artwork | None], str, str, str, str, int]] = (
             deque()
@@ -146,6 +155,12 @@ class ArtworkService:
         """
         with self._lock:
             return self._revocation_pending
+
+    @property
+    def cache_failed(self) -> bool:
+        """Whether cache or pacing storage has failed for this session."""
+        with self._lock:
+            return self._cache_failed
 
     def set_consent(self, enabled: bool) -> None:
         """Remember consent; disabling invalidates queued and in-flight work.
@@ -326,6 +341,18 @@ class ArtworkService:
                     raise InterruptedError()
                 delay = self._next_request - time.monotonic()
                 if delay <= 0:
+                    if not self._request_marker_ready:
+                        try:
+                            with (self._directory / "request-started").open(
+                                "a+b"
+                            ) as marker:
+                                marker.flush()
+                                os.fsync(marker.fileno())
+                            self._sync_directory()
+                            self._request_marker_ready = True
+                        except OSError:
+                            self._cache_failed = True
+                            raise
                     # Authorisation is reserved here; no lock is held during I/O.
                     self._next_request = time.monotonic() + REQUEST_INTERVAL
                     break
