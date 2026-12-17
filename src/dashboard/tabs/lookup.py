@@ -45,6 +45,15 @@ from src.pipeline.period import select_period
 _TOP_N = 20
 
 
+def _full_date(timestamp: pd.Timestamp) -> str:
+    """Format a play date with its day, so same-month plays stay distinct.
+
+    :param timestamp: UTC-naive play timestamp
+    :return: Date such as "3 May 2023" with no leading zero on the day
+    """
+    return f"{timestamp.day} {timestamp:%B %Y}"
+
+
 class LookupTab:
     """Artist / Song lookup with full listening profile and comparison.
 
@@ -59,8 +68,15 @@ class LookupTab:
       - Optional comparison panel (Item 22)
     """
 
-    def __init__(self, data: dict) -> None:
+    def __init__(self, data: dict, *, all_time: "LookupTab | None" = None) -> None:
+        """Build lookup tables for one period of listening history.
+
+        :param data: Pipeline results for the selected period
+        :param all_time: All-time tab used to report the earliest imported play
+            for a bounded period; None when this tab covers all imported history
+        """
         self._data = data
+        self._all_time = all_time
         # Pre-compute lookup data for speed (Item 23)
         self._precomputed = calculate_lookup_data(data)
         self._artist_options = self._build_artist_options()
@@ -118,7 +134,7 @@ class LookupTab:
                 end_date=end_date,
                 today=today,
             )
-            return LookupTab(selected)
+            return LookupTab(selected, all_time=self)
 
         def get_period_tab(period, year, start_date, end_date):
             if period == "all":
@@ -378,9 +394,9 @@ class LookupTab:
                 create_stat_card("Total Plays", format_number(total_plays_count)),
                 create_stat_card("Unique Songs", format_number(unique_songs)),
                 create_stat_card("Top Year", f"{top_year}", f"{top_year_count} plays"),
-                create_stat_card(
-                    "First Listen",
-                    first_listen.strftime("%B %Y"),
+                self._build_first_play_card(
+                    first_listen,
+                    self._imported_first_play("artist_summary", artistName=artist_name),
                 ),
             ]
         )
@@ -402,6 +418,7 @@ class LookupTab:
                 },
             ),
             stat_cards,
+            self._build_first_play_note(artist=True),
             create_section_header("Monthly Plays"),
             self._build_monthly_area_chart(artist_monthly, artist_name, compare_with),
             create_section_header("Listening Heatmap (Hour x Day)"),
@@ -464,9 +481,11 @@ class LookupTab:
                 create_stat_card("Total Hours", f"{total_hours:.1f}", highlight=True),
                 create_stat_card("Total Plays", format_number(total_plays_count)),
                 create_stat_card("Top Year", f"{top_year}"),
-                create_stat_card(
-                    "First Listen",
-                    first_listen.strftime("%B %Y"),
+                self._build_first_play_card(
+                    first_listen,
+                    self._imported_first_play(
+                        "song_summary", artistName=artist_name, trackName=track_name
+                    ),
                 ),
             ]
         )
@@ -501,6 +520,7 @@ class LookupTab:
                 },
             ),
             stat_cards,
+            self._build_first_play_note(artist=False),
             create_section_header("Monthly Plays"),
             self._build_monthly_area_chart_song(
                 song_monthly, artist_name, track_name, compare_with
@@ -514,6 +534,74 @@ class LookupTab:
         ]
 
         return html.Div(children)
+
+    # ── First play ───────────────────────────────────────────────────────
+
+    def _imported_first_play(self, table: str, **keys: str) -> pd.Timestamp | None:
+        """Find the earliest play in all imported history for a profile.
+
+        :param table: Precomputed summary table name, either artist_summary or song_summary
+        :param keys: Column values identifying the artist or song row
+        :return: Earliest all-time play timestamp, or None when this tab is all-time or the row is absent
+        """
+        if self._all_time is None:
+            return None
+        summary = self._all_time._precomputed[table]
+        mask = pd.Series(True, index=summary.index)
+        for column, value in keys.items():
+            mask &= summary[column] == value
+        matched = summary.loc[mask, "first_listen"]
+        if matched.empty:
+            return None
+        return pd.to_datetime(matched.iloc[0])
+
+    def _build_first_play_card(
+        self, first_play: pd.Timestamp, imported_first: pd.Timestamp | None
+    ) -> dbc.Card:
+        """Build the First Play card for the selected period or all imported history.
+
+        :param first_play: Earliest qualifying play in this tab's selected data
+        :param imported_first: Earliest qualifying play in all imported history, or None when unavailable
+        :return: Stat card naming the scope of the first play
+        """
+        if self._all_time is None:
+            subtitle = "Earliest play in imported history"
+        elif imported_first is not None and imported_first < first_play:
+            subtitle = (
+                "First play in selected period. Earlier play in imported history: "
+                f"{_full_date(imported_first)}"
+            )
+        else:
+            subtitle = "First play in selected period"
+        return create_stat_card(
+            "First Play",
+            _full_date(first_play),
+            subtitle,
+        )
+
+    def _build_first_play_note(self, *, artist: bool) -> html.P:
+        """Explain which records count towards the First Play card.
+
+        Only included records of at least 30 seconds count. Records with an
+        unknown duration, a duration over one hour, or no valid timestamp are
+        excluded from the period before it is selected.
+
+        :param artist: True for an artist profile, which also counts featured and remix credits
+        :return: Small explanatory paragraph shown below the stat cards
+        """
+        credits = (
+            " For artists, plays where they are credited as a featured or remix "
+            "artist also count."
+            if artist
+            else ""
+        )
+        return html.P(
+            "A play is an included record of at least 30 seconds. Records with an "
+            "unknown duration, a duration over one hour, or no valid timestamp are "
+            "not counted. First Play is the earliest such play in the imported "
+            "export; listening before the export is not included." + credits,
+            style={"color": TEXT_SECONDARY, "fontSize": "12px"},
+        )
 
     # ── Shared chart builders ────────────────────────────────────────────
 
