@@ -138,7 +138,18 @@ class DashboardApp:
                     [
                         self._build_sidebar(),
                         html.Div(
-                            tab_panels,
+                            (
+                                [
+                                    dbc.Alert(
+                                        self._data["discogs_warning"],
+                                        color="warning",
+                                        id="discogs-warning",
+                                    )
+                                ]
+                                if self._data.get("discogs_warning")
+                                else []
+                            )
+                            + tab_panels,
                             id="page-content",
                             style={
                                 "marginLeft": SIDEBAR_WIDTH_EXPANDED,
