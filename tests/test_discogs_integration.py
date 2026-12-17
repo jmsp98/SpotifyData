@@ -10,6 +10,7 @@ import pytest
 
 from scripts.run_dashboard import _load_or_run_pipeline
 from src.dashboard.app import DashboardApp
+from src.dashboard.tabs.genres import GenresTab
 from src.dashboard.tabs.songs import SongsTab
 from src.pipeline import discogs_lookup
 from src.pipeline.discogs_lookup import read_discogs_lookup
@@ -159,7 +160,11 @@ def test_failed_refresh_retains_lookup_warns_and_retries(
     assert response.status_code == 200
     genres = response.get_json()["response"]["tab-panel-genres"]["children"]
     assert "Discogs classifications may be incomplete" in json.dumps(genres)
-    assert "Date selection applies only to Genres" in json.dumps(genres)
+    assert b"Genres and Lookup only" in client.get("/_dash-layout").data
+    period_layout = str(GenresTab(data).get_period_layout().to_plotly_json())
+    assert "This period applies to Genres and Lookup only" in period_layout
+    assert "Your Music in Full keeps its own year comparison" in period_layout
+    assert "genres-period" in period_layout
     _dump("<masters/>")
     recovered = _load_or_run_pipeline(False)
     assert recovered["discogs_warning"] is None

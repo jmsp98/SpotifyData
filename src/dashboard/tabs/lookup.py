@@ -10,11 +10,14 @@ Implements Items 19-24 from Round 2 feedback:
 """
 
 import itertools
+from datetime import datetime, timezone
+from functools import lru_cache
+from threading import RLock
 from typing import Optional
 
 import pandas as pd
 import plotly.graph_objects as go
-from dash import html, dcc, Input, Output
+from dash import html, dcc, Input, Output, State
 import dash_bootstrap_components as dbc
 
 from src.dashboard.theme import (
@@ -37,6 +40,7 @@ from src.dashboard.components import (
     generate_bar_colours,
 )
 from src.pipeline.lookup_analytics import calculate_lookup_data
+from src.pipeline.period import select_period
 
 _TOP_N = 20
 
@@ -61,6 +65,37 @@ class LookupTab:
         self._precomputed = calculate_lookup_data(data)
         self._artist_options = self._build_artist_options()
         self._song_options = self._build_song_options()
+        # Pipeline data and cached tables are read-only for the app's lifetime.
+        # Cached tabs contain only derived history, never browser selections.
+        # Serialize cache misses so simultaneous callbacks do not duplicate work.
+        lock = RLock()
+
+        @lru_cache(maxsize=4)
+        def period_tab(period, year, start_date, end_date, today):
+            selected = select_period(
+                self._data,
+                period,
+                year=year,
+                start_date=start_date,
+                end_date=end_date,
+                today=today,
+            )
+            return LookupTab(selected)
+
+        def get_period_tab(period, year, start_date, end_date):
+            if period == "all":
+                return self
+            today = datetime.now(timezone.utc).date() if period == "rolling" else None
+            with lock:
+                return period_tab(
+                    period,
+                    year if period == "year" else None,
+                    start_date if period == "custom" else None,
+                    end_date if period == "custom" else None,
+                    today,
+                )
+
+        self._get_period_tab = get_period_tab
 
     # ── Layout ───────────────────────────────────────────────────────────
 
@@ -71,10 +106,6 @@ class LookupTab:
         """
         return html.Div(
             [
-                html.H2(
-                    "Lookup",
-                    style={"color": WHITE, "marginBottom": "20px", "fontWeight": "700"},
-                ),
                 dbc.Row(
                     [
                         dbc.Col(
@@ -158,13 +189,35 @@ class LookupTab:
                 Output("lookup-compare", "options"),
             ],
             Input("lookup-type", "value"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
         )
-        def update_search_options(search_type: str):
+        def update_search_options(search_type, period, year, start_date, end_date):
+            try:
+                tab = self._get_period_tab(period, year, start_date, end_date)
+            except (ValueError, KeyError):
+                return [], []
             if search_type == "song":
-                opts = self._song_options
+                opts = tab._song_options
             else:
-                opts = self._artist_options
+                opts = tab._artist_options
             return opts, opts
+
+        @app.callback(
+            Output("lookup-search", "value"),
+            Output("lookup-compare", "value"),
+            Input("lookup-search", "options"),
+            State("lookup-search", "value"),
+            State("lookup-compare", "value"),
+        )
+        def prune_selections(options, value, compare_value):
+            available = {option["value"] for option in options or []}
+            return (
+                value if value in available else None,
+                compare_value if compare_value in available else None,
+            )
 
         @app.callback(
             Output("lookup-content", "children"),
@@ -172,21 +225,53 @@ class LookupTab:
                 Input("lookup-type", "value"),
                 Input("lookup-search", "value"),
                 Input("lookup-compare", "value"),
+                Input("genres-period", "value"),
+                Input("genres-year", "value"),
+                Input("genres-dates", "start_date"),
+                Input("genres-dates", "end_date"),
             ],
         )
         def update_lookup(
             search_type: str,
             value: Optional[str],
             compare_value: Optional[str],
+            period: str,
+            year: int | None,
+            start_date: str | None,
+            end_date: str | None,
         ):
+            try:
+                tab = self._get_period_tab(period, year, start_date, end_date)
+            except ValueError:
+                return html.P(
+                    "Choose a valid date range.", style={"color": TEXT_SECONDARY}
+                )
+            except KeyError:
+                return html.P(
+                    "Dates are unavailable for this listening history.",
+                    style={"color": TEXT_SECONDARY},
+                )
+            if tab._data["records"].empty:
+                return html.P(
+                    "No included listening in this period.",
+                    style={"color": TEXT_SECONDARY},
+                )
+            options = (
+                tab._artist_options if search_type == "artist" else tab._song_options
+            )
+            available = {option["value"] for option in options}
+            if value not in available:
+                value = None
+            if compare_value not in available:
+                compare_value = None
             if value is None:
                 return html.P(
                     "Select an artist or song to view their profile.",
                     style={"color": TEXT_SECONDARY},
                 )
             if search_type == "artist":
-                return self._build_artist_profile(value, compare_value)
-            return self._build_song_profile(value, compare_value)
+                return tab._build_artist_profile(value, compare_value)
+            return tab._build_song_profile(value, compare_value)
 
     # ── Artist profile ───────────────────────────────────────────────────
 
