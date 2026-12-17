@@ -44,7 +44,19 @@ start processes your data and takes a little while; later starts are fast. Close
 the Terminal window to stop the dashboard.
 
 If you add newer Spotify files later, just launch again: new data is detected
-automatically.
+automatically. The dashboard reads every matching file and does not remove
+overlapping records. Avoid keeping overlapping exports together: they can count
+the same listening more than once. Keep backups before replacing any files.
+
+## Rediscover music
+
+Open **Rediscover** to find songs you played often but have not heard recently
+in your imported history. The defaults are 25 plays and two calendar years;
+both can be changed. The reference date is your latest included record, not
+today, so a dated export does not imply you stopped listening afterwards. Short
+records count towards the last-heard date, but not the play total. Select a song
+to see its history and, when its exported track identifier is unambiguous, open
+it on Spotify. Opening that link leaves the local dashboard.
 
 ## Optional Artist Artwork
 

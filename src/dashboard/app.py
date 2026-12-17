@@ -35,6 +35,7 @@ from src.dashboard.tabs.songs import SongsTab
 from src.dashboard.tabs.albums import AlbumsTab
 from src.dashboard.tabs.genres import GenresTab
 from src.dashboard.tabs.lookup import LookupTab
+from src.dashboard.tabs.rediscover import RediscoverTab
 from src.dashboard.components import rank_top_artists
 from src.artwork import ArtworkService
 
@@ -69,6 +70,7 @@ NAV_ITEMS = [
     {"id": "music_in_full", "label": "Your Music in Full", "icon": "bi bi-gift-fill"},
     {"id": "artists", "label": "Artists", "icon": "bi bi-person-fill"},
     {"id": "songs", "label": "Songs", "icon": "bi bi-music-note-beamed"},
+    {"id": "rediscover", "label": "Rediscover", "icon": "bi bi-arrow-counterclockwise"},
     {"id": "albums", "label": "Albums", "icon": "bi bi-disc-fill"},
     {"id": "genres", "label": "Genres", "icon": "bi bi-collection-fill"},
     {"id": "lookup", "label": "Lookup", "icon": "bi bi-search"},
@@ -136,6 +138,7 @@ class DashboardApp:
             "albums": AlbumsTab(data),
             "genres": GenresTab(data),
             "lookup": LookupTab(data),
+            "rediscover": RediscoverTab(data),
         }
 
         self._setup_layout()
