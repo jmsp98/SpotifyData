@@ -492,7 +492,7 @@ def test_lookup_offers_real_comparisons_not_misleading_averages(
                 {"id": "genres-dates", "property": "start_date", "value": None},
                 {"id": "genres-dates", "property": "end_date", "value": None},
             ],
-            "state": [],
+            "state": [{"id": "lookup-search", "property": "value", "value": None}],
             "changedPropIds": ["lookup-type.value"],
         },
     )

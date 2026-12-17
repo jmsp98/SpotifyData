@@ -65,6 +65,44 @@ class LookupTab:
         self._precomputed = calculate_lookup_data(data)
         self._artist_options = self._build_artist_options()
         self._song_options = self._build_song_options()
+        summary = self._precomputed["song_summary"]
+        self._all_song_options = {
+            f"{artist}|||{track}": {
+                "label": f"{track} - {artist}",
+                "value": f"{artist}|||{track}",
+            }
+            for artist, track in summary[["artistName", "trackName"]].itertuples(
+                index=False, name=None
+            )
+            if isinstance(artist, str)
+            and artist.strip()
+            and "|||" not in artist
+            and isinstance(track, str)
+            and track.strip()
+            and "|||" not in track
+            and f"{artist}|||{track}".split("|||") == [artist, track]
+        }
+        self._rediscover_song_options = {}
+        records = data["records"].dropna(subset=["timestamp"])
+        for artist, track in (
+            records[["artistName", "trackName"]]
+            .drop_duplicates()
+            .itertuples(index=False, name=None)
+        ):
+            if not isinstance(artist, str) or not isinstance(track, str):
+                continue
+            normalised = (artist.strip(), track.strip())
+            if not all(normalised):
+                continue
+            if normalised in self._rediscover_song_options:
+                self._rediscover_song_options[normalised] = None
+            else:
+                key = f"{artist}|||{track}"
+                self._rediscover_song_options[normalised] = (
+                    self._all_song_options.get(key)
+                    if key.split("|||") == [artist, track]
+                    else None
+                )
         # Pipeline data and cached tables are read-only for the app's lifetime.
         # Cached tabs contain only derived history, never browser selections.
         # Serialize cache misses so simultaneous callbacks do not duplicate work.
@@ -99,9 +137,25 @@ class LookupTab:
 
     # ── Layout ───────────────────────────────────────────────────────────
 
-    def get_layout(self) -> html.Div:
+    def song_option(self, artist: object, track: object) -> dict | None:
+        """Find an unambiguous song identity in this period's profile data.
+
+        :param artist: Artist name, potentially stripped by Rediscover
+        :param track: Track name, potentially stripped by Rediscover
+        :return: Exact dropdown option, or None when missing or ambiguous
+        """
+        if not isinstance(artist, str) or not isinstance(track, str):
+            return None
+        if not artist.strip() or not track.strip() or "|||" in artist or "|||" in track:
+            return None
+        if f"{artist}|||{track}".split("|||") != [artist, track]:
+            return None
+        return self._rediscover_song_options.get((artist.strip(), track.strip()))
+
+    def get_layout(self, song: dict | None = None) -> html.Div:
         """Build the Lookup tab layout with search dropdowns and comparison toggle.
 
+        :param song: Optional validated song option to select initially
         :return: Div containing lookup tab content
         """
         return html.Div(
@@ -123,7 +177,7 @@ class LookupTab:
                                         {"label": "Artist", "value": "artist"},
                                         {"label": "Song", "value": "song"},
                                     ],
-                                    value="artist",
+                                    value="song" if song else "artist",
                                     clearable=False,
                                     style={"backgroundColor": CARD_BG},
                                 ),
@@ -141,8 +195,8 @@ class LookupTab:
                                 ),
                                 dcc.Dropdown(
                                     id="lookup-search",
-                                    options=self._artist_options,
-                                    value=None,
+                                    options=([song] if song else self._artist_options),
+                                    value=song["value"] if song else None,
                                     placeholder="Start typing to search...",
                                     searchable=True,
                                     style={"backgroundColor": CARD_BG},
@@ -193,14 +247,20 @@ class LookupTab:
             Input("genres-year", "value"),
             Input("genres-dates", "start_date"),
             Input("genres-dates", "end_date"),
+            State("lookup-search", "value"),
         )
-        def update_search_options(search_type, period, year, start_date, end_date):
+        def update_search_options(
+            search_type, period, year, start_date, end_date, value
+        ):
             try:
                 tab = self._get_period_tab(period, year, start_date, end_date)
             except (ValueError, KeyError):
                 return [], []
             if search_type == "song":
                 opts = tab._song_options
+                if isinstance(value, str) and value in tab._all_song_options:
+                    if not any(option["value"] == value for option in opts):
+                        opts = opts + [tab._all_song_options[value]]
             else:
                 opts = tab._artist_options
             return opts, opts
@@ -260,6 +320,8 @@ class LookupTab:
                 tab._artist_options if search_type == "artist" else tab._song_options
             )
             available = {option["value"] for option in options}
+            if search_type == "song":
+                available.update(tab._all_song_options)
             if value not in available:
                 value = None
             if compare_value not in available:
@@ -909,4 +971,10 @@ class LookupTab:
                 "value": f"{row['artistName']}|||{row['trackName']}",
             }
             for _, row in songs.head(500).iterrows()
+            if isinstance(row["artistName"], str)
+            and isinstance(row["trackName"], str)
+            and f"{row['artistName']}|||{row['trackName']}".split("|||")
+            == [row["artistName"], row["trackName"]]
+            and row["artistName"].strip()
+            and row["trackName"].strip()
         ]
