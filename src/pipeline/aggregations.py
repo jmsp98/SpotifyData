@@ -318,9 +318,10 @@ class Aggregator:
 
         return artist_df
 
-    def compute_all(self) -> "Aggregator":
+    def compute_all(self, expanded_records: pd.DataFrame | None = None) -> "Aggregator":
         """Compute all aggregations and store results as attributes.
 
+        :param expanded_records: Optional records with artist credits already resolved
         :return: Self for method chaining
         """
         self._play_summary = self._compute_play_summary(self._all_plays)
@@ -329,8 +330,10 @@ class Aggregator:
         self._plays_per_year = self._compute_plays_per_year(self._valid_plays)
 
         # Resolve artist names once using the same context for plays and skips.
-        self.expanded_records_df = self._expand_dataframe(
-            self._all_plays[self._all_plays["msPlayed"].notna()]
+        self.expanded_records_df = (
+            self._expand_dataframe(self._all_plays[self._all_plays["msPlayed"].notna()])
+            if expanded_records is None
+            else expanded_records.copy()
         )
         df_expanded = self.expanded_records_df[
             self.expanded_records_df["msPlayed"] >= MIN_PLAY_MS

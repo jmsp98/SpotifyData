@@ -197,6 +197,9 @@ class RunPipeline:
                 ),
             ].copy(),
             "records": records,
+            "unknown_duration_timestamps": self._all_plays.loc[
+                self._all_plays["msPlayed"].isna(), ["timestamp"]
+            ].copy(),
             "expanded_records": expanded.loc[
                 :,
                 expanded.columns.intersection(

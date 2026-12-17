@@ -354,7 +354,7 @@ def test_rolling_period_uses_utc_calendar_and_excludes_future(
         def now(cls, tz=None):
             return cls(2025, 1, 1, 12, tzinfo=timezone.utc)
 
-    monkeypatch.setattr("src.dashboard.tabs.genres.datetime", FixedClock)
+    monkeypatch.setattr("src.pipeline.period.datetime", FixedClock)
     result = _update(classified_data, "genres", "plays", "rolling")
     assert _rows(result) == [["-", "Unclassified", "1", "No"]]
     assert "0.0%" in result
@@ -412,7 +412,7 @@ def test_rolling_period_includes_leap_day_boundaries(
         def now(cls, tz=None):
             return cls(*today, 12, tzinfo=timezone.utc)
 
-    monkeypatch.setattr("src.dashboard.tabs.genres.datetime", FixedClock)
+    monkeypatch.setattr("src.pipeline.period.datetime", FixedClock)
     records = pd.concat([classified_data["records"].iloc[[0]]] * 4, ignore_index=True)
     records["timestamp"] = pd.to_datetime(timestamps)
     result = _update(
