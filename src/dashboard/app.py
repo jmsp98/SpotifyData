@@ -37,6 +37,7 @@ from src.dashboard.tabs.genres import GenresTab
 from src.dashboard.tabs.lookup import LookupTab
 from src.dashboard.tabs.rediscover import RediscoverTab
 from src.dashboard.components import rank_top_artists
+from src.dashboard.history_coverage import history_coverage
 from src.artwork import ArtworkService
 
 logger = logging.getLogger(__name__)
@@ -876,11 +877,7 @@ class DashboardApp:
                                 "maxWidth": "520px",
                             },
                         ),
-                        html.P(
-                            "Podcast and audiobook records without a song, and video, "
-                            "are excluded from this dashboard.",
-                            style={"color": TEXT_SECONDARY, "fontSize": "14px"},
-                        ),
+                        history_coverage(self._data),
                         review,
                         # Nav tiles
                         html.Div(
