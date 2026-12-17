@@ -4,7 +4,7 @@ Implements Items 19-24 from Round 2 feedback:
  19. Fix top N to 20 for top-songs listing
  20. Monthly plays as area chart (instead of bars)
  21. Artist lookup: stacked bar where songs are stacked by year
- 22. Comparison mode: compare two artists/songs, or compare to average
+ 22. Comparison mode: compare two artists or songs
  23. Speed improvement: pre-compute lookup data
  24. Tab state preservation (via show/hide architecture in app.py)
 """
@@ -12,12 +12,10 @@ Implements Items 19-24 from Round 2 feedback:
 import itertools
 from typing import Optional
 
-import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from dash import html, dcc, Input, Output, State
+from dash import html, dcc, Input, Output
 import dash_bootstrap_components as dbc
-import dash
 
 from src.dashboard.theme import (
     CHART_COLOURS,
@@ -30,17 +28,12 @@ from src.dashboard.theme import (
     CARD_BG,
     CARD_BORDER,
     DEFAULT_MARGIN,
-    NEGATIVE_DELTA,
-    POSITIVE_DELTA,
 )
 from src.dashboard.components import (
     create_stat_card,
-    create_stat_card_with_delta,
     create_stat_cards_row,
     create_section_header,
-    format_hours,
     format_number,
-    format_song_label,
     generate_bar_colours,
 )
 
@@ -201,11 +194,6 @@ class LookupTab:
             columns={"_hour": "hour", "_day_num": "day_num"}, inplace=True
         )
 
-        # Global averages for comparison (Item 22) — use song_df (non-expanded)
-        total_plays = len(song_df)
-        total_months = song_df["_month_period"].nunique()
-        global_avg_plays_per_month = total_plays / max(total_months, 1)
-
         return {
             "artist_monthly": artist_monthly,
             "artist_yearly": artist_yearly,
@@ -216,8 +204,6 @@ class LookupTab:
             "song_yearly": song_yearly,
             "song_summary": song_summary,
             "song_hour_day": song_hour_day,
-            "global_avg_plays_per_month": global_avg_plays_per_month,
-            "total_months": total_months,
         }
 
     # ── Layout ───────────────────────────────────────────────────────────
@@ -288,13 +274,7 @@ class LookupTab:
                                 ),
                                 dcc.Dropdown(
                                     id="lookup-compare",
-                                    options=[
-                                        {
-                                            "label": "Average",
-                                            "value": "__average__",
-                                        },
-                                    ]
-                                    + self._artist_options,
+                                    options=self._artist_options,
                                     value=None,
                                     placeholder="Compare with...",
                                     searchable=True,
@@ -328,8 +308,7 @@ class LookupTab:
                 opts = self._song_options
             else:
                 opts = self._artist_options
-            compare_opts = [{"label": "Average", "value": "__average__"}] + opts
-            return opts, compare_opts
+            return opts, opts
 
         @app.callback(
             Output("lookup-content", "children"),
@@ -361,7 +340,7 @@ class LookupTab:
         """Build a full listening profile for an artist.
 
         :param artist_name: Artist name to look up
-        :param compare_with: Optional second artist or '__average__'
+        :param compare_with: Optional second artist
         :return: Div with artist profile
         """
         pc = self._precomputed
@@ -442,7 +421,7 @@ class LookupTab:
         """Build a full listening profile for a song.
 
         :param song_key: "artist|||track" key string
-        :param compare_with: Optional second song key or '__average__'
+        :param compare_with: Optional second song key
         :return: Div with song profile
         """
         parts = song_key.split("|||")
@@ -543,7 +522,7 @@ class LookupTab:
     ) -> dcc.Graph:
         """Build a monthly area chart for an artist (Item 20).
 
-        Optionally overlay comparison artist or average.
+        Optionally overlay a comparison artist.
 
         :param artist_monthly: Pre-filtered artist monthly data
         :param artist_name: Primary artist name
@@ -566,7 +545,7 @@ class LookupTab:
             )
         )
 
-        if compare_with and compare_with != "__average__":
+        if compare_with:
             comp_monthly = self._precomputed["artist_monthly"]
             comp_data = comp_monthly[
                 comp_monthly["artistName"] == compare_with
@@ -585,16 +564,6 @@ class LookupTab:
                         ),
                     )
                 )
-        elif compare_with == "__average__":
-            avg = self._precomputed["global_avg_plays_per_month"]
-            fig.add_hline(
-                y=avg,
-                line_dash="dash",
-                line_color=CHART_COLOURS[3],
-                annotation_text=f"Avg ({avg:.0f}/mo)",
-                annotation_font_color=CHART_COLOURS[3],
-            )
-
         fig.update_layout(
             **PLOTLY_LAYOUT,
             xaxis=dict(**AXIS_STYLE, title=None, tickangle=45, dtick=6),
@@ -636,7 +605,7 @@ class LookupTab:
             )
         )
 
-        if compare_with and compare_with not in ("__average__", None):
+        if compare_with:
             comp_parts = compare_with.split("|||")
             if len(comp_parts) == 2:
                 comp_artist, comp_track = comp_parts
@@ -659,19 +628,6 @@ class LookupTab:
                             ),
                         )
                     )
-        elif compare_with == "__average__":
-            avg = self._precomputed["global_avg_plays_per_month"]
-            # Average per song is much lower — scale to total songs
-            songs_count = self._precomputed["song_summary"]["trackName"].nunique()
-            song_avg = avg / max(songs_count, 1) * 100  # rough normalisation
-            fig.add_hline(
-                y=song_avg,
-                line_dash="dash",
-                line_color=CHART_COLOURS[3],
-                annotation_text=f"Avg song (~{song_avg:.1f}/mo)",
-                annotation_font_color=CHART_COLOURS[3],
-            )
-
         fig.update_layout(
             **PLOTLY_LAYOUT,
             xaxis=dict(**AXIS_STYLE, title=None, tickangle=45, dtick=6),
@@ -775,7 +731,7 @@ class LookupTab:
             )
         )
 
-        if compare_with and compare_with != "__average__":
+        if compare_with:
             comp_yearly = self._precomputed["artist_yearly"]
             comp_data = comp_yearly[comp_yearly["artistName"] == compare_with]
             if not comp_data.empty:
@@ -831,7 +787,7 @@ class LookupTab:
             )
         )
 
-        if compare_with and compare_with not in ("__average__", None):
+        if compare_with:
             comp_parts = compare_with.split("|||")
             if len(comp_parts) == 2:
                 comp_artist, comp_track = comp_parts

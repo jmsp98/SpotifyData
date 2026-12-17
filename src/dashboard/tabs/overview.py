@@ -37,13 +37,13 @@ from src.dashboard.theme import (
     DEFAULT_MARGIN,
 )
 from src.dashboard.components import (
+    artist_other_threshold,
     create_stat_card,
     create_stat_cards_row,
     create_section_header,
     create_ranked_table,
     format_hours,
     format_number,
-    format_song_label,
     rank_top_artists,
     rank_top_songs,
     rank_top_albums,
@@ -51,7 +51,6 @@ from src.dashboard.components import (
 
 _TOP_N = 20
 _MIN_ALBUM_TRACKS = 5
-_ARTIST_OTHER_FIXED = 10  # minimum play threshold for "Other" in artist bars
 
 _BTN_BASE_STYLE: dict = {
     "display": "inline-block",
@@ -546,7 +545,7 @@ class OverviewTab:
 
     def _build_artist_detail(self, artist_name: str) -> html.Div:
         """Build detail for an artist: top 3 songs, most played day,
-        stacked yearly bar chart (songs as stacks, Other for ≤1 play).
+        stacked yearly bar chart with low-play songs grouped into Other.
 
         :param artist_name: Artist name
         :return: Div with detail content
@@ -589,9 +588,9 @@ class OverviewTab:
             best_day_str = "N/A"
 
         # Stacked yearly bar chart by song
-        # threshold = max(10, 2% of all-time artist plays)
+        # Match the yearly view's rule, using this chart's all-time period.
         total_artist_plays = len(artist_plays)
-        other_threshold = max(_ARTIST_OTHER_FIXED, int(total_artist_plays * 0.02))
+        other_threshold = artist_other_threshold(total_artist_plays)
         fig = self._build_stacked_year_bar(
             artist_plays, other_threshold=other_threshold
         )
@@ -718,7 +717,7 @@ class OverviewTab:
 
     def _build_album_detail(self, album_name: str, artist_name: str) -> html.Div:
         """Build detail for an album: top 3 songs, most played day,
-        stacked yearly bar chart (songs as stacks, Other for ≤1 play).
+        stacked yearly bar chart showing each song individually.
 
         :param album_name: Album name
         :param artist_name: Album artist
@@ -1153,17 +1152,6 @@ class OverviewTab:
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
     # ── Helpers ──────────────────────────────────────────────────────────
-
-    @staticmethod
-    def _empty_chart() -> dcc.Graph:
-        """Return an empty chart placeholder.
-
-        :return: Empty Plotly Graph
-        """
-        return dcc.Graph(
-            figure=go.Figure().update_layout(**PLOTLY_LAYOUT, height=200),
-            config={"displayModeBar": False},
-        )
 
     @staticmethod
     def _get_top_item(

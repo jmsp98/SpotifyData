@@ -440,6 +440,263 @@ def test_dashboard_serves_home_layout(pipeline_data: dict) -> None:
     assert response.status_code == 200
     assert b"Listening History Dashboard" in response.data
     assert b"tab-panel-overview" in response.data
+    assert b"Podcast and audiobook records without a song, and video," in response.data
+    assert b"are excluded from this dashboard" in response.data
+
+
+def test_non_music_only_export_still_shows_home(history_dir: Path) -> None:
+    """The exclusion notice is visible even if the export has no music metadata."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    path.write_text(
+        json.dumps(
+            [
+                {
+                    "ts": "2024-01-01T01:00:00Z",
+                    "ms_played": 60000,
+                    "episode_name": "Episode",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    response = (
+        DashboardApp(pipeline.get_all_data()).server.test_client().get("/_dash-layout")
+    )
+    assert response.status_code == 200
+    assert b"Podcast and audiobook records without a song, and video," in response.data
+    assert b"are excluded from this dashboard" in response.data
+
+
+@pytest.mark.parametrize("search_type", ["artist", "song"])
+def test_lookup_offers_real_comparisons_not_misleading_averages(
+    pipeline_data: dict, search_type: str
+) -> None:
+    """Lookup offers actual artists or songs, not a fabricated baseline."""
+    client = DashboardApp(pipeline_data).server.test_client()
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": "..lookup-search.options...lookup-compare.options..",
+            "outputs": [
+                {"id": "lookup-search", "property": "options"},
+                {"id": "lookup-compare", "property": "options"},
+            ],
+            "inputs": [
+                {"id": "lookup-type", "property": "value", "value": search_type}
+            ],
+            "state": [],
+            "changedPropIds": ["lookup-type.value"],
+        },
+    )
+    assert response.status_code == 200
+    options = response.get_json()["response"]["lookup-compare"]["options"]
+    assert options
+    assert all(option["value"] != "__average__" for option in options)
+
+
+@pytest.mark.parametrize(
+    ("search_type", "selected", "comparison", "expected"),
+    [
+        ("artist", "Artist A", "Artist B", "Artist B"),
+        ("song", "Artist A|||Duet (feat. Guest)", "Mixer|||Solo", "Solo"),
+    ],
+)
+def test_lookup_direct_comparison_renders_both_series(
+    pipeline_data: dict, search_type: str, selected: str, comparison: str, expected: str
+) -> None:
+    """Removing the baseline leaves the actual item comparison intact."""
+    response = (
+        DashboardApp(pipeline_data)
+        .server.test_client()
+        .post(
+            "/_dash-update-component",
+            json={
+                "output": "lookup-content.children",
+                "outputs": {"id": "lookup-content", "property": "children"},
+                "inputs": [
+                    {"id": "lookup-type", "property": "value", "value": search_type},
+                    {"id": "lookup-search", "property": "value", "value": selected},
+                    {"id": "lookup-compare", "property": "value", "value": comparison},
+                ],
+                "state": [],
+                "changedPropIds": ["lookup-compare.value"],
+            },
+        )
+    )
+    assert response.status_code == 200
+    figures = [
+        c["props"]["figure"]
+        for c in _json_components(response.get_json())
+        if c["type"] == "Graph"
+    ]
+    assert expected in [trace["name"] for trace in figures[0]["data"]]
+    assert expected in [trace["name"] for trace in figures[2]["data"]]
+    assert not figures[0]["layout"].get("shapes")
+
+
+@pytest.mark.parametrize("tab", ["overview", "music-in-full"])
+def test_artist_detail_groups_threshold_inclusively(
+    history_dir: Path, tab: str
+) -> None:
+    """Both periods group songs with five plays, but not six, into Other."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[2]
+    records = [
+        {**template, "master_metadata_track_name": song}
+        for song, count in (("Five", 5), ("Six", 6))
+        for _ in range(count)
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    client = DashboardApp(pipeline.get_all_data()).server.test_client()
+    inputs = [{"id": f"{tab}-selected-artist", "property": "data", "value": "Artist B"}]
+    if tab == "music-in-full":
+        inputs.append(
+            {"id": "music-in-full-current-year", "property": "data", "value": 2024}
+        )
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": f"{tab}-artist-detail.children",
+            "outputs": {"id": f"{tab}-artist-detail", "property": "children"},
+            "inputs": inputs,
+            "state": [],
+            "changedPropIds": [f"{tab}-selected-artist.data"],
+        },
+    )
+    assert response.status_code == 200
+    figure = next(
+        c["props"]["figure"]
+        for c in _json_components(response.get_json())
+        if c["type"] == "Graph"
+    )
+    traces = {trace["name"]: sum(trace["y"]) for trace in figure["data"]}
+    assert traces == {"Six": 6, "Other": 5}
+
+
+@pytest.mark.parametrize("tab", ["overview", "music-in-full"])
+def test_artist_other_threshold_uses_selected_period(
+    history_dir: Path, tab: str
+) -> None:
+    """The two-percent threshold uses all-time or selected-year plays respectively."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[2]
+    records = [
+        {
+            **template,
+            "ts": f"{year}-01-01T01:00:00Z",
+            "master_metadata_track_name": song,
+        }
+        for year, song, count in (
+            (2023, "Main", 100),
+            (2024, "Main", 290),
+            (2024, "Boundary", 8),
+            (2024, "Above", 9),
+        )
+        for _ in range(count)
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    inputs = [{"id": f"{tab}-selected-artist", "property": "data", "value": "Artist B"}]
+    if tab == "music-in-full":
+        inputs.append(
+            {"id": "music-in-full-current-year", "property": "data", "value": 2024}
+        )
+    response = (
+        DashboardApp(pipeline.get_all_data())
+        .server.test_client()
+        .post(
+            "/_dash-update-component",
+            json={
+                "output": f"{tab}-artist-detail.children",
+                "outputs": {"id": f"{tab}-artist-detail", "property": "children"},
+                "inputs": inputs,
+                "state": [],
+                "changedPropIds": [f"{tab}-selected-artist.data"],
+            },
+        )
+    )
+    assert response.status_code == 200
+    figure = next(
+        c["props"]["figure"]
+        for c in _json_components(response.get_json())
+        if c["type"] == "Graph"
+    )
+    traces = {trace["name"]: sum(trace["y"]) for trace in figure["data"]}
+    assert traces == (
+        {"Main": 390, "Above": 9, "Other": 8}
+        if tab == "overview"
+        else {"Main": 290, "Above": 9, "Boundary": 8}
+    )
+
+
+def test_lookup_and_discovery_use_documented_groupings(history_dir: Path) -> None:
+    """Lookup keeps eight songs; discovery groups only all-time singletons."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[2]
+    records = [
+        {**template, "master_metadata_track_name": f"Song {index}"}
+        for index in range(9)
+        for _ in range(2 if index < 8 else 1)
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    client = DashboardApp(pipeline.get_all_data()).server.test_client()
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": "lookup-content.children",
+            "outputs": {"id": "lookup-content", "property": "children"},
+            "inputs": [
+                {"id": "lookup-type", "property": "value", "value": "artist"},
+                {"id": "lookup-search", "property": "value", "value": "Artist B"},
+                {"id": "lookup-compare", "property": "value", "value": None},
+            ],
+            "state": [],
+            "changedPropIds": ["lookup-search.value"],
+        },
+    )
+    assert response.status_code == 200
+    figures = [
+        c["props"]["figure"]
+        for c in _json_components(response.get_json())
+        if c["type"] == "Graph"
+    ]
+    assert len(figures[-1]["data"]) == 9
+    assert figures[-1]["data"][-1]["name"] == "Other"
+    assert sum(figures[-1]["data"][-1]["y"]) == 1
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": "music-in-full-discovery-detail.children",
+            "outputs": {"id": "music-in-full-discovery-detail", "property": "children"},
+            "inputs": [
+                {
+                    "id": "music-in-full-discovery-artist",
+                    "property": "data",
+                    "value": "Artist B",
+                },
+                {"id": "music-in-full-current-year", "property": "data", "value": 2024},
+            ],
+            "state": [],
+            "changedPropIds": ["music-in-full-discovery-artist.data"],
+        },
+    )
+    assert response.status_code == 200
+    figures = [
+        c["props"]["figure"]
+        for c in _json_components(response.get_json())
+        if c["type"] == "Graph"
+    ]
+    assert len(figures[0]["data"]) == 9
+    assert all("Other" not in trace["hovertemplate"] for trace in figures[0]["data"])
+    assert "Other" in figures[1]["data"][-1]["hovertemplate"]
+    assert figures[1]["data"][-1]["x"] == [1]
 
 
 def test_only_overlong_history_is_reviewable_and_tabs_open(history_dir: Path) -> None:
