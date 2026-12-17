@@ -15,6 +15,7 @@ from src.dashboard.tabs.music_in_full import YourMusicInFullTab
 from src.dashboard.tabs.overview import OverviewTab
 from src.dashboard.tabs.lookup import LookupTab
 from src.dashboard.tabs.songs import SongsTab
+from src.dashboard.theme import ACCENT, BLACK, CARD_BG, CARD_BORDER, TEXT_SECONDARY
 from src.pipeline.runner import RunPipeline
 
 
@@ -147,6 +148,116 @@ def same_title_data(history_dir: Path) -> dict:
     pipeline = RunPipeline()
     pipeline.run()
     return pipeline.get_all_data()
+
+
+@pytest.mark.parametrize(
+    ("name", "tab_class"),
+    [("artists", ArtistsTab), ("songs", SongsTab), ("albums", AlbumsTab)],
+)
+def test_year_controls_preserve_layout_and_exclusive_selection(
+    same_title_data: dict, name: str, tab_class: type
+) -> None:
+    """Year buttons keep their layout and clicking again does not close a panel."""
+    layout = tab_class(same_title_data).get_layout()
+    components = _components(layout)
+    container = next(
+        c for c in components if getattr(c, "id", None) == f"{name}-year-container"
+    )
+    buttons = next(
+        c
+        for c in components
+        if isinstance(c, html.Div)
+        and any(
+            isinstance(child, html.Button)
+            and isinstance(child.id, dict)
+            and child.id.get("type") == f"{name}-year-btn"
+            for child in c.children or []
+        )
+    )
+    assert buttons.style == {
+        "display": "flex",
+        "flexWrap": "wrap",
+        "marginBottom": "16px",
+        "marginTop": "8px",
+    }
+    base_style = {
+        "padding": "8px 16px",
+        "border": f"1px solid {CARD_BORDER}",
+        "borderRadius": "6px",
+        "cursor": "pointer",
+        "fontSize": "14px",
+        "fontWeight": "600",
+        "marginRight": "8px",
+        "marginBottom": "8px",
+        "backgroundColor": CARD_BG,
+        "color": TEXT_SECONDARY,
+    }
+    active_style = {
+        **base_style,
+        "backgroundColor": ACCENT,
+        "color": BLACK,
+        "border": f"1px solid {ACCENT}",
+    }
+    years = [2023, 2024]
+    assert [(b.children, b.id, b.n_clicks, b.style) for b in buttons.children] == [
+        (str(year), {"type": f"{name}-year-btn", "index": year}, 0, base_style)
+        for year in years
+    ]
+    assert container.id == f"{name}-year-container"
+    assert [(p.id, p.style) for p in container.children] == [
+        ({"type": f"{name}-year-panel", "index": year}, {"display": "none"})
+        for year in years
+    ]
+
+    def id_string(kind: str, year: int) -> str:
+        return json.dumps(
+            {"type": f"{name}-year-{kind}", "index": year},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    outputs = [
+        {"id": {"type": f"{name}-year-{kind}", "index": year}, "property": "style"}
+        for kind in ("panel", "btn")
+        for year in years
+    ]
+    output = (
+        ".."
+        + "...".join(
+            f"{id_string(kind, year)}.style"
+            for kind in ("panel", "btn")
+            for year in years
+        )
+        + ".."
+    )
+    client = DashboardApp(same_title_data).server.test_client()
+    for selected, counts in [(2023, [1, 0]), (2024, [1, 1]), (2024, [1, 2])]:
+        response = client.post(
+            "/_dash-update-component",
+            json={
+                "output": output,
+                "outputs": outputs,
+                "inputs": [
+                    {
+                        "id": {"type": f"{name}-year-btn", "index": year},
+                        "property": "n_clicks",
+                        "value": count,
+                    }
+                    for year, count in zip(years, counts)
+                ],
+                "state": [],
+                "changedPropIds": [f"{id_string('btn', selected)}.n_clicks"],
+            },
+        )
+        assert response.status_code == 200
+        result = response.get_json()["response"]
+        for year in years:
+            assert result[id_string("panel", year)]["style"] == {
+                "display": "block" if year == selected else "none"
+            }
+            assert result[id_string("btn", year)]["style"] == (
+                active_style if year == selected else base_style
+            )
 
 
 def _json_components(node: object) -> list[dict]:
