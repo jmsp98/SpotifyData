@@ -5,6 +5,7 @@ import hashlib
 import http.client
 import io
 import json
+import os
 import sqlite3
 import struct
 import threading
@@ -73,9 +74,21 @@ class ArtworkService:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="artwork")
         try:
             self._opener = urllib.request.build_opener(_NoRedirect())
+            marker = self._directory / "consent-session"
+            try:
+                session = marker.open("x")
+            except FileExistsError:
+                self._revocation_pending = True
+                session = marker.open("r")
+            with session:
+                session.flush()
+                os.fsync(session.fileno())
+            self._sync_directory()
             try:
                 self._consent = (
-                    json.loads((self._directory / "consent.json").read_text()) is True
+                    not self._revocation_pending
+                    and json.loads((self._directory / "consent.json").read_text())
+                    is True
                 )
             except (OSError, ValueError, RecursionError):
                 self._consent = False
@@ -87,9 +100,12 @@ class ArtworkService:
                 self._db.execute(
                     "CREATE TABLE IF NOT EXISTS artwork (key TEXT PRIMARY KEY, expires REAL NOT NULL, data BLOB, media_type TEXT)"
                 )
-                self._db.execute(
-                    "DELETE FROM artwork WHERE expires <= ?", (time.time(),)
-                )
+                if self._revocation_pending:
+                    self._db.execute("DELETE FROM artwork")
+                else:
+                    self._db.execute(
+                        "DELETE FROM artwork WHERE expires <= ?", (time.time(),)
+                    )
                 self._db.commit()
             except BaseException:
                 self._db.close()
@@ -99,16 +115,53 @@ class ArtworkService:
             self._directory_lock.close()
             raise
 
+    def _sync_directory(self) -> None:
+        descriptor = os.open(self._directory, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
     @property
     def consent(self) -> bool:
-        """Whether the user has allowed requests."""
+        """Whether the user has allowed requests.
+
+        Returns False while a failed or interrupted revocation is pending, even if
+        the stored preference still reads True. Call ``set_consent(False)`` to
+        complete recovery. Does not raise.
+
+        :return: True only when consent is stored and no revocation is pending.
+        """
         with self._lock:
             return self._consent
+
+    @property
+    def consent_recovery_required(self) -> bool:
+        """Whether revocation must be retried before consent can be enabled.
+
+        Set after a failed revocation, a failed enable, or an interrupted session.
+        Clears once ``set_consent(False)`` succeeds. Does not raise.
+
+        :return: True when ``set_consent(False)`` must succeed before enabling.
+        """
+        with self._lock:
+            return self._revocation_pending
 
     def set_consent(self, enabled: bool) -> None:
         """Remember consent; disabling invalidates queued and in-flight work.
 
+        Disabling (or a failed enable) fails closed first: consent is treated as off
+        and cached artwork is purged, even if persisting the preference then fails.
+        A failed write leaves ``consent_recovery_required`` True; retry
+        ``set_consent(False)`` to recover. Enabling is refused until recovery
+        succeeds.
+
         :param enabled: Explicit consent to send artist and album names.
+        :raises TypeError: If ``enabled`` is not a bool.
+        :raises RuntimeError: If the service is closed, or enabling is attempted
+            while revocation recovery is pending.
+        :raises sqlite3.Error: If purging cached artwork fails.
+        :raises OSError: If the consent preference cannot be written or synced.
         """
         if not isinstance(enabled, bool):
             raise TypeError("Consent must be a bool")
@@ -131,10 +184,24 @@ class ArtworkService:
                     self._pending.clear()
                 temporary = self._directory / "consent.tmp"
                 try:
-                    temporary.write_text(json.dumps(enabled))
+                    with temporary.open("w") as preference:
+                        preference.write(json.dumps(enabled))
+                        preference.flush()
+                        os.fsync(preference.fileno())
                     temporary.replace(self._directory / "consent.json")
+                    self._sync_directory()
+                except BaseException:
+                    self._consent = False
+                    self._revocation_pending = True
+                    if enabled:
+                        self._generation += 1
+                        self._wake.set()
+                        cancelled = [item[0] for item in self._queue]
+                        self._queue.clear()
+                        self._pending.clear()
+                    raise
                 finally:
-                    if not enabled:
+                    if not enabled or self._revocation_pending:
                         with self._db:
                             self._db.execute("DELETE FROM artwork")
                 self._consent = enabled
@@ -264,13 +331,14 @@ class ArtworkService:
                     break
                 self._wake.clear()
             self._wake.wait(delay)
+        request = urllib.request.Request(
+            url, headers={"User-Agent": "ListeningHistoryArtwork/1.0"}
+        )
+        with self._lock:
+            if not self._allowed(generation):
+                raise InterruptedError()
         try:
-            response = self._opener.open(
-                urllib.request.Request(
-                    url, headers={"User-Agent": "ListeningHistoryArtwork/1.0"}
-                ),
-                timeout=8,
-            )
+            response = self._opener.open(request, timeout=8)
         except urllib.error.HTTPError as error:
             try:
                 if error.code == 429:
@@ -419,19 +487,37 @@ class ArtworkService:
             return None
 
     def close(self) -> None:
-        """Stop accepting work and invalidate outstanding requests without waiting."""
-        with self._lock:
-            if self._closed:
-                return
-            self._closed = True
-            self._generation += 1
-            self._wake.set()
-            cancelled = [item[0] for item in self._queue]
-            self._queue.clear()
-            self._pending.clear()
-            self._executor.shutdown(wait=False)
-            self._db.close()
-            if not self._worker_active:
-                self._directory_lock.close()
-        for future in cancelled:
-            future.cancel()
+        """Stop accepting work and invalidate outstanding requests without waiting.
+
+        Removes the session marker so the next start can detect a clean exit. If
+        the marker is missing or cannot be removed, the error is raised rather than
+        masked; the service is still closed, and if the marker remains the next
+        start requires consent recovery. Repeated calls after a successful close
+        are no-ops.
+
+        :raises OSError: If the session marker cannot be removed or synced
+            (including ``FileNotFoundError`` when it is missing).
+        """
+        cancelled: list[Future[Artwork | None]] = []
+        try:
+            with self._lock:
+                if self._closed:
+                    return
+                self._closed = True
+                self._generation += 1
+                self._wake.set()
+                cancelled = [item[0] for item in self._queue]
+                self._queue.clear()
+                self._pending.clear()
+                self._executor.shutdown(wait=False)
+                try:
+                    self._db.close()
+                    if not self._revocation_pending:
+                        (self._directory / "consent-session").unlink()
+                        self._sync_directory()
+                finally:
+                    if not self._worker_active:
+                        self._directory_lock.close()
+        finally:
+            for future in cancelled:
+                future.cancel()
