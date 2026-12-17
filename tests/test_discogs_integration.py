@@ -159,7 +159,7 @@ def test_failed_refresh_retains_lookup_warns_and_retries(
     assert response.status_code == 200
     genres = response.get_json()["response"]["tab-panel-genres"]["children"]
     assert "Discogs classifications may be incomplete" in json.dumps(genres)
-    assert "All included listening" in json.dumps(genres)
+    assert "Date selection applies only to Genres" in json.dumps(genres)
     _dump("<masters/>")
     recovered = _load_or_run_pipeline(False)
     assert recovered["discogs_warning"] is None

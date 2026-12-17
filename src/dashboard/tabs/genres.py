@@ -1,5 +1,7 @@
 """Rank Discogs classifications against all included listening."""
 
+from datetime import date, datetime, timezone
+
 import pandas as pd
 from dash import Input, Output, dcc, html
 
@@ -129,13 +131,59 @@ class GenresTab:
 
         :return: Genres tab layout
         """
+        years = sorted(
+            self._records.get("year", pd.Series(dtype=int))
+            .dropna()
+            .astype(int)
+            .unique(),
+            reverse=True,
+        )
         return html.Div(
             [
                 html.H2(
                     "Genres",
                     style={"color": WHITE, "marginBottom": "20px", "fontWeight": "700"},
                 ),
-                html.P("All included listening", style={"color": TEXT_SECONDARY}),
+                html.P(
+                    "Date selection applies only to Genres. Dates use the record's end date in UTC, inclusive. "
+                    "Results reflect imported history only; years may be incomplete.",
+                    style={"color": TEXT_SECONDARY},
+                ),
+                html.Label("Listening period", htmlFor="genres-period"),
+                dcc.Dropdown(
+                    id="genres-period",
+                    options=[
+                        {"label": "All time", "value": "all"},
+                        {"label": "Last 12 months", "value": "rolling"},
+                        {"label": "Year", "value": "year"},
+                        {"label": "Custom dates", "value": "custom"},
+                    ],
+                    value="all",
+                    clearable=False,
+                    style={"color": "#111", "maxWidth": "320px"},
+                ),
+                html.Div(
+                    dcc.Dropdown(
+                        id="genres-year",
+                        options=[{"label": str(year), "value": year} for year in years],
+                        value=years[0] if years else None,
+                        clearable=False,
+                        style={"color": "#111", "maxWidth": "320px"},
+                    ),
+                    id="genres-year-control",
+                    style={"display": "none", "marginTop": "12px"},
+                ),
+                html.Div(
+                    dcc.DatePickerRange(
+                        id="genres-dates", display_format="D MMMM YYYY"
+                    ),
+                    id="genres-date-control",
+                    style={"display": "none", "marginTop": "12px"},
+                ),
+                html.P(
+                    "Last 12 months includes today and starts the day after the same UTC date 12 months ago.",
+                    style={"color": TEXT_SECONDARY, "marginTop": "12px"},
+                ),
                 (
                     html.P(self._warning, style={"color": TEXT_SECONDARY})
                     if self._warning
@@ -204,6 +252,72 @@ class GenresTab:
             Output("genres-results", "children"),
             Input("genres-labels", "value"),
             Input("genres-measure", "value"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
         )
-        def update_ranking(labels: str, measure: str) -> html.Div:
-            return _ranking(self._records, labels, measure)
+        def update_ranking(
+            labels: str,
+            measure: str,
+            period: str,
+            year: int | None,
+            start_date: str | None,
+            end_date: str | None,
+        ) -> html.Div:
+            records = self._records
+            if period != "all":
+                try:
+                    if period == "rolling":
+                        end = pd.Timestamp(datetime.now(timezone.utc).date())
+                        start = end - pd.DateOffset(months=12) + pd.Timedelta(days=1)
+                    elif period == "year":
+                        start = pd.Timestamp(year=int(year), month=1, day=1)
+                        end = pd.Timestamp(year=int(year), month=12, day=31)
+                    elif period == "custom":
+                        if not start_date or not end_date:
+                            raise ValueError("Missing date")
+                        start = pd.Timestamp(date.fromisoformat(start_date))
+                        end = pd.Timestamp(date.fromisoformat(end_date))
+                    else:
+                        raise ValueError("Unknown period")
+                    if pd.isna(start) or pd.isna(end) or start > end:
+                        raise ValueError("Invalid range")
+                except (ValueError, TypeError, OverflowError):
+                    return html.Div(
+                        "Choose a valid date range.", style={"color": TEXT_SECONDARY}
+                    )
+                if not records.empty and "timestamp" not in records:
+                    return html.Div(
+                        "Dates are unavailable for this listening history.",
+                        style={"color": TEXT_SECONDARY},
+                    )
+                if not records.empty:
+                    timestamps = pd.to_datetime(
+                        records["timestamp"], utc=True, errors="coerce"
+                    )
+                    dates = timestamps.dt.tz_localize(None).dt.normalize()
+                    records = records.loc[(dates >= start) & (dates <= end)]
+            if records.empty:
+                return html.Div(
+                    "No included listening in this period.",
+                    style={"color": TEXT_SECONDARY},
+                )
+            return _ranking(records, labels, measure)
+
+        @app.callback(
+            Output("genres-year-control", "style"),
+            Output("genres-date-control", "style"),
+            Input("genres-period", "value"),
+        )
+        def show_date_controls(period: str) -> tuple[dict, dict]:
+            return (
+                {
+                    "display": "block" if period == "year" else "none",
+                    "marginTop": "12px",
+                },
+                {
+                    "display": "block" if period == "custom" else "none",
+                    "marginTop": "12px",
+                },
+            )
