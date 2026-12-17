@@ -47,15 +47,20 @@ automatically.
 
 ## How listening is counted
 
-Music records of at least 30 seconds count as plays; shorter records count as
-skips. Listening time includes both, regardless of the export's skip flag.
+Music records from 30 seconds up to and including one hour count as plays;
+shorter records count as skips. Listening time includes both, regardless of the
+export's skip flag. Records longer than one hour are excluded from all listening
+statistics, charts and rankings, without changing their reported durations. The
+home page shows how many were excluded and lets you review their song, artist,
+album, end time and reported duration.
 Missing, negative, malformed and non-finite durations are excluded from both
 counts and listening time, and the Overview reports how many were excluded.
 A duration cannot exceed the time between the Unix epoch (1 January 1970 UTC)
 and the record's timestamp: that would put its start before the epoch. Records
 with an invalid, missing or pre-epoch timestamp, or an impossible duration, are
-also excluded from counts and time. Multi-hour durations within this bound are
-counted as reported. Incorrect but plausible durations can still inflate totals.
+also excluded from counts and time. These unknown durations are not included in
+the longer-than-one-hour review. Incorrect but plausible durations of one hour
+or less can still inflate totals.
 
 ## Troubleshooting
 

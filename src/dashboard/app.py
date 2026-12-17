@@ -7,6 +7,7 @@ is called at init time so Dash can resolve callback IDs upfront (required when
 """
 
 import logging
+from decimal import Decimal
 from typing import Optional
 
 import dash
@@ -32,6 +33,25 @@ from src.dashboard.tabs.albums import AlbumsTab
 from src.dashboard.tabs.lookup import LookupTab
 
 logger = logging.getLogger(__name__)
+
+
+def _format_review_duration(milliseconds: float) -> str:
+    """Format the reported duration without losing fractional seconds.
+
+    :param milliseconds: Validated duration in milliseconds
+    :return: Human-readable duration
+    """
+    hours, remainder = divmod(Decimal(str(milliseconds)), 3600000)
+    minutes, remainder = divmod(remainder, 60000)
+    seconds = format(remainder / 1000, "f")
+    if "." in seconds:
+        seconds = seconds.rstrip("0").rstrip(".")
+    return (
+        f"{hours:,.0f} {'hour' if hours == 1 else 'hours'} "
+        f"{minutes:.0f} {'minute' if minutes == 1 else 'minutes'} "
+        f"{seconds} {'second' if seconds == '1' else 'seconds'}"
+    )
+
 
 # Only this machine can reach the dashboard unless a caller opts out explicitly.
 LOOPBACK_HOST = "127.0.0.1"
@@ -473,6 +493,65 @@ class DashboardApp:
                 )
             )
 
+        excluded = self._data["overlong_records"]
+        review = None
+        if not excluded.empty:
+            fields = {
+                "timestamp": "Ended (UTC)",
+                "trackName": "Song",
+                "artistName": "Artist",
+                "albumName": "Album",
+                "msPlayed": "Duration",
+            }
+            available = [field for field in fields if field in excluded.columns]
+            rows = (
+                excluded[available]
+                .astype(object)
+                .where(excluded[available].notna(), "")
+            )
+            if "timestamp" in rows:
+                rows["timestamp"] = rows["timestamp"].astype(str)
+            rows["msPlayed"] = rows["msPlayed"].map(_format_review_duration)
+            count = len(excluded)
+            review = html.Details(
+                [
+                    html.Summary(
+                        f"{count:,} {'record' if count == 1 else 'records'} longer than one hour "
+                        "excluded from listening statistics. Select to review."
+                    ),
+                    html.Div(
+                        html.Table(
+                            [
+                                html.Thead(
+                                    html.Tr(
+                                        [html.Th(fields[field]) for field in available]
+                                    )
+                                ),
+                                html.Tbody(
+                                    [
+                                        html.Tr([html.Td(str(value)) for value in row])
+                                        for row in rows.itertuples(
+                                            index=False, name=None
+                                        )
+                                    ]
+                                ),
+                            ],
+                            className="table table-dark table-striped",
+                        ),
+                        style={
+                            "overflow": "auto",
+                            "maxHeight": "400px",
+                            "marginTop": "12px",
+                        },
+                    ),
+                ],
+                style={
+                    "color": TEXT_SECONDARY,
+                    "textAlign": "left",
+                    "marginBottom": "24px",
+                },
+            )
+
         return html.Div(
             [
                 # Glow effect
@@ -516,6 +595,7 @@ class DashboardApp:
                                 "maxWidth": "520px",
                             },
                         ),
+                        review,
                         # Nav tiles
                         html.Div(
                             tile_elements,

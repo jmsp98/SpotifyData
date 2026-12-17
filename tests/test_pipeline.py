@@ -177,6 +177,85 @@ def test_summary_counts_plays_but_retains_skip_time_and_records(
     assert list(pipeline_data["skips"]["trackName"]) == ["Brief"]
 
 
+def test_overlong_records_are_separate_from_all_listening(history_dir: Path) -> None:
+    """The one-hour boundary is included; longer valid records are reviewable only."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = [
+        {
+            **template,
+            "ts": "2024-01-01T10:00:00Z",
+            "ms_played": duration,
+            "master_metadata_track_name": name,
+            "master_metadata_album_artist_name": artist,
+            "master_metadata_album_album_name": album,
+            "ip_addr": "192.0.2.1",
+        }
+        for duration, name, artist, album in [
+            (3600000, "Boundary", "Included", "Kept"),
+            (3600001, "Long", "Excluded", "Hidden"),
+            (29999, "Skip", "Included", "Kept"),
+            (None, "Unknown", "Unknown", "Unknown"),
+        ]
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    requested = []
+
+    def enrich(albums: pd.DataFrame) -> pd.DataFrame:
+        requested.extend(zip(albums["albumName"], albums["artistName"]))
+        return albums
+
+    pipeline = RunPipeline(data_dir=history_dir, album_enricher=enrich)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    assert data["valid_plays"]["trackName"].tolist() == ["Boundary"]
+    assert data["skips"]["trackName"].tolist() == ["Skip"]
+    assert set(data["records"]["trackName"]) == {"Boundary", "Skip"}
+    assert "Excluded" not in set(data["expanded_records"]["artistName"])
+    assert ("Hidden", "Excluded") not in requested
+    assert data["plays_per_song"]["trackName"].tolist() == ["Boundary"]
+    assert data["plays_per_artist"]["artistName"].tolist() == ["Included"]
+    assert data["plays_per_album"]["albumName"].tolist() == ["Kept"]
+    assert data["play_summary"].iloc[0]["unknown_durations"] == 1
+    assert data["play_summary"].iloc[0]["total_plays"] == 1
+    assert data["play_summary"].iloc[0]["total_time_minutes"] == 60.5
+    assert data["listeningpattern_daily"]["hours_listened"].sum() == 3629999 / 3600000
+    excluded = data["overlong_records"]
+    assert excluded["trackName"].tolist() == ["Long"]
+    assert excluded["msPlayed"].tolist() == [3600001]
+    assert not {"ip_addr", "ipAddress", "incognitoMode"} & set(excluded.columns)
+
+
+def test_overlong_records_are_returned_in_chronological_order(
+    history_dir: Path,
+) -> None:
+    """Flagged records are reviewed oldest first, whatever the file order."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = [
+        {
+            **template,
+            "ts": ts,
+            "ms_played": 3600001 + index,
+            "master_metadata_track_name": name,
+            "conn_country": "ZZ",
+        }
+        for index, (ts, name) in enumerate(
+            [
+                ("2024-03-01T10:00:00Z", "Newest"),
+                ("2024-01-01T10:00:00Z", "Oldest"),
+                ("2024-02-01T10:00:00Z", "Middle"),
+            ]
+        )
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline()
+    pipeline.run()
+    excluded = pipeline.get_all_data()["overlong_records"]
+    assert excluded["trackName"].tolist() == ["Oldest", "Middle", "Newest"]
+    assert excluded["timestamp"].is_monotonic_increasing
+
+
 def test_duration_boundaries_flags_and_invalid_values(history_dir: Path) -> None:
     """Only trustworthy durations determine plays, skips and listening time."""
     path = history_dir / "Streaming_History_Audio_2024.json"
@@ -220,8 +299,10 @@ def test_duration_boundaries_flags_and_invalid_values(history_dir: Path) -> None
     assert data["play_summary"].iloc[0]["total_time_minutes"] == 2.5
 
 
-def test_long_records_are_plays_and_retain_listening_time(history_dir: Path) -> None:
-    """An hour-plus duration is not repaired using a nearby record's timestamp."""
+def test_long_records_are_not_repaired_using_nearby_timestamps(
+    history_dir: Path,
+) -> None:
+    """An hour-plus duration remains unchanged for review, not counted as listening."""
     path = history_dir / "Streaming_History_Audio_2024.json"
     records = json.loads(path.read_text(encoding="utf-8"))
     records[0].update(ms_played=3600001, ts="2024-01-01T10:00:00Z", conn_country="ZZ")
@@ -230,11 +311,14 @@ def test_long_records_are_plays_and_retain_listening_time(history_dir: Path) -> 
     pipeline = RunPipeline()
     pipeline.run()
     data = pipeline.get_all_data()
-    assert data["valid_plays"]["msPlayed"].tolist() == [3600001]
-    assert data["play_summary"].iloc[0]["total_plays"] == 1
-    assert data["play_summary"].iloc[0]["total_time_minutes"] == 60.5
-    assert data["listeningpattern_daily"]["hours_listened"].sum() == 3630000 / 3600000
-    assert data["listeningpattern_hourly"]["avg_minutes_listened"].sum() == 60.5
+    assert data["overlong_records"]["msPlayed"].tolist() == [3600001]
+    assert data["valid_plays"].empty
+    assert data["play_summary"].iloc[0]["total_plays"] == 0
+    assert data["play_summary"].iloc[0]["total_time_minutes"] == 0.5
+    assert data["listeningpattern_daily"]["hours_listened"].sum() == 29999 / 3600000
+    assert (
+        data["listeningpattern_hourly"]["avg_minutes_listened"].sum() == 29999 / 60000
+    )
 
 
 def test_extremely_long_duration_does_not_expand_per_hour(history_dir: Path) -> None:
@@ -246,16 +330,11 @@ def test_extremely_long_duration_does_not_expand_per_hour(history_dir: Path) -> 
     pipeline = RunPipeline()
     pipeline.run()
     data = pipeline.get_all_data()
-    assert data["valid_plays"]["msPlayed"].tolist() == [10**12]
-    assert data["play_summary"].iloc[0]["total_plays"] == 1
-    assert len(data["listeningpattern_hourly"]) == 24
-    assert (
-        abs(
-            data["listeningpattern_hourly"]["avg_minutes_listened"].sum()
-            - 10**12 / 60000
-        )
-        < 0.001
-    )
+    assert data["overlong_records"]["msPlayed"].tolist() == [10**12]
+    assert data["valid_plays"].empty
+    assert data["play_summary"].iloc[0]["total_plays"] == 0
+    assert data["listeningpattern_hourly"].empty
+    assert data["listeningpattern_daily"].empty
 
 
 def test_unsigned_overflow_durations_are_unknown(history_dir: Path) -> None:
@@ -301,24 +380,25 @@ def test_epoch_bound_and_invalid_timestamps(history_dir: Path) -> None:
     pipeline = RunPipeline()
     pipeline.run()
     data = pipeline.get_all_data()
-    assert set(data["valid_plays"]["trackName"]) == {"At bound"}
+    assert data["valid_plays"].empty
+    assert data["overlong_records"]["trackName"].tolist() == ["At bound"]
     assert set(data["skips"]["trackName"]) == {"Epoch zero", "Fractional bound"}
     assert data["play_summary"].iloc[0]["unknown_durations"] == 5
-    assert data["play_summary"].iloc[0]["total_time_minutes"] == 240
+    assert data["play_summary"].iloc[0]["total_time_minutes"] == 0
 
 
 def test_massive_floats_do_not_overflow_listening_totals(history_dir: Path) -> None:
     """Multiple huge finite numbers are unknown rather than summing to infinity."""
     path = history_dir / "Streaming_History_Audio_2024.json"
     template = json.loads(path.read_text(encoding="utf-8"))[0]
-    records = [{**template, "ms_played": value} for value in [1e308, 1e308, 7200000]]
+    records = [{**template, "ms_played": value} for value in [1e308, 1e308, 3600000]]
     path.write_text(json.dumps(records), encoding="utf-8")
     pipeline = RunPipeline()
     pipeline.run()
     data = pipeline.get_all_data()
     assert data["play_summary"].iloc[0]["unknown_durations"] == 2
-    assert data["play_summary"].iloc[0]["total_time_minutes"] == 120
-    assert data["plays_per_artist"].iloc[0]["time_played_mins"] == 120
+    assert data["play_summary"].iloc[0]["total_time_minutes"] == 60
+    assert data["plays_per_artist"].iloc[0]["time_played_mins"] == 60
 
 
 def test_unrepresentable_integer_duration_is_unknown(history_dir: Path) -> None:
@@ -351,12 +431,43 @@ def test_far_future_timestamp_does_not_overflow_epoch_bound(history_dir: Path) -
     """The epoch calculation supports parsed dates outside nanosecond range."""
     path = history_dir / "Streaming_History_Audio_2024.json"
     records = json.loads(path.read_text(encoding="utf-8"))[:1]
-    records[0].update(ts="2500-01-01T00:00:00Z", ms_played=7200000)
+    records[0].update(ts="2500-01-01T00:00:00Z", ms_played=3600000)
     path.write_text(json.dumps(records), encoding="utf-8")
     pipeline = RunPipeline()
     pipeline.run()
     data = pipeline.get_all_data()
-    assert data["play_summary"].iloc[0]["total_time_minutes"] == 120
+    assert data["play_summary"].iloc[0]["total_time_minutes"] == 60
+
+
+def test_overlong_records_do_not_change_remix_artist_discovery(
+    history_dir: Path,
+) -> None:
+    """An excluded-only artist cannot change the interpretation of a real play."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    records[2].update(master_metadata_track_name="Dance - Mixer Remix")
+    records[3].update(ms_played=3600001)
+    path.write_text(json.dumps(records[2:4]), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    expanded = pipeline.get_all_data()["expanded_records"]
+    assert "Mixer" not in set(expanded["artistName"])
+
+
+def test_overlong_records_do_not_change_canonical_song_names(history_dir: Path) -> None:
+    """Excluded spellings cannot rename the song displayed in rankings."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = [
+        {**template, "ms_played": 60000, "master_metadata_track_name": "SONG"},
+        *[{**template, "ms_played": 3600001, "master_metadata_track_name": "song"}] * 2,
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    assert data["plays_per_song"]["trackName"].tolist() == ["SONG"]
+    assert data["overlong_records"]["trackName"].tolist() == ["song", "song"]
 
 
 def test_artist_and_album_time_includes_skips_without_inflating_rankings(
