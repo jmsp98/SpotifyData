@@ -29,29 +29,54 @@ service.set_consent(False)
 service.close()
 ```
 
-`consent` is a read-only boolean, defaults to false and is persisted across
-restarts. Only pass `True` after explaining that artist and album names will be
-sent to TheAudioDB. While disabled, fetches return a completed future containing
+`consent` is a read-only boolean, defaults to false and is remembered across
+clean restarts. Only pass `True` after explaining that artist and album names will
+be sent to TheAudioDB. While disabled, fetches return a completed future containing
 None. Disabling invalidates pending work, including work queued before a
-subsequent re-enable, and deletes cached entries. `consent` describes the running
-instance; after a failed persistence operation it does not prove what is on disk.
+subsequent re-enable, and deletes cached entries.
 
-`set_consent` raises on persistence or cache-deletion errors. A failed enable
-leaves the running service disabled. A failed disable immediately leaves the
-running service disabled and blocks re-enabling until `set_consent(False)`
-succeeds. It also attempts cache deletion even when writing the preference fails.
-**Do not treat an exception as durable revocation:** the previous enabled
-preference may still be on disk, and the cache may not have been deleted. Fix the
-storage problem and retry disabling on the same instance before closing or
-restarting it. If restarted before a successful retry, consent may be enabled
-again because the new instance can read the previous enabled preference; it may
-then send requests. There is no way to guarantee durable revocation if storage
-refuses writes.
+Before permitting requests, the service creates and synchronises a `consent-session`
+marker and its directory. An existing marker means the previous session did not
+finish safely: startup purges the artwork cache before returning, consent is
+disabled and the read-only `consent_recovery_required` property is true. If that
+purge fails, opening the service raises and leaves the marker for another attempt.
+Call `set_consent(False)` to retry saving revocation and deleting the cache before
+offering a fresh opt-in. The marker remains while the
+service is active, and a clean `close()` removes it only if no consent operation
+is awaiting recovery. An abrupt exit or even an initialisation error after marker
+creation can therefore require recovery, including when no revocation was attempted.
+The marker and consent files must not be deleted, replaced or modified externally.
+
+`set_consent` raises on persistence or cache-deletion errors. Any failed consent
+change leaves the running service disabled and requires a successful
+`set_consent(False)` before enabling again. Disabling, and a failed attempt to
+enable consent, attempt cache deletion even when writing the preference fails.
+If both persistence and deletion fail, the deletion error is raised with the
+persistence error as its context. **An exception is not successful revocation or
+proof of cache deletion.** The marker normally prevents a restart from silently
+using an older enabled preference; communicate the error, fix storage and retry.
+Opening the service fails if it cannot establish the marker. `close()` can also
+raise on storage errors; callers must report them, not claim a clean close.
+
+The preference is written to a temporary file, synchronised, atomically replaced,
+and the directory synchronised; the marker is synchronised before requests are
+allowed. These steps depend on the operating system, filesystem and hardware
+honouring their durability and locking guarantees. Power loss, filesystem damage,
+external changes, backups or storage that misreports synchronisation can defeat
+them. If all writes are denied before any marker exists, no software-only scheme
+can durably record a new revocation. A caller that cannot open the service or save
+revocation must visibly report failure and must not proceed with artwork requests.
+If the service cannot be opened to record revocation and storage is later restored,
+the old preference can still be enabled on a later start. The user must be told to
+retry revocation; no persistent warning is possible if all writes are denied.
+On macOS, ordinary `fsync` is not a guarantee that a device's volatile cache has
+reached stable media.
 
 No locks are held during network I/O; neither disabling nor closing waits for a
-connection. Each request is authorised under a lock immediately before the
-network call, but revocation can occur in the gap between that check and the
-call. Such an already-authorised request may start or complete after revocation
+connection. Each request reserves its pacing slot under a lock and rechecks
+authorisation after preparing the request, just before the network call. Revocation
+can still occur in the gap between that check and the call. Such an
+already-authorised request may start or complete after revocation
 and cannot be recalled. No further request is authorised for the old generation,
 and its response cannot populate the cache. Network calls use an eight-second
 socket timeout, not a guaranteed total deadline.

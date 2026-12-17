@@ -341,7 +341,9 @@ def test_failed_revocation_stays_disabled_until_successful_retry(tmp_path, monke
     reopened.close()
 
 
-def test_failed_revocation_may_restore_consent_after_restart(tmp_path, monkeypatch):
+def test_failed_revocation_does_not_restore_consent_after_restart(
+    tmp_path, monkeypatch
+):
     service = ArtworkService(tmp_path)
     service.set_consent(True)
     with monkeypatch.context() as patch:
@@ -356,12 +358,353 @@ def test_failed_revocation_may_restore_consent_after_restart(tmp_path, monkeypat
     service.close()
 
     reopened = ArtworkService(tmp_path)
-    assert reopened.consent
+    assert not reopened.consent
+    assert reopened.consent_recovery_required
+    assert reopened.fetch_artist("Example").result(timeout=2) is None
+    with pytest.raises(RuntimeError, match="revocation"):
+        reopened.set_consent(True)
     reopened.set_consent(False)
+    assert not reopened.consent_recovery_required
     reopened.close()
     reopened = ArtworkService(tmp_path)
     assert not reopened.consent
     reopened.close()
+
+
+def test_abrupt_exit_requires_recovery_before_reenable(tmp_path, monkeypatch):
+    script = (
+        "import os, sys; from pathlib import Path; "
+        "from src.artwork import ArtworkService; "
+        "service = ArtworkService(Path(sys.argv[1])); "
+        "service.set_consent(True); "
+        "service._db.execute('INSERT INTO artwork VALUES (?, ?, ?, ?)', "
+        "('synthetic', 9999999999, b'image', 'image/png')); "
+        "service._db.commit(); os._exit(0)"
+    )
+    subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path)],
+        cwd=Path(__file__).resolve().parents[1],
+        check=True,
+        timeout=10,
+    )
+    monkeypatch.setattr(
+        "urllib.request.OpenerDirector.open",
+        lambda *args, **kwargs: pytest.fail("Network used before recovery"),
+    )
+    service = ArtworkService(tmp_path)
+    assert not service.consent
+    assert service.consent_recovery_required
+    with sqlite3.connect(tmp_path / "artwork.sqlite3") as connection:
+        assert connection.execute("SELECT COUNT(*) FROM artwork").fetchone()[0] == 0
+    assert service.fetch_artist("Example").result(timeout=2) is None
+    with pytest.raises(RuntimeError, match="revocation"):
+        service.set_consent(True)
+    service.set_consent(False)
+    service.set_consent(True)
+    service.close()
+    reopened = ArtworkService(tmp_path)
+    assert reopened.consent
+    reopened.close()
+
+
+@pytest.mark.parametrize("failure", ["delete", "commit"])
+def test_interrupted_session_purge_failure_prevents_opening(
+    tmp_path, monkeypatch, failure
+):
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    with sqlite3.connect(tmp_path / "artwork.sqlite3") as connection:
+        connection.execute(
+            "INSERT INTO artwork VALUES (?, ?, ?, ?)",
+            ("synthetic", 9999999999, b"image", "image/png"),
+        )
+    service.close()
+    (tmp_path / "consent-session").touch()
+    connect = sqlite3.connect
+
+    class FaultyConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if failure == "delete" and sql == "DELETE FROM artwork":
+                raise sqlite3.OperationalError("purge failed")
+            return super().execute(sql, *args)
+
+        def commit(self):
+            if failure == "commit":
+                raise sqlite3.OperationalError("purge failed")
+            return super().commit()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "src.artwork.sqlite3.connect",
+            lambda *args, **kwargs: connect(*args, **kwargs, factory=FaultyConnection),
+        )
+        with pytest.raises(sqlite3.OperationalError, match="purge failed"):
+            ArtworkService(tmp_path)
+    assert (tmp_path / "consent-session").exists()
+    with connect(tmp_path / "artwork.sqlite3") as connection:
+        assert connection.execute("SELECT COUNT(*) FROM artwork").fetchone()[0] == 1
+    reopened = ArtworkService(tmp_path)
+    assert not reopened.consent
+    assert reopened.consent_recovery_required
+    with connect(tmp_path / "artwork.sqlite3") as connection:
+        assert connection.execute("SELECT COUNT(*) FROM artwork").fetchone()[0] == 0
+    reopened.set_consent(False)
+    reopened.close()
+
+
+def test_recovery_purge_holds_directory_lock(tmp_path, monkeypatch):
+    service = ArtworkService(tmp_path)
+    service.close()
+    (tmp_path / "consent-session").touch()
+    connect = sqlite3.connect
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql == "DELETE FROM artwork":
+                started.set()
+                assert release.wait(5)
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(
+        "src.artwork.sqlite3.connect",
+        lambda *args, **kwargs: connect(*args, **kwargs, factory=BlockingConnection),
+    )
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        opening = executor.submit(ArtworkService, tmp_path)
+        try:
+            assert started.wait(2)
+            with pytest.raises(RuntimeError, match="already in use"):
+                ArtworkService(tmp_path)
+        finally:
+            release.set()
+        reopened = opening.result(timeout=2)
+    assert reopened.consent_recovery_required
+    reopened.set_consent(False)
+    reopened.close()
+
+
+def test_session_marker_write_failure_prevents_opening_service(tmp_path, monkeypatch):
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    service.close()
+    original_open = Path.open
+
+    def fail_marker(path, *args, **kwargs):
+        if path.name == "consent-session":
+            raise PermissionError("read-only directory")
+        return original_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", fail_marker)
+        with pytest.raises(PermissionError, match="read-only directory"):
+            ArtworkService(tmp_path)
+    reopened = ArtworkService(tmp_path)
+    assert reopened.consent
+    reopened.close()
+
+
+def test_failed_cache_purge_requires_recovery_after_restart(tmp_path, monkeypatch):
+    connect = sqlite3.connect
+    state = {"fail": False}
+
+    class FaultyConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if state["fail"] and sql == "DELETE FROM artwork":
+                raise sqlite3.OperationalError("purge failed")
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(
+        "src.artwork.sqlite3.connect",
+        lambda *args, **kwargs: connect(*args, **kwargs, factory=FaultyConnection),
+    )
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    state["fail"] = True
+    with pytest.raises(sqlite3.OperationalError, match="purge failed"):
+        service.set_consent(False)
+    service.close()
+    state["fail"] = False
+    reopened = ArtworkService(tmp_path)
+    assert not reopened.consent
+    assert reopened.consent_recovery_required
+    with pytest.raises(RuntimeError, match="revocation"):
+        reopened.set_consent(True)
+    reopened.set_consent(False)
+    reopened.close()
+
+
+@pytest.mark.parametrize("failure", ["delete", "commit"])
+@pytest.mark.parametrize("change", ["disable", "failed_enable"])
+def test_consent_change_purge_error_stays_fail_closed(
+    tmp_path, monkeypatch, failure, change
+):
+    connect = sqlite3.connect
+    state = {"fail": False, "purging": False}
+
+    class FaultyConnection(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if state["fail"] and sql == "DELETE FROM artwork":
+                state["purging"] = True
+                if failure == "delete":
+                    raise sqlite3.OperationalError("purge failed")
+            return super().execute(sql, *args)
+
+        def __exit__(self, *args):
+            if state["purging"] and failure == "commit":
+                state["purging"] = False
+                super().__exit__(
+                    sqlite3.OperationalError, sqlite3.OperationalError(), None
+                )
+                raise sqlite3.OperationalError("purge failed")
+            state["purging"] = False
+            return super().__exit__(*args)
+
+    monkeypatch.setattr(
+        "src.artwork.sqlite3.connect",
+        lambda *args, **kwargs: connect(*args, **kwargs, factory=FaultyConnection),
+    )
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    with connect(tmp_path / "artwork.sqlite3") as connection:
+        connection.execute(
+            "INSERT INTO artwork VALUES (?, ?, ?, ?)",
+            ("synthetic", 9999999999, b"image", "image/png"),
+        )
+    state["fail"] = True
+    with monkeypatch.context() as patch:
+        if change == "failed_enable":
+            patch.setattr(
+                Path, "replace", lambda *args: (_ for _ in ()).throw(OSError("failed"))
+            )
+        with pytest.raises(sqlite3.OperationalError, match="purge failed") as error:
+            service.set_consent(change == "failed_enable")
+        if change == "failed_enable":
+            assert isinstance(error.value.__context__, OSError)
+    assert not service.consent
+    assert service.consent_recovery_required
+    assert service.fetch_artist("Example").result(timeout=2) is None
+    with pytest.raises(RuntimeError, match="revocation"):
+        service.set_consent(True)
+    service.close()
+    state["fail"] = False
+    reopened = ArtworkService(tmp_path)
+    assert not reopened.consent
+    assert reopened.consent_recovery_required
+    with connect(tmp_path / "artwork.sqlite3") as connection:
+        assert connection.execute("SELECT COUNT(*) FROM artwork").fetchone()[0] == 0
+    reopened.set_consent(False)
+    reopened.close()
+
+
+def test_failed_enable_purges_cached_artwork(tmp_path, monkeypatch):
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    with sqlite3.connect(tmp_path / "artwork.sqlite3") as connection:
+        connection.execute(
+            "INSERT INTO artwork VALUES (?, ?, ?, ?)",
+            ("synthetic", 9999999999, b"image", "image/png"),
+        )
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            Path, "replace", lambda *args: (_ for _ in ()).throw(OSError("failed"))
+        )
+        with pytest.raises(OSError, match="failed"):
+            service.set_consent(True)
+    with sqlite3.connect(tmp_path / "artwork.sqlite3") as connection:
+        assert connection.execute("SELECT COUNT(*) FROM artwork").fetchone()[0] == 0
+    assert service.consent_recovery_required
+    service.set_consent(False)
+    service.close()
+
+
+@pytest.mark.parametrize("sync_failure", ["file", "directory"])
+def test_failed_revocation_sync_requires_recovery_after_restart(
+    tmp_path, monkeypatch, sync_failure
+):
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+
+    with monkeypatch.context() as patch:
+        if sync_failure == "file":
+            patch.setattr(
+                "src.artwork.os.fsync",
+                lambda descriptor: (_ for _ in ()).throw(OSError("sync failed")),
+            )
+        else:
+            patch.setattr(
+                ArtworkService,
+                "_sync_directory",
+                lambda self: (_ for _ in ()).throw(OSError("sync failed")),
+            )
+        with pytest.raises(OSError, match="sync failed"):
+            service.set_consent(False)
+        assert not service.consent
+        assert service.consent_recovery_required
+    service.close()
+    reopened = ArtworkService(tmp_path)
+    assert not reopened.consent
+    assert reopened.consent_recovery_required
+    reopened.set_consent(False)
+    reopened.close()
+
+
+def test_close_failure_is_visible_and_leaves_recovery_required(tmp_path, monkeypatch):
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    unlink = Path.unlink
+
+    def fail_unlink(path, *args, **kwargs):
+        if path.name == "consent-session":
+            raise PermissionError("read-only directory")
+        return unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", fail_unlink)
+        with pytest.raises(PermissionError, match="read-only directory"):
+            service.close()
+    reopened = ArtworkService(tmp_path)
+    assert not reopened.consent
+    assert reopened.consent_recovery_required
+    reopened.set_consent(False)
+    reopened.close()
+
+
+def test_failed_repeated_enable_invalidates_queued_and_running_work(
+    tmp_path, monkeypatch
+):
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def open_url(self, request, timeout):
+        calls.append(request.full_url)
+        started.set()
+        assert release.wait(5)
+        return Response(b'{"artists": null}', "application/json")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    first = service.fetch_artist("First")
+    assert started.wait(2)
+    queued = service.fetch_artist("Queued")
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                Path, "replace", lambda *args: (_ for _ in ()).throw(OSError("failed"))
+            )
+            with pytest.raises(OSError):
+                service.set_consent(True)
+        assert queued.cancelled()
+        service.set_consent(False)
+        service.set_consent(True)
+    finally:
+        release.set()
+        assert first.result(timeout=2) is None
+        service.close()
+    assert len(calls) == 1
 
 
 def test_artist_artwork_is_downloaded_and_reused_after_restart(tmp_path, monkeypatch):
@@ -528,6 +871,35 @@ def test_disabling_consent_stops_queued_and_second_stage_requests(
         second.result(timeout=2)
     assert len(calls) == 1
     service.close()
+
+
+def test_revocation_before_open_rechecks_authorisation(tmp_path, monkeypatch):
+    prepared = threading.Event()
+    release = threading.Event()
+    request_type = urllib.request.Request
+    calls = []
+
+    def prepare_request(*args, **kwargs):
+        request = request_type(*args, **kwargs)
+        prepared.set()
+        assert release.wait(5)
+        return request
+
+    monkeypatch.setattr("urllib.request.Request", prepare_request)
+    monkeypatch.setattr(
+        "urllib.request.OpenerDirector.open", lambda *args, **kwargs: calls.append(args)
+    )
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    future = service.fetch_artist("Example")
+    assert prepared.wait(2)
+    try:
+        service.set_consent(False)
+    finally:
+        release.set()
+        assert future.result(timeout=2) is None
+        service.close()
+    assert calls == []
 
 
 def test_failed_enable_does_not_allow_requests(tmp_path, monkeypatch):
