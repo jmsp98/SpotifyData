@@ -1,8 +1,10 @@
 """Exercise dashboard output without a browser or external services."""
 
+import base64
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 from dash import html
 from dash.development.base_component import Component
@@ -11,9 +13,9 @@ from plotly.utils import PlotlyJSONEncoder
 from src.dashboard.app import DashboardApp
 from src.dashboard.tabs.albums import AlbumsTab
 from src.dashboard.tabs.artists import ArtistsTab
+from src.dashboard.tabs.lookup import LookupTab
 from src.dashboard.tabs.music_in_full import YourMusicInFullTab
 from src.dashboard.tabs.overview import OverviewTab
-from src.dashboard.tabs.lookup import LookupTab
 from src.dashboard.tabs.songs import SongsTab
 from src.dashboard.theme import ACCENT, BLACK, CARD_BG, CARD_BORDER, TEXT_SECONDARY
 from src.pipeline.runner import RunPipeline
@@ -980,3 +982,83 @@ def test_average_comparison_counts_zero_play_years_for_unique_items(
     for title in ["Unique Artists", "Unique Songs", "Unique Albums"]:
         card = next(card for card in rendered if title in card)
         assert "+100% vs avg" in card
+
+
+def test_year_monthly_figure_keeps_skip_time_and_comparison(
+    pipeline_data: dict,
+) -> None:
+    response = _year_comparison_response(pipeline_data, 2024, 2023)
+    figures = [
+        c["props"]["figure"] for c in _json_components(response) if c["type"] == "Graph"
+    ]
+    monthly = next(
+        figure
+        for figure in figures
+        if [trace.get("name") for trace in figure["data"]] == ["2024", "2023"]
+        and figure["layout"].get("yaxis", {}).get("title", {}).get("text") == "Days"
+    )
+    assert monthly["data"][0]["x"][0] == "January"
+
+    def values(trace: dict) -> list:
+        y = trace["y"]
+        if isinstance(y, dict):
+            return np.frombuffer(
+                base64.b64decode(y["bdata"]), dtype=y["dtype"]
+            ).tolist()
+        return y
+
+    assert values(monthly["data"][0])[0] == pytest.approx(60000 / 86400000)
+    assert values(monthly["data"][1])[11] == pytest.approx(59999 / 86400000)
+
+
+def test_lookup_figure_keeps_artist_comparison(pipeline_data: dict) -> None:
+    client = DashboardApp(pipeline_data).server.test_client()
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": "lookup-content.children",
+            "outputs": {"id": "lookup-content", "property": "children"},
+            "inputs": [
+                {"id": "lookup-type", "property": "value", "value": "artist"},
+                {"id": "lookup-search", "property": "value", "value": "Mixer"},
+                {"id": "lookup-compare", "property": "value", "value": "Artist B"},
+            ],
+            "state": [],
+            "changedPropIds": ["lookup-search.value"],
+        },
+    )
+    assert response.status_code == 200
+    figures = [
+        c["props"]["figure"]
+        for c in _json_components(response.get_json())
+        if c["type"] == "Graph"
+    ]
+    monthly = figures[0]
+    assert [trace["name"] for trace in monthly["data"]] == ["Mixer", "Artist B"]
+    assert list(monthly["data"][0]["x"]) == ["2024-01", "2024-07"]
+    assert list(monthly["data"][1]["x"]) == ["2024-01"]
+
+
+def test_year_discovery_buttons_keep_legacy_ranking(history_dir: Path) -> None:
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[2]
+    records = [
+        {
+            **template,
+            "master_metadata_album_artist_name": artist,
+            "master_metadata_track_name": "Song",
+        }
+        for artist, count in (("Artist A", 6), ("Artist B", 8), ("Artist C", 5))
+        for _ in range(count)
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    response = _year_comparison_response(pipeline.get_all_data(), 2024, 2023)
+    buttons = [
+        c["props"]["children"]
+        for c in _json_components(response)
+        if isinstance(c["props"].get("id"), dict)
+        and c["props"]["id"].get("type") == "music-in-full-discovery-btn"
+    ]
+    assert buttons == ["Artist B", "Artist A"]
