@@ -61,6 +61,7 @@ class RunPipeline:
         self._enrichment_columns: list[str] = []
         self._all_plays: pd.DataFrame | None = None
         self._valid_plays: pd.DataFrame | None = None
+        self._overlong_records: pd.DataFrame | None = None
 
     def load(self) -> pd.DataFrame:
         """Load streaming history data.
@@ -76,6 +77,7 @@ class RunPipeline:
 
         self._all_plays = preprocessor.all_plays
         self._valid_plays = preprocessor.valid_plays
+        self._overlong_records = preprocessor.overlong_records
         self._enrichment_columns = []
 
         if self._album_enricher is not None and "albumName" in self._all_plays:
@@ -174,6 +176,9 @@ class RunPipeline:
 
         Used for cache serialisation and dashboard data loading.
 
+        ``overlong_records`` retains the reported duration and identifying fields
+        for review, separately from all analytical datasets.
+
         :return: Dictionary of pipeline outputs keyed by name
         """
         records = self._all_plays.loc[
@@ -185,6 +190,12 @@ class RunPipeline:
         expanded = self._aggregator.expanded_records_df
         return {
             "valid_plays": self._valid_plays,
+            "overlong_records": self._overlong_records.loc[
+                :,
+                self._overlong_records.columns.intersection(
+                    _RECORD_COLUMNS, sort=False
+                ),
+            ].copy(),
             "records": records,
             "expanded_records": expanded.loc[
                 :,

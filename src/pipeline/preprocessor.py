@@ -2,7 +2,7 @@
 import logging
 import numpy as np
 import pandas as pd
-from src.pipeline.constants import MIN_PLAY_MS
+from src.pipeline.constants import MIN_PLAY_MS, MAX_PLAY_MS
 from src.pipeline.column_map import COLUMN_MAP, EXCLUDED_RAW_COLUMNS
 from src.pipeline.text_utils import (
     normalise_remix_delimiters,
@@ -24,6 +24,7 @@ class DataPreprocessor:
     Attributes after calling process():
       - _all_plays: DataFrame with all plays after preprocessing
       - _valid_plays: DataFrame filtered by MIN_PLAY_MS
+      - _overlong_records: Validated records longer than one hour, for review
       - _normalisation_changes: List of track names that were normalised
     """
 
@@ -31,6 +32,7 @@ class DataPreprocessor:
         """Initialise preprocessor."""
         self._all_plays = None
         self._valid_plays = None
+        self._overlong_records = None
         self._normalisation_changes = None
 
     def process(self, df: pd.DataFrame) -> "DataPreprocessor":
@@ -41,12 +43,19 @@ class DataPreprocessor:
         """
         df = self._normalise_columns(df)
         df = self._parse_timestamps(df)
+        df = self._validate_durations(df)
+        overlong = df["msPlayed"] > MAX_PLAY_MS
+        self._overlong_records = (
+            self._normalise_timezone(df.loc[overlong].copy())
+            .sort_values("timestamp", kind="stable")
+            .reset_index(drop=True)
+        )
+        df = df.loc[~overlong].copy()
         df = self._normalise_track_names(df)
         df = self._add_featured_artist(df)
         df = self._add_remix_artist(df)
 
-        df = self._validate_durations(df)
-
+        df = df.sort_values("timestamp").reset_index(drop=True)
         df = self._normalise_timezone(df)
         df = self._add_date_columns(df)
         df_filtered = self._filter_by_minimum_duration(df)
@@ -193,7 +202,7 @@ class DataPreprocessor:
         unknown_count = df["msPlayed"].isna().sum()
         if unknown_count:
             logger.warning("Excluded %d records with unknown duration", unknown_count)
-        return df.sort_values("timestamp").reset_index(drop=True)
+        return df
 
     def _normalise_timezone(self, df: pd.DataFrame) -> pd.DataFrame:
         """Convert timestamps to UTC and remove timezone info for grouping.
@@ -233,6 +242,11 @@ class DataPreprocessor:
     def valid_plays(self) -> pd.DataFrame | None:
         """Preprocessed plays that pass minimum-duration filtering."""
         return self._valid_plays
+
+    @property
+    def overlong_records(self) -> pd.DataFrame | None:
+        """Validated records longer than one hour, excluded from analysis."""
+        return self._overlong_records
 
     @property
     def normalisation_changes(self) -> list[str] | None:

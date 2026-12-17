@@ -11,7 +11,7 @@ One row of the streaming history: a single music stream, of any length.
 _Avoid_: Entry, stream
 
 **Play**:
-A record of 30 seconds or more. Only plays count towards play counts and rankings.
+An included record of at least 30 seconds. Only plays count towards play counts and rankings.
 _Avoid_: Listen, valid play
 
 **Skip**:
@@ -19,12 +19,15 @@ A record of less than 30 seconds. It counts towards listening time and skip stat
 _Avoid_: Short play
 
 **Listening time**:
-The total milliseconds played across all records, including skips.
+The total milliseconds played across included records, including skips.
 _Avoid_: Hours played, play time
 
 **Session**:
-A run of records where each starts within 30 minutes of the previous one ending.
+A run of included records where each starts within 30 minutes of the previous one ending.
 _Avoid_: Sitting
+
+**Overlong record**:
+A record with a validated duration strictly greater than one hour. It is retained for review but excluded from listening statistics, charts, sessions and rankings. A record of exactly one hour is included. Unknown durations are handled separately.
 
 **Excluded content**:
 Podcast, audiobook and video history, which the dashboard does not read.
@@ -58,5 +61,5 @@ _Avoid_: Match rate, hit rate
 ### Discovery
 
 **Discovery**:
-The first time an artist appears in the imported history. It says nothing about earlier listening that is not in the export.
+The first time an artist appears in included imported history. It says nothing about earlier listening that is not in the export.
 _Avoid_: New artist, first listen

@@ -13,6 +13,7 @@ from src.dashboard.tabs.albums import AlbumsTab
 from src.dashboard.tabs.artists import ArtistsTab
 from src.dashboard.tabs.music_in_full import YourMusicInFullTab
 from src.dashboard.tabs.overview import OverviewTab
+from src.dashboard.tabs.lookup import LookupTab
 from src.dashboard.tabs.songs import SongsTab
 from src.pipeline.runner import RunPipeline
 
@@ -328,6 +329,87 @@ def test_dashboard_serves_home_layout(pipeline_data: dict) -> None:
     assert response.status_code == 200
     assert b"Listening History Dashboard" in response.data
     assert b"tab-panel-overview" in response.data
+
+
+def test_only_overlong_history_is_reviewable_and_tabs_open(history_dir: Path) -> None:
+    """The home notice identifies excluded records and every tab handles no listening."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))[:1]
+    records[0].update(ms_played=3600001, ip_addr="192.0.2.1")
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    client = DashboardApp(data).server.test_client()
+    response = client.get("/_dash-layout")
+    assert response.status_code == 200
+    assert b"1 record" in response.data
+    assert b"longer than one hour" in response.data
+    assert b"Brief" in response.data
+    assert b"Artist A" in response.data
+    assert b"Shared" in response.data
+    assert b"2023-12-31 23:30:00" in response.data
+    assert b"Ended (UTC)" in response.data
+    assert b"1 hour 0 minutes 0.001 seconds" in response.data
+    assert b"3600001" not in response.data
+    assert b"192.0.2.1" not in response.data
+    for tab in (
+        OverviewTab,
+        YourMusicInFullTab,
+        ArtistsTab,
+        SongsTab,
+        AlbumsTab,
+        LookupTab,
+    ):
+        json.dumps(tab(data).get_layout(), cls=PlotlyJSONEncoder)
+
+
+def test_overlong_review_shows_readable_durations_for_every_record(
+    history_dir: Path,
+) -> None:
+    """All excluded records remain reviewable, including fractional seconds."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = [
+        {**template, "ms_played": 7384500, "master_metadata_track_name": f"Song {i}"}
+        for i in range(12)
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    response = (
+        DashboardApp(pipeline.get_all_data()).server.test_client().get("/_dash-layout")
+    )
+    assert response.status_code == 200
+    components = _json_components(response.get_json())
+    assert any(c["type"] == "Table" for c in components)
+    assert not any(c["type"] == "DataTable" for c in components)
+    assert b"2 hours 3 minutes 4.5 seconds" in response.data
+    assert b"Song 11" in response.data
+
+
+def test_excluded_only_year_is_not_shown_in_charts(history_dir: Path) -> None:
+    """An excluded-only year does not appear in chart ranges or year selection."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    records = [
+        records[2],
+        {**records[3], "ts": "2030-01-01T10:00:00Z", "ms_played": 3600001},
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    years = [
+        option["value"]
+        for component in _components(YourMusicInFullTab(data).get_layout())
+        if getattr(component, "id", None) == "music-in-full-year"
+        for option in component.options
+    ]
+    assert years == [2024]
+    assert len(data["listeningpattern_daily"]) == 1
+    assert set(data["listeningpattern_hourly"]["month"]) == {"2024-01"}
+    assert "Mixer" not in set(data["plays_per_artist"]["artistName"])
 
 
 def test_year_song_table_includes_skip_time(history_dir: Path) -> None:
