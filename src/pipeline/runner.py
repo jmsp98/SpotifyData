@@ -184,7 +184,8 @@ class RunPipeline:
         records = self._all_plays.loc[
             self._all_plays["msPlayed"].notna(),
             self._all_plays.columns.intersection(
-                _RECORD_COLUMNS + self._enrichment_columns, sort=False
+                _RECORD_COLUMNS + ["spotifyTrackURI"] + self._enrichment_columns,
+                sort=False,
             ),
         ].copy()
         expanded = self._aggregator.expanded_records_df
