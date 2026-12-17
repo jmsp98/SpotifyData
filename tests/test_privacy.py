@@ -171,11 +171,16 @@ def test_launcher_rebuilds_over_legacy_cache_with_ip(history_dir: Path) -> None:
 
 
 def test_launcher_main_binds_loopback_and_skips_browser(
-    history_dir: Path, monkeypatch: pytest.MonkeyPatch
+    history_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """main() runs end to end offline, binding loopback and opening no browser."""
     _write_history_with_ip(history_dir)
     run_dashboard = _load_run_dashboard()
+    from src.artwork import ArtworkService
+
+    monkeypatch.setattr(
+        run_dashboard, "ArtworkService", lambda: ArtworkService(tmp_path / "artwork")
+    )
     calls: list[dict] = []
     opened: list[int] = []
     # Observe what Dash itself receives, so the loopback default is what's tested.
@@ -198,6 +203,33 @@ def test_launcher_main_binds_loopback_and_skips_browser(
             compute_raw_data_hash(history_dir)
         ).fingerprint,
     )
+
+
+def test_launcher_closes_artwork_when_dashboard_initialisation_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from src.artwork import ArtworkService
+
+    run_dashboard = _load_run_dashboard()
+    directory = tmp_path / "artwork"
+    monkeypatch.setattr(
+        run_dashboard, "ArtworkService", lambda: ArtworkService(directory)
+    )
+    monkeypatch.setattr(run_dashboard, "_load_or_run_pipeline", lambda **kwargs: {})
+    monkeypatch.setattr(
+        sys, "argv", ["run_dashboard.py", "--port", "8050", "--no-browser"]
+    )
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("dashboard construction failed")
+
+    monkeypatch.setattr(run_dashboard, "DashboardApp", fail)
+    with pytest.raises(RuntimeError, match="dashboard construction failed"):
+        run_dashboard.main()
+    assert not (directory / "consent-session").exists()
+    reopened = ArtworkService(directory)
+    assert not reopened.consent_recovery_required
+    reopened.close()
 
 
 def test_launch_command_is_executable_and_syntactically_valid() -> None:
@@ -246,6 +278,67 @@ def test_dashboard_host_can_be_overridden_explicitly(
     dashboard = DashboardApp(pipeline_data)
     monkeypatch.setattr(dashboard._app, "run", lambda **kwargs: calls.append(kwargs))
 
-    dashboard.run(port=8051, host="0.0.0.0")
+    dashboard.run(port=8051, host="192.0.2.4")
 
-    assert calls[0]["host"] == "0.0.0.0"
+    assert calls[0]["host"] == "192.0.2.4"
+
+
+def test_debug_mode_does_not_start_a_second_artwork_process(
+    pipeline_data: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = []
+    dashboard = DashboardApp(pipeline_data)
+    monkeypatch.setattr(dashboard._app, "run", lambda **kwargs: calls.append(kwargs))
+    dashboard.run(debug=True)
+    assert calls[0]["use_reloader"] is False
+
+
+@pytest.mark.parametrize("port", ["0", "-1", "65536", "abc", "1.5"])
+def test_launcher_rejects_invalid_explicit_port_before_work(
+    monkeypatch: pytest.MonkeyPatch, port: str
+) -> None:
+    """Invalid --port values fail in argparse before the pipeline or timer run."""
+    run_dashboard = _load_run_dashboard()
+
+    def must_not_run(**kwargs):
+        pytest.fail("pipeline must not run for an invalid port")
+
+    monkeypatch.setattr(run_dashboard, "_load_or_run_pipeline", must_not_run)
+    monkeypatch.setattr(run_dashboard, "_find_open_port", must_not_run)
+    monkeypatch.setattr(run_dashboard, "Timer", must_not_run)
+    monkeypatch.setattr(sys, "argv", ["run_dashboard.py", "--port", port])
+
+    with pytest.raises(SystemExit) as excinfo:
+        run_dashboard.main()
+    assert excinfo.value.code == 2
+
+
+@pytest.mark.parametrize("port", [1, 8050, 65535])
+def test_launcher_accepts_boundary_explicit_ports(port: int) -> None:
+    run_dashboard = _load_run_dashboard()
+    args = run_dashboard._port_number(str(port))
+    assert args == port
+
+
+def test_launcher_omitted_port_still_auto_detects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run_dashboard = _load_run_dashboard()
+    monkeypatch.setattr(sys, "argv", ["run_dashboard.py", "--no-browser"])
+    assert run_dashboard.parse_args().port is None
+    monkeypatch.setattr(run_dashboard, "_find_open_port", lambda: 8077)
+    monkeypatch.setattr(run_dashboard, "_load_or_run_pipeline", lambda **kwargs: {})
+    monkeypatch.setattr(run_dashboard, "ArtworkService", lambda: None)
+    monkeypatch.setattr(run_dashboard, "DashboardApp", lambda *a, **k: _StubApp())
+    run_dashboard.main()
+    assert _StubApp.calls == [{"port": 8077, "debug": False}]
+
+
+class _StubApp:
+    calls: list[dict] = []
+
+    def __init__(self) -> None:
+        pass
+
+    def run(self, **kwargs) -> None:
+        _StubApp.calls.append(kwargs)
