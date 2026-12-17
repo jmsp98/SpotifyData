@@ -30,6 +30,7 @@ from src.dashboard.tabs.music_in_full import YourMusicInFullTab
 from src.dashboard.tabs.artists import ArtistsTab
 from src.dashboard.tabs.songs import SongsTab
 from src.dashboard.tabs.albums import AlbumsTab
+from src.dashboard.tabs.genres import GenresTab
 from src.dashboard.tabs.lookup import LookupTab
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,7 @@ NAV_ITEMS = [
     {"id": "artists", "label": "Artists", "icon": "bi bi-person-fill"},
     {"id": "songs", "label": "Songs", "icon": "bi bi-music-note-beamed"},
     {"id": "albums", "label": "Albums", "icon": "bi bi-disc-fill"},
+    {"id": "genres", "label": "Genres", "icon": "bi bi-collection-fill"},
     {"id": "lookup", "label": "Lookup", "icon": "bi bi-search"},
 ]
 
@@ -101,6 +103,7 @@ class DashboardApp:
             "artists": ArtistsTab(data),
             "songs": SongsTab(data),
             "albums": AlbumsTab(data),
+            "genres": GenresTab(data),
             "lookup": LookupTab(data),
         }
 

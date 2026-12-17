@@ -135,6 +135,31 @@ def test_failed_refresh_retains_lookup_warns_and_retries(
         assert "incomplete" in data["discogs_warning"]
     response = DashboardApp(data).server.test_client().get("/_dash-layout")
     assert b"Discogs classifications may be incomplete" in response.data
+    client = DashboardApp(data).server.test_client()
+    dependencies = client.get("/_dash-dependencies").get_json()
+    output = next(
+        item["output"]
+        for item in dependencies
+        if "tab-panel-genres.children" in item["output"]
+    )
+    outputs = [
+        {"id": part.rsplit(".", 1)[0], "property": part.rsplit(".", 1)[1]}
+        for part in output.strip(".").split("...")
+    ]
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": output,
+            "outputs": outputs,
+            "inputs": [{"id": "active-tab", "property": "data", "value": "genres"}],
+            "state": [{"id": "rendered-tabs", "property": "data", "value": ["home"]}],
+            "changedPropIds": ["active-tab.data"],
+        },
+    )
+    assert response.status_code == 200
+    genres = response.get_json()["response"]["tab-panel-genres"]["children"]
+    assert "Discogs classifications may be incomplete" in json.dumps(genres)
+    assert "All included listening" in json.dumps(genres)
     _dump("<masters/>")
     recovered = _load_or_run_pipeline(False)
     assert recovered["discogs_warning"] is None
