@@ -25,12 +25,16 @@ from src.dashboard.cache import (
     compute_raw_data_hash,
     is_cache_valid,
     load_cache,
-    save_cache,
+    save_cache as _save_cache,
 )
 from src.pipeline.runner import RunPipeline
 from src.pipeline.discogs_enrichment import DiscogsEnrichment
 
 IP_FIELD = "ipAddress"
+
+
+def save_cache(data: dict, data_dir: Path) -> None:
+    _save_cache(data, data_dir, source_hash=compute_raw_data_hash(data_dir))
 
 
 def _write_history_with_ip(history_dir: Path) -> None:
@@ -104,7 +108,9 @@ def test_cache_with_unexpected_ip_fields_is_rejected(history_dir: Path) -> None:
     """Metadata alone is not enough; stored frames containing IP data are refused."""
     save_cache({"result": "synthetic"}, history_dir)
     legacy = pd.DataFrame({IP_FIELD: ["192.0.2.9"]})
+    header = CACHE_FILE.read_bytes().split(b"\n", 1)[0]
     with open(CACHE_FILE, "wb") as handle:
+        handle.write(header + b"\n")
         pickle.dump({"valid_plays": legacy}, handle)
 
     assert load_cache() is None
@@ -123,9 +129,10 @@ def test_load_cache_refuses_legacy_pickle_without_metadata(history_dir: Path) ->
 def test_load_cache_refuses_metadata_from_older_schema(history_dir: Path) -> None:
     """A clean-looking cache with an outdated schema version is not returned."""
     save_cache({"result": "synthetic"}, history_dir)
-    metadata = json.loads(HASH_FILE.read_text(encoding="utf-8"))
+    header, body = CACHE_FILE.read_bytes().split(b"\n", 1)
+    metadata = json.loads(header)
     metadata["schema_version"] = CACHE_SCHEMA_VERSION - 1
-    HASH_FILE.write_text(json.dumps(metadata), encoding="utf-8")
+    CACHE_FILE.write_bytes(json.dumps(metadata).encode() + b"\n" + body)
 
     assert load_cache() is None
 

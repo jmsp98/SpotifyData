@@ -1,9 +1,13 @@
 # src/loader.py
 import json
+import hashlib
+import io
 import time
 import logging
 from pathlib import Path
 import pandas as pd
+
+from src.pipeline.sources import SourceChangedError, source_files, update_source_hash
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +33,8 @@ class Loader:
         self._data_dir = data_dir
         self._raw_records = None
         self._raw_dataframe = None
+        self._source_hash: str | None = None
+        self._source_digests: list[tuple[str, str]] = []
 
     def load(self) -> "Loader":
         """Load streaming history JSON files.
@@ -55,19 +61,47 @@ class Loader:
         """
         all_records = []
 
-        json_files = sorted(self._data_dir.glob("Streaming_History_Audio_*.json"))
+        self._source_hash = None
+        self._source_digests = []
+        json_files = source_files(self._data_dir)
         if not json_files:
             raise FileNotFoundError(
                 "No Spotify listening history found. Copy your "
                 "Streaming_History_Audio_*.json files into "
                 f"{self._data_dir.resolve()}"
             )
+        hasher = hashlib.sha256()
+        digests = []
         for json_file in json_files:
-            with open(json_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                all_records.extend(data)
+            try:
+                contents = json_file.read_bytes()
+            except FileNotFoundError:
+                if source_files(self._data_dir) != json_files:
+                    raise SourceChangedError() from None
+                raise
+            digests.append(
+                (json_file.name, update_source_hash(hasher, json_file, contents))
+            )
+            # Decode explicitly to preserve the original UTF-8 and JSON error semantics.
+            data = json.load(io.StringIO(contents.decode("utf-8"), newline=None))
+            all_records.extend(data)
+
+        if source_files(self._data_dir) != json_files:
+            raise SourceChangedError()
+        self._source_hash = hasher.hexdigest()
+        self._source_digests = digests
 
         return all_records
+
+    @property
+    def source_hash(self) -> str | None:
+        """Identity of the filenames and exact bytes parsed by the last load."""
+        return self._source_hash
+
+    @property
+    def source_digests(self) -> list[tuple[str, str]]:
+        """Ordered filename and byte digest pairs from the last successful load."""
+        return self._source_digests.copy()
 
     @property
     def raw_records(self) -> list[dict] | None:
