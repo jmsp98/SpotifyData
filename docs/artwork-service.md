@@ -1,9 +1,21 @@
 # Artwork service
 
 `src.artwork.ArtworkService` is a standalone foundation; it is not connected to
-the dashboard or launchers. Use **one instance per application process and cache
-directory**. Multiple instances or processes do not coordinate consent, request
-pacing or cache operations, and are not supported.
+the dashboard or launchers. A nonblocking, advisory operating-system lock permits
+only one service instance per cache directory, across processes. A second instance
+raises `RuntimeError` rather than independently using the cache or consent. The
+lock remains held after `close()` until any running worker exits; try again later
+if a request is still in flight. All users of the directory must cooperate with
+this lock, and the lock file must not be deleted or replaced while in use.
+The service supports macOS (the project target) and Linux, using `fcntl.flock`;
+platforms without `fcntl` are not supported. Use a local filesystem: advisory
+locking on network filesystems can depend on the filesystem, mount options and
+server configuration, so cross-process or cross-host exclusivity is not assured.
+
+The request pacing deadline is not persisted across service restarts. Exclusivity
+therefore does not by itself ensure pacing across successive processes. A future
+pre-download launcher must coordinate this as well as consent and revocation; it
+must not bypass the lock or silently run another instance.
 
 ```python
 from src.artwork import ArtworkService

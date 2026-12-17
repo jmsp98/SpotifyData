@@ -1,11 +1,13 @@
 from src.artwork import ArtworkService
 import io
 import json
+import subprocess
+import sys
 import sqlite3
 import threading
 import time
 import urllib.error
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -31,6 +33,159 @@ class Response:
 
     def __exit__(self, *args):
         pass
+
+
+def test_cache_directory_is_exclusive_across_processes(tmp_path):
+    service = ArtworkService(tmp_path)
+    script = (
+        "import sys; from pathlib import Path; from src.artwork import ArtworkService; "
+        "ArtworkService(Path(sys.argv[1]))"
+    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(tmp_path)],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert result.returncode != 0
+        assert "already in use" in result.stderr
+    finally:
+        service.close()
+    reopened = ArtworkService(tmp_path)
+    reopened.close()
+
+
+@pytest.mark.parametrize("close_before_exit", [False, True])
+def test_unexpected_worker_exit_releases_lock_on_close(
+    tmp_path, monkeypatch, close_before_exit
+):
+    started = threading.Event()
+    release = threading.Event()
+    worker_done = threading.Event()
+
+    class ObservedExecutor(ThreadPoolExecutor):
+        def submit(self, fn, *args, **kwargs):
+            future = super().submit(fn, *args, **kwargs)
+            future.add_done_callback(lambda _: worker_done.set())
+            return future
+
+    def fail_lookup(*args):
+        started.set()
+        assert release.wait(5)
+        raise SystemExit("unexpected worker exit")
+
+    monkeypatch.setattr("src.artwork.ThreadPoolExecutor", ObservedExecutor)
+    monkeypatch.setattr(ArtworkService, "_lookup", fail_lookup)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    first = service.fetch_artist("First")
+    assert started.wait(2)
+    queued = service.fetch_artist("Queued")
+    try:
+        if close_before_exit:
+            service.close()
+        with pytest.raises(RuntimeError, match="already in use"):
+            ArtworkService(tmp_path)
+    finally:
+        release.set()
+    assert worker_done.wait(2)
+    with pytest.raises(SystemExit, match="unexpected worker exit"):
+        first.result(timeout=2)
+    assert queued.cancelled()
+    if not close_before_exit:
+        assert service.fetch_artist("Later").result(timeout=2) is None
+        with pytest.raises(RuntimeError, match="already in use"):
+            ArtworkService(tmp_path)
+        service.close()
+    reopened = ArtworkService(tmp_path)
+    reopened.close()
+
+
+def test_failed_initialisation_releases_cache_directory(tmp_path, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "src.artwork.sqlite3.connect",
+            lambda *args, **kwargs: (_ for _ in ()).throw(
+                sqlite3.OperationalError("storage unavailable")
+            ),
+        )
+        with pytest.raises(sqlite3.OperationalError):
+            ArtworkService(tmp_path)
+    service = ArtworkService(tmp_path)
+    service.close()
+
+
+def test_close_releases_lock_after_worker_awaiting_start(tmp_path, monkeypatch):
+    release = threading.Event()
+    started = threading.Event()
+
+    class DelayedExecutor(ThreadPoolExecutor):
+        def submit(self, fn, *args, **kwargs):
+            def wait_then_run():
+                started.set()
+                assert release.wait(5)
+                return fn(*args, **kwargs)
+
+            return super().submit(wait_then_run)
+
+    monkeypatch.setattr("src.artwork.ThreadPoolExecutor", DelayedExecutor)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    future = service.fetch_artist("Example")
+    assert started.wait(2)
+    service.close()
+    assert future.cancelled()
+    with pytest.raises(RuntimeError, match="already in use"):
+        ArtworkService(tmp_path)
+    release.set()
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            reopened = ArtworkService(tmp_path)
+            break
+        except RuntimeError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+    reopened.close()
+
+
+def test_cache_directory_stays_locked_until_closed_worker_finishes(
+    tmp_path, monkeypatch
+):
+    started = threading.Event()
+    release = threading.Event()
+
+    def open_url(self, request, timeout):
+        started.set()
+        assert release.wait(5)
+        return Response(b'{"artists": null}', "application/json")
+
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", open_url)
+    service = ArtworkService(tmp_path)
+    service.set_consent(True)
+    future = service.fetch_artist("Example")
+    assert started.wait(2)
+    try:
+        service.close()
+        with pytest.raises(RuntimeError, match="already in use"):
+            ArtworkService(tmp_path)
+    finally:
+        release.set()
+        assert future.result(timeout=2) is None
+    # The worker may still be unwinding after completing the future.
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            reopened = ArtworkService(tmp_path)
+            break
+        except RuntimeError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+    reopened.close()
 
 
 @pytest.mark.parametrize("failure", ["prune", "read"])
