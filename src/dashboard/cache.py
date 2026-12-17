@@ -27,7 +27,7 @@ CACHE_FILE = CACHE_DIR / "pipeline_cache.pkl"
 HASH_FILE = CACHE_DIR / "data_hash.txt"
 
 # Bump whenever the shape, counting or privacy rules of cached output change.
-CACHE_SCHEMA_VERSION = 6
+CACHE_SCHEMA_VERSION = 7
 # Column names that must never be stored in the cache.
 IP_FIELDS = ("ipAddress", "ip_addr")
 

@@ -1,13 +1,12 @@
 """Rank Discogs classifications against all included listening."""
 
-from datetime import date, datetime, timezone
-
 import pandas as pd
 from dash import Input, Output, dcc, html
 
 from src.dashboard.components import create_ranked_table
 from src.dashboard.theme import TEXT_SECONDARY, WHITE
 from src.pipeline.constants import MIN_PLAY_MS
+from src.pipeline.period import select_period_records
 
 
 def _format_measure(value: float, measure: str) -> str:
@@ -268,36 +267,22 @@ class GenresTab:
             records = self._records
             if period != "all":
                 try:
-                    if period == "rolling":
-                        end = pd.Timestamp(datetime.now(timezone.utc).date())
-                        start = end - pd.DateOffset(months=12) + pd.Timedelta(days=1)
-                    elif period == "year":
-                        start = pd.Timestamp(year=int(year), month=1, day=1)
-                        end = pd.Timestamp(year=int(year), month=12, day=31)
-                    elif period == "custom":
-                        if not start_date or not end_date:
-                            raise ValueError("Missing date")
-                        start = pd.Timestamp(date.fromisoformat(start_date))
-                        end = pd.Timestamp(date.fromisoformat(end_date))
-                    else:
-                        raise ValueError("Unknown period")
-                    if pd.isna(start) or pd.isna(end) or start > end:
-                        raise ValueError("Invalid range")
-                except (ValueError, TypeError, OverflowError):
+                    records = select_period_records(
+                        records,
+                        period,
+                        year=year,
+                        start_date=start_date,
+                        end_date=end_date,
+                    )
+                except ValueError:
                     return html.Div(
                         "Choose a valid date range.", style={"color": TEXT_SECONDARY}
                     )
-                if not records.empty and "timestamp" not in records:
+                except KeyError:
                     return html.Div(
                         "Dates are unavailable for this listening history.",
                         style={"color": TEXT_SECONDARY},
                     )
-                if not records.empty:
-                    timestamps = pd.to_datetime(
-                        records["timestamp"], utc=True, errors="coerce"
-                    )
-                    dates = timestamps.dt.tz_localize(None).dt.normalize()
-                    records = records.loc[(dates >= start) & (dates <= end)]
             if records.empty:
                 return html.Div(
                     "No included listening in this period.",

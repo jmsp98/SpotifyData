@@ -11,6 +11,189 @@ import pytest
 
 from src.pipeline.runner import RunPipeline
 from src.pipeline.preprocessor import DataPreprocessor
+from src.pipeline.period import select_period
+
+
+def test_period_recomputes_cached_pipeline_results_without_double_counting(
+    pipeline_data: dict, history_dir: Path, tmp_path: Path
+) -> None:
+    """A UTC day keeps skips in time and preserves resolved artist credits."""
+    from src.dashboard.cache import load_cache, save_cache
+
+    cache_dir = tmp_path / "period-cache"
+    save_cache(pipeline_data, history_dir, cache_dir)
+    cached = load_cache(cache_dir)
+    result = select_period(
+        cached, "custom", start_date="2023-12-31", end_date="2023-12-31"
+    )
+    assert result["play_summary"].iloc[0]["total_plays"] == 1
+    assert result["records"]["msPlayed"].sum() == 59999
+    assert result["listeningpattern_daily"]["hours_listened"].sum() == pytest.approx(
+        59999 / 3600000
+    )
+    assert result["skips"]["msPlayed"].tolist() == [29999]
+    assert set(result["plays_per_artist"]["artistName"]) == {"Artist A", "Guest"}
+    assert result["plays_per_song"]["play_count"].sum() == 1
+    assert result["plays_per_album"]["time_played_mins"].iloc[0] == 1.0
+    assert len(cached["records"]) == 4
+
+
+def test_period_year_rolling_and_empty_results(pipeline_data: dict) -> None:
+    """Year and rolling ranges use inclusive UTC calendar dates, including leap days."""
+    year = select_period(pipeline_data, "year", year=2024)
+    assert year["play_summary"].iloc[0]["total_plays"] == 2
+    assert year["records"]["msPlayed"].sum() == 180000
+    rolling = select_period(pipeline_data, "rolling", today=date(2024, 12, 31))
+    assert rolling["play_summary"].iloc[0]["total_plays"] == 2
+    empty = select_period(pipeline_data, "year", year=2022)
+    assert empty["play_summary"].iloc[0]["total_plays"] == 0
+    assert empty["records"].empty
+    assert empty["listeningpattern_daily"].empty
+    assert empty["plays_per_artist"].empty
+    for key in (
+        "plays_per_artist",
+        "plays_per_artist_day",
+        "plays_per_artist_year",
+        "plays_per_song",
+        "plays_per_year",
+        "plays_per_album",
+        "plays_per_album_year",
+    ):
+        assert empty[key].columns.tolist() == pipeline_data[key].columns.tolist()
+    assert select_period(pipeline_data, "all")["play_summary"].equals(
+        pipeline_data["play_summary"]
+    )
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"period": "unknown"},
+        {"period": "year", "year": None},
+        {"period": "custom", "start_date": "2024-01-02", "end_date": "2024-01-01"},
+        {
+            "period": "custom",
+            "start_date": "2024-01-01T00:00:00",
+            "end_date": "2024-01-02",
+        },
+    ],
+)
+def test_period_rejects_invalid_selection(pipeline_data: dict, arguments: dict) -> None:
+    with pytest.raises(ValueError, match="valid date range"):
+        select_period(pipeline_data, **arguments)
+
+
+def test_period_counts_only_dated_unknown_durations(history_dir: Path) -> None:
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    records.extend(
+        [
+            {**records[0], "ms_played": None},
+            {**records[0], "ts": "2024-01-02T00:00:00Z", "ms_played": None},
+            {**records[0], "ts": "invalid", "ms_played": 1000},
+        ]
+    )
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    assert data["play_summary"].iloc[0]["unknown_durations"] == 3
+    result = select_period(data, "year", year=2023)
+    assert result["play_summary"].iloc[0]["unknown_durations"] == 1
+    assert result["undated_unknown_durations"] == 1
+    assert set(result["unknown_duration_timestamps"].columns) == {"timestamp"}
+
+
+@pytest.mark.parametrize("today", [date(2024, 2, 29), date(2025, 2, 28)])
+def test_period_rolling_leap_day_boundaries(pipeline_data: dict, today: date) -> None:
+    end = pd.Timestamp(today)
+    start = end - pd.DateOffset(months=12) + pd.Timedelta(days=1)
+    data = {**pipeline_data}
+    for key in ("records", "expanded_records"):
+        frame = pd.concat([pipeline_data[key].iloc[[0]]] * 4, ignore_index=True)
+        frame["timestamp"] = [
+            start - pd.Timedelta(seconds=1),
+            start,
+            end + pd.Timedelta(hours=23, minutes=59),
+            end + pd.Timedelta(days=1),
+        ]
+        data[key] = frame
+    result = select_period(data, "rolling", today=today)
+    assert len(result["records"]) == 2
+    assert result["records"]["timestamp"].tolist() == [
+        start,
+        end + pd.Timedelta(hours=23, minutes=59),
+    ]
+
+
+def test_period_preserves_existing_repeated_artist_credits(history_dir: Path) -> None:
+    """Featured plus remix credits retain the existing all-time multiplicity."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    records.append(
+        {
+            **records[0],
+            "ts": "2024-01-01T10:00:00Z",
+            "ms_played": 60000,
+            "master_metadata_track_name": "Song (feat. Mixer) (Mixer Remix)",
+        }
+    )
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    result = select_period(
+        data,
+        "custom",
+        start_date="2024-01-01",
+        end_date="2024-01-01",
+    )
+    credits = result["expanded_records"]
+    credits = credits[credits["trackName"].str.startswith("Song")]
+    assert credits.loc[credits["artistName"] == "Mixer", "artist_role"].tolist() == [
+        "featured",
+        "remix",
+        "remix",
+    ]
+    assert (
+        data["plays_per_artist"].set_index("artistName").loc["Mixer", "play_count"] == 5
+    )
+    assert (
+        result["plays_per_artist"].set_index("artistName").loc["Mixer", "play_count"]
+        == 4
+    )
+
+
+def test_period_filters_overlong_review_records(history_dir: Path) -> None:
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    records.extend(
+        [
+            {**records[0], "ts": "2023-12-31T23:59:59Z", "ms_played": 3600001},
+            {**records[0], "ts": "2024-01-01T00:00:00Z", "ms_played": 3600002},
+        ]
+    )
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    assert data["overlong_records"]["msPlayed"].tolist() == [3600001, 3600002]
+    result = select_period(data, "year", year=2024)
+    assert result["overlong_records"]["msPlayed"].tolist() == [3600002]
+    assert len(data["overlong_records"]) == 2
+
+
+def test_period_handles_zero_duration_only(history_dir: Path) -> None:
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    records.append({**records[0], "ts": "2022-01-01T10:00:00Z", "ms_played": 0})
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    result = select_period(pipeline.get_all_data(), "year", year=2022)
+    assert len(result["records"]) == 1
+    assert result["play_summary"].iloc[0]["total_plays"] == 0
+    assert result["listeningpattern_daily"]["hours_listened"].sum() == 0
 
 
 def test_pipeline_excludes_non_music_from_mixed_history(history_dir: Path) -> None:
