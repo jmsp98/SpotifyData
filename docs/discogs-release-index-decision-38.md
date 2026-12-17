@@ -39,6 +39,10 @@ were not reproduced here and do not establish full-index build cost.
 
 ## Next Investigation
 
+An optional isolated output-directory improvement is described in
+[the synthetic-only follow-up](discogs-release-benchmark-output-38.md). It does
+not meet the resource safety gate below or establish readiness for a real run.
+
 First inspect the current benchmark script and output filesystem without reading
 listening history. Record the script revision or content digest, available disk
 and memory, existing retained artefacts, and its actual limits and SQLite

@@ -15,7 +15,7 @@ import statistics
 import time
 import uuid
 import xml.etree.ElementTree as ET
-from typing import BinaryIO
+from typing import BinaryIO, Callable
 
 WORKTREE = Path(__file__).resolve().parent.parent
 OUTPUT_DIR = WORKTREE / "data" / "discogs"
@@ -50,9 +50,9 @@ INDEXES = (
 )
 
 
-def _check_space() -> None:
+def _check_space(output_dir: Path) -> None:
     """Stop before continuing if the output volume is below the safety floor."""
-    if shutil.disk_usage(OUTPUT_DIR).free < MIN_FREE:
+    if shutil.disk_usage(output_dir).free < MIN_FREE:
         raise RuntimeError("Free disk space fell below 10 GiB; output retained")
 
 
@@ -134,7 +134,11 @@ def _insert_release(db: sqlite3.Connection, release: ET.Element) -> None:
 
 
 def _load(
-    db: sqlite3.Connection, source: BinaryIO, limit: int, skip: int = 0
+    db: sqlite3.Connection,
+    source: BinaryIO,
+    limit: int,
+    skip: int = 0,
+    check_space: Callable[[], None] | None = None,
 ) -> tuple[int, int, int]:
     """Stream a bounded window without retaining skipped releases.
 
@@ -142,6 +146,7 @@ def _load(
     :param source: Seekable compressed source opened for reading.
     :param limit: Maximum number of releases to insert.
     :param skip: Number of releases to scan before inserting.
+    :param check_space: Optional sampled free-space check.
     :return: Scanned count, inserted count and compressed bytes including read-ahead.
     """
     scanned = 0
@@ -165,7 +170,10 @@ def _load(
                     count += 1
                 root.clear()
                 if scanned % 100 == 0:
-                    _check_space()
+                    if check_space is None:
+                        _check_space(OUTPUT_DIR)
+                    else:
+                        check_space()
                 if count and count % 1000 == 0:
                     db.commit()
                 if count >= limit:
@@ -175,15 +183,15 @@ def _load(
     return scanned, count, source.tell()
 
 
-def _make_indexes(db: sqlite3.Connection) -> None:
+def _make_indexes(db: sqlite3.Connection, output_dir: Path) -> None:
     # SQLite calls the progress handler during long-running index creation.
     def check_progress() -> int:
-        return int(shutil.disk_usage(OUTPUT_DIR).free < MIN_FREE)
+        return int(shutil.disk_usage(output_dir).free < MIN_FREE)
 
     db.set_progress_handler(check_progress, 100_000)
     try:
         for statement in INDEXES:
-            _check_space()
+            _check_space(output_dir)
             db.execute(statement)
         db.commit()
     finally:
@@ -303,6 +311,11 @@ def main() -> None:
     parser.add_argument(
         "--synthetic", action="store_true", help="Run the bounded synthetic fixture"
     )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        help="Create a new worktree-local directory for this run; parent must exist",
+    )
     args = parser.parse_args()
     if not 1 <= args.limit <= MAX_RELEASES:
         parser.error("--limit must be between 1 and 200000")
@@ -312,6 +325,8 @@ def main() -> None:
         parser.error("Specify exactly one of --dump or --synthetic")
     if args.synthetic and args.skip:
         parser.error("--skip is not supported with --synthetic")
+    if args.output_dir is not None and not args.output_dir.parent.is_dir():
+        parser.error("--output-dir parent must already exist")
 
     source = (
         io.BytesIO(gzip.compress(SYNTHETIC_XML))
@@ -328,12 +343,19 @@ def _run(args: argparse.Namespace, source: BinaryIO) -> None:
     :param args: Validated command-line options.
     :param source: Open compressed input.
     """
-    # Never follow an output-directory symlink outside this worktree.
-    if not OUTPUT_DIR.resolve().is_relative_to(WORKTREE):
-        raise RuntimeError("Output directory must be inside the worktree")
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    _check_space()
-    output = OUTPUT_DIR / f"release-benchmark-{uuid.uuid4().hex}.sqlite3"
+    if args.output_dir is None:
+        output_dir = OUTPUT_DIR.resolve()
+        if not output_dir.is_relative_to(WORKTREE.resolve()):
+            raise RuntimeError("Output directory must be inside the worktree")
+        output_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        parent = args.output_dir.parent.resolve(strict=True)
+        if not parent.is_relative_to(WORKTREE.resolve()):
+            raise RuntimeError("Output directory must be inside the worktree")
+        output_dir = parent / args.output_dir.name
+        output_dir.mkdir(mode=0o700)
+    _check_space(output_dir)
+    output = output_dir / f"release-benchmark-{uuid.uuid4().hex}.sqlite3"
     fd = os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     os.close(fd)
     print(f"Output database: {output}", flush=True)
@@ -344,11 +366,15 @@ def _run(args: argparse.Namespace, source: BinaryIO) -> None:
         db.executescript(SCHEMA)
         start = time.perf_counter()
         scanned, count, compressed_bytes = _load(
-            db, source, 2 if args.synthetic else args.limit, args.skip
+            db,
+            source,
+            2 if args.synthetic else args.limit,
+            args.skip,
+            lambda: _check_space(output_dir),
         )
         load_seconds = time.perf_counter() - start
         start = time.perf_counter()
-        _make_indexes(db)
+        _make_indexes(db, output_dir)
         index_seconds = time.perf_counter() - start
         if args.synthetic:
             _verify_synthetic(db)
@@ -392,7 +418,7 @@ def _run(args: argparse.Namespace, source: BinaryIO) -> None:
                 "total_seconds_including_counts_and_queries": time.perf_counter()
                 - started,
                 "database_bytes": output.stat().st_size,
-                "free_bytes_after": shutil.disk_usage(OUTPUT_DIR).free,
+                "free_bytes_after": shutil.disk_usage(output_dir).free,
                 "counts": counts,
                 "queries": queries,
             },
