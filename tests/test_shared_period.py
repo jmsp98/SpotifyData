@@ -87,7 +87,7 @@ def test_lookup_options_follow_selected_period(pipeline_data):
                 {"id": "genres-dates", "property": "start_date", "value": None},
                 {"id": "genres-dates", "property": "end_date", "value": None},
             ],
-            "state": [],
+            "state": [{"id": "lookup-search", "property": "value", "value": None}],
             "changedPropIds": ["genres-year.value"],
         },
     )
@@ -153,7 +153,7 @@ def test_period_options_and_values_follow_real_callback_chain(
                 {"id": "genres-dates", "property": "start_date", "value": None},
                 {"id": "genres-dates", "property": "end_date", "value": None},
             ],
-            "state": [],
+            "state": [{"id": "lookup-search", "property": "value", "value": None}],
             "changedPropIds": ["genres-year.value"],
         },
     )

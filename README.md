@@ -55,8 +55,9 @@ in your imported history. The defaults are 25 plays and two calendar years;
 both can be changed. The reference date is your latest included record, not
 today, so a dated export does not imply you stopped listening afterwards. Short
 records count towards the last-heard date, but not the play total. Select a song
-to see its history and, when its exported track identifier is unambiguous, open
-it on Spotify. Opening that link leaves the local dashboard.
+to see its history or view its all-time song profile in Lookup. When its exported
+track identifier is unambiguous, you can also open it on Spotify. Opening that
+link leaves the local dashboard.
 
 ## Optional Artist Artwork
 

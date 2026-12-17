@@ -14,10 +14,11 @@ built from that validated ID using the fixed open.spotify.com/track/ prefix.
 """
 
 import pandas as pd
-from dash import ALL, Input, Output, dcc, html, ctx
+from dash import ALL, Input, Output, State, dcc, html, ctx
 from dash.exceptions import PreventUpdate
 
 from src.dashboard.theme import ACCENT, CARD_BG, CARD_BORDER, TEXT_SECONDARY, WHITE
+from src.dashboard.tabs.lookup import LookupTab
 from src.pipeline.constants import MIN_PLAY_MS
 
 DEFAULT_MIN_PLAYS = 25
@@ -191,12 +192,14 @@ class RediscoverTab:
     the precomputed table, so callbacks stay fast.
 
     :param data: Dictionary of pipeline outputs, including ``records``
+    :param lookup: Lookup tab used to validate profile identities
     """
 
-    def __init__(self, data: dict) -> None:
+    def __init__(self, data: dict, lookup: LookupTab) -> None:
         prepared = _prepare_records(data["records"])
         self._reference = _reference_timestamp(prepared)
         self._songs, self._yearly = _build_song_table(prepared)
+        self._lookup = lookup
 
     # ── Layout ───────────────────────────────────────────────────────────
 
@@ -325,9 +328,36 @@ class RediscoverTab:
             cutoff = (
                 _cutoff(self._reference, years) if self._reference is not None else None
             )
-            if position not in _select_candidates(self._songs, minimum, cutoff).index:
+            if (
+                type(position) is not int
+                or position
+                not in _select_candidates(self._songs, minimum, cutoff).index
+            ):
                 position = None
             return self._build_detail(position)
+
+        @app.callback(
+            Output("rediscover-lookup", "data"),
+            Input("rediscover-open-lookup", "n_clicks"),
+            State("rediscover-selected", "data"),
+            State("rediscover-min-plays", "value"),
+            State("rediscover-years", "value"),
+            prevent_initial_call=True,
+        )
+        def open_lookup(clicks, position, min_plays, years):
+            if not clicks or type(position) is not int:
+                raise PreventUpdate
+            minimum = _parse_int(min_plays, DEFAULT_MIN_PLAYS, 10**9)
+            years = _parse_int(years, DEFAULT_YEARS, MAX_YEARS)
+            cutoff = (
+                _cutoff(self._reference, years) if self._reference is not None else None
+            )
+            if position not in _select_candidates(self._songs, minimum, cutoff).index:
+                raise PreventUpdate
+            row = self._songs.loc[position]
+            if self._lookup.song_option(row["artist"], row["track"]) is None:
+                raise PreventUpdate
+            return {"artist": row["artist"], "track": row["track"]}
 
     # ── Builders ─────────────────────────────────────────────────────────
 
@@ -424,6 +454,9 @@ class RediscoverTab:
             )
 
         row = self._songs.loc[position]
+        profile_available = (
+            self._lookup.song_option(row["artist"], row["track"]) is not None
+        )
         try:
             yearly = self._yearly.loc[(row["artist"], row["track"])]
         except KeyError:
@@ -465,6 +498,21 @@ class RediscoverTab:
                 ),
                 html.Div(peak, style={"color": WHITE}),
                 html.Div(self._build_spotify_link(row), style={"marginTop": "8px"}),
+                html.Button(
+                    "View song profile",
+                    id="rediscover-open-lookup",
+                    n_clicks=0,
+                    disabled=not profile_available,
+                    style={"marginTop": "12px"},
+                ),
+                (
+                    html.Div(
+                        "Song profile unavailable for this identity.",
+                        style={"color": TEXT_SECONDARY},
+                    )
+                    if not profile_available
+                    else None
+                ),
                 html.Div(table, style={"marginTop": "12px"}),
             ]
         )

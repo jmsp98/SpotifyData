@@ -130,6 +130,7 @@ class DashboardApp:
             return response
 
         # Instantiate tab objects (lightweight — no chart building yet)
+        lookup = LookupTab(data)
         self._tabs = {
             "overview": OverviewTab(data),
             "music_in_full": YourMusicInFullTab(data),
@@ -137,8 +138,8 @@ class DashboardApp:
             "songs": SongsTab(data),
             "albums": AlbumsTab(data),
             "genres": GenresTab(data),
-            "lookup": LookupTab(data),
-            "rediscover": RediscoverTab(data),
+            "lookup": lookup,
+            "rediscover": RediscoverTab(data, lookup),
         }
 
         self._setup_layout()
@@ -168,6 +169,7 @@ class DashboardApp:
             [
                 dcc.Store(id="sidebar-collapsed", data=False),
                 dcc.Store(id="active-tab", data="home"),
+                dcc.Store(id="rediscover-lookup", storage_type="memory"),
                 # Home is already rendered
                 dcc.Store(id="rendered-tabs", data=["home"]),
                 dcc.Location(id="url", refresh=False),
@@ -497,6 +499,7 @@ class DashboardApp:
         self._register_navigation()
         self._register_tab_visibility()
         self._register_lazy_rendering()
+        self._register_rediscover_navigation()
         self._register_artwork()
 
         # Let each tab register its own callbacks (e.g. Your Music in Full year picker,
@@ -577,10 +580,8 @@ class DashboardApp:
         nav_inputs = [Input(f"nav-{item['id']}", "n_clicks") for item in NAV_ITEMS]
 
         @self._app.callback(
-            [Output("active-tab", "data")]
-            + [Output(f"nav-{item['id']}", "style") for item in NAV_ITEMS],
+            Output("active-tab", "data"),
             nav_inputs,
-            State("active-tab", "data"),
         )
         def navigate(*args):
             ctx = dash.callback_context
@@ -588,7 +589,13 @@ class DashboardApp:
                 raise dash.exceptions.PreventUpdate
 
             triggered_id = ctx.triggered[0]["prop_id"].split(".")[0]
-            active = triggered_id.replace("nav-", "")
+            return triggered_id.replace("nav-", "")
+
+        @self._app.callback(
+            [Output(f"nav-{item['id']}", "style") for item in NAV_ITEMS],
+            Input("active-tab", "data"),
+        )
+        def highlight_navigation(active):
 
             styles = []
             for item in NAV_ITEMS:
@@ -607,7 +614,7 @@ class DashboardApp:
                     }
                 )
 
-            return [active] + styles
+            return styles
 
     def _register_tab_visibility(self) -> None:
         """Toggle visibility of tab panels based on active tab."""
@@ -690,6 +697,31 @@ class DashboardApp:
             triggered_id = ctx.triggered[0]["prop_id"].split(".")[0]
             tab_id = triggered_id.replace("landing-tile-", "")
             return tab_id
+
+    def _register_rediscover_navigation(self) -> None:
+        """Open a browser-local Rediscover request in a fully initialised Lookup."""
+
+        @self._app.callback(
+            Output("active-tab", "data", allow_duplicate=True),
+            Output("tab-panel-lookup", "children", allow_duplicate=True),
+            Output("rendered-tabs", "data", allow_duplicate=True),
+            Output("genres-period", "value"),
+            Input("rediscover-lookup", "data"),
+            State("rendered-tabs", "data"),
+            prevent_initial_call=True,
+        )
+        def open_rediscovered_song(identity, rendered):
+            if not isinstance(identity, dict):
+                raise dash.exceptions.PreventUpdate
+            option = self._tabs["lookup"].song_option(
+                identity.get("artist"), identity.get("track")
+            )
+            if option is None:
+                raise dash.exceptions.PreventUpdate
+            rendered = list(rendered or [])
+            if "lookup" not in rendered:
+                rendered.append("lookup")
+            return "lookup", self._tabs["lookup"].get_layout(option), rendered, "all"
 
     # ── Landing page ───────────────────────────────────────────────────────
 
