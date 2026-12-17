@@ -1,5 +1,8 @@
 # Bounded Discogs release index benchmark
 
+The later-window follow-up, including changes to the script since the original
+run below, is recorded in [the follow-up](discogs-release-window-research-38.md).
+
 Issue #38, local offline benchmark, 17 December 2026. This is a feasibility
 measurement, not an integration or a matching policy. No listening history was
 used. Source: local `discogs_20261201_releases.xml.gz` (11,416,941,228 bytes),

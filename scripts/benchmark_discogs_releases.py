@@ -21,6 +21,7 @@ WORKTREE = Path(__file__).resolve().parent.parent
 OUTPUT_DIR = WORKTREE / "data" / "discogs"
 MIN_FREE = 10 * 1024**3
 MAX_RELEASES = 200_000
+MAX_SCANNED_RELEASES = 1_000_000
 
 SCHEMA = """
 CREATE TABLE releases (id INTEGER PRIMARY KEY, master_id INTEGER, title TEXT);
@@ -132,14 +133,18 @@ def _insert_release(db: sqlite3.Connection, release: ET.Element) -> None:
                 )
 
 
-def _load(db: sqlite3.Connection, source: BinaryIO, limit: int) -> tuple[int, int]:
-    """Stream a bounded gzip prefix; return releases and compressed bytes read.
+def _load(
+    db: sqlite3.Connection, source: BinaryIO, limit: int, skip: int = 0
+) -> tuple[int, int, int]:
+    """Stream a bounded window without retaining skipped releases.
 
     :param db: Open destination database.
     :param source: Seekable compressed source opened for reading.
     :param limit: Maximum number of releases to insert.
-    :return: Release count and compressed bytes read, including gzip read-ahead.
+    :param skip: Number of releases to scan before inserting.
+    :return: Scanned count, inserted count and compressed bytes including read-ahead.
     """
+    scanned = 0
     count = 0
     with gzip.GzipFile(fileobj=source, mode="rb") as compressed:
         events = ET.iterparse(compressed, events=("start", "end"))
@@ -154,18 +159,20 @@ def _load(db: sqlite3.Connection, source: BinaryIO, limit: int) -> tuple[int, in
             if depth == 2:
                 if element.tag != "release":
                     raise ValueError("Unexpected child of releases root")
-                _insert_release(db, element)
-                count += 1
+                scanned += 1
+                if scanned > skip:
+                    _insert_release(db, element)
+                    count += 1
                 root.clear()
-                if count % 100 == 0:
+                if scanned % 100 == 0:
                     _check_space()
-                if count % 1000 == 0:
+                if count and count % 1000 == 0:
                     db.commit()
                 if count >= limit:
                     break
             depth -= 1
     db.commit()
-    return count, source.tell()
+    return scanned, count, source.tell()
 
 
 def _make_indexes(db: sqlite3.Connection) -> None:
@@ -291,14 +298,36 @@ def main() -> None:
     )
     parser.add_argument("--limit", type=int, default=100_000)
     parser.add_argument(
+        "--skip", type=int, default=0, help="Releases to scan before indexing"
+    )
+    parser.add_argument(
         "--synthetic", action="store_true", help="Run the bounded synthetic fixture"
     )
     args = parser.parse_args()
     if not 1 <= args.limit <= MAX_RELEASES:
         parser.error("--limit must be between 1 and 200000")
+    if args.skip < 0 or args.skip + args.limit > MAX_SCANNED_RELEASES:
+        parser.error("--skip must be non-negative and --skip + --limit at most 1000000")
     if args.synthetic == (args.dump is not None):
         parser.error("Specify exactly one of --dump or --synthetic")
+    if args.synthetic and args.skip:
+        parser.error("--skip is not supported with --synthetic")
 
+    source = (
+        io.BytesIO(gzip.compress(SYNTHETIC_XML))
+        if args.synthetic
+        else args.dump.open("rb")
+    )
+    with source:
+        _run(args, source)
+
+
+def _run(args: argparse.Namespace, source: BinaryIO) -> None:
+    """Run the benchmark with the input already open.
+
+    :param args: Validated command-line options.
+    :param source: Open compressed input.
+    """
     # Never follow an output-directory symlink outside this worktree.
     if not OUTPUT_DIR.resolve().is_relative_to(WORKTREE):
         raise RuntimeError("Output directory must be inside the worktree")
@@ -308,17 +337,15 @@ def main() -> None:
     fd = os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     os.close(fd)
     print(f"Output database: {output}", flush=True)
-    source = (
-        io.BytesIO(gzip.compress(SYNTHETIC_XML))
-        if args.synthetic
-        else args.dump.open("rb")
-    )
     started = time.perf_counter()
-    with source, sqlite3.connect(output) as db:
+    with sqlite3.connect(output) as db:
+        db.execute("PRAGMA journal_mode = MEMORY")
         db.execute("PRAGMA temp_store = MEMORY")
         db.executescript(SCHEMA)
         start = time.perf_counter()
-        count, compressed_bytes = _load(db, source, 2 if args.synthetic else args.limit)
+        scanned, count, compressed_bytes = _load(
+            db, source, 2 if args.synthetic else args.limit, args.skip
+        )
         load_seconds = time.perf_counter() - start
         start = time.perf_counter()
         _make_indexes(db)
@@ -356,7 +383,9 @@ def main() -> None:
             {
                 "synthetic_verified": args.synthetic,
                 "release_limit": 2 if args.synthetic else args.limit,
-                "releases_read": count,
+                "releases_skipped_requested": args.skip,
+                "releases_scanned": scanned,
+                "releases_indexed": count,
                 "compressed_bytes_read_with_readahead": compressed_bytes,
                 "load_seconds": load_seconds,
                 "index_seconds": index_seconds,
