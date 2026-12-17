@@ -36,6 +36,7 @@ from src.dashboard.components import (
     format_number,
     generate_bar_colours,
 )
+from src.pipeline.lookup_analytics import calculate_lookup_data
 
 _TOP_N = 20
 
@@ -57,154 +58,9 @@ class LookupTab:
     def __init__(self, data: dict) -> None:
         self._data = data
         # Pre-compute lookup data for speed (Item 23)
-        self._precomputed = self._precompute_lookup_data()
+        self._precomputed = calculate_lookup_data(data)
         self._artist_options = self._build_artist_options()
         self._song_options = self._build_song_options()
-
-    # ── Pre-computation (Item 23) ────────────────────────────────────────
-
-    def _precompute_lookup_data(self) -> dict:
-        """Pre-compute per-artist and per-song aggregations for fast lookup.
-
-        Uses the expanded DataFrame (with featured/remix artist rows) for
-        artist lookups so remix artists show all their remix songs.
-        Song lookups use regular valid_plays.
-
-        :return: Dict with pre-computed artist and song data
-        """
-        # Use expanded DF for artist data (includes featured/remix credits)
-        expanded = self._data.get("expanded_valid_plays")
-        if expanded is None:
-            expanded = self._data["valid_plays"]
-        artist_df = expanded.copy()
-
-        ts_a = pd.to_datetime(artist_df["timestamp"])
-        artist_df["_month_period"] = ts_a.dt.to_period("M")
-        artist_df["_hour"] = ts_a.dt.hour
-        artist_df["_day_num"] = ts_a.dt.weekday
-
-        # Use regular valid_plays for song data (no duplication needed)
-        song_df = self._data["valid_plays"].copy()
-        ts_s = pd.to_datetime(song_df["timestamp"])
-        song_df["_month_period"] = ts_s.dt.to_period("M")
-        song_df["_hour"] = ts_s.dt.hour
-        song_df["_day_num"] = ts_s.dt.weekday
-
-        # Per-artist monthly plays
-        artist_monthly = (
-            artist_df.groupby(["artistName", "_month_period"])
-            .agg(plays=("msPlayed", "size"), total_ms=("msPlayed", "sum"))
-            .reset_index()
-        )
-        artist_monthly.rename(columns={"_month_period": "month"}, inplace=True)
-        artist_monthly["month_str"] = artist_monthly["month"].astype(str)
-
-        # Per-artist yearly plays
-        artist_yearly = (
-            artist_df.groupby(["artistName", "year"])
-            .agg(plays=("msPlayed", "size"), total_ms=("msPlayed", "sum"))
-            .reset_index()
-        )
-
-        # Per-artist summary stats
-        artist_summary = (
-            artist_df.groupby("artistName")
-            .agg(
-                total_plays=("msPlayed", "size"),
-                total_ms=("msPlayed", "sum"),
-                unique_songs=("trackName", "nunique"),
-                first_listen=("timestamp", "min"),
-                last_listen=("timestamp", "max"),
-            )
-            .reset_index()
-        )
-
-        # Per-artist hourly/daily pattern
-        artist_hour_day = (
-            artist_df.groupby(["artistName", "_hour", "_day_num"])
-            .size()
-            .reset_index(name="plays")
-        )
-        artist_hour_day.rename(
-            columns={"_hour": "hour", "_day_num": "day_num"}, inplace=True
-        )
-
-        # Per-artist top songs per year (for stacked bar, Item 21)
-        artist_song_year = (
-            artist_df.groupby(["artistName", "trackName", "year"])
-            .size()
-            .reset_index(name="plays")
-        )
-
-        # Per-song monthly plays
-        song_monthly = (
-            song_df.groupby(["artistName", "trackName", "_month_period"])
-            .agg(plays=("msPlayed", "size"), total_ms=("msPlayed", "sum"))
-            .reset_index()
-        )
-        song_monthly.rename(columns={"_month_period": "month"}, inplace=True)
-        song_monthly["month_str"] = song_monthly["month"].astype(str)
-
-        # Per-song yearly plays
-        song_yearly = (
-            song_df.groupby(["artistName", "trackName", "year"])
-            .agg(plays=("msPlayed", "size"), total_ms=("msPlayed", "sum"))
-            .reset_index()
-        )
-
-        # Per-song summary stats
-        song_summary = (
-            song_df.groupby(["artistName", "trackName"])
-            .agg(
-                total_plays=("msPlayed", "size"),
-                total_ms=("msPlayed", "sum"),
-                first_listen=("timestamp", "min"),
-                last_listen=("timestamp", "max"),
-            )
-            .reset_index()
-        )
-
-        # Keep play-derived counts and dates, but include skip time in each total.
-        for result, source, keys in [
-            (artist_monthly, self._data["expanded_records"], ["artistName", "month"]),
-            (artist_yearly, self._data["expanded_records"], ["artistName", "year"]),
-            (artist_summary, self._data["expanded_records"], ["artistName"]),
-            (song_monthly, self._data["records"], ["artistName", "trackName", "month"]),
-            (song_yearly, self._data["records"], ["artistName", "trackName", "year"]),
-            (song_summary, self._data["records"], ["artistName", "trackName"]),
-        ]:
-            time_source = source.copy()
-            time_source["month"] = pd.to_datetime(
-                time_source["timestamp"]
-            ).dt.to_period("M")
-            totals = time_source.groupby(keys)["msPlayed"].sum()
-            result["total_ms"] = (
-                pd.MultiIndex.from_frame(result[keys]).map(totals)
-                if len(keys) > 1
-                else result[keys[0]].map(totals)
-            )
-
-        # Per-song hourly/daily pattern
-        song_hour_day = (
-            song_df.groupby(["artistName", "trackName", "_hour", "_day_num"])
-            .size()
-            .reset_index(name="plays")
-        )
-        song_hour_day.rename(
-            columns={"_hour": "hour", "_day_num": "day_num"}, inplace=True
-        )
-
-        return {
-            "artist_monthly": artist_monthly,
-            "artist_yearly": artist_yearly,
-            "artist_summary": artist_summary,
-            "artist_hour_day": artist_hour_day,
-            "artist_song_year": artist_song_year,
-            "song_monthly": song_monthly,
-            "song_yearly": song_yearly,
-            "song_summary": song_summary,
-            "song_hour_day": song_hour_day,
-        }
 
     # ── Layout ───────────────────────────────────────────────────────────
 

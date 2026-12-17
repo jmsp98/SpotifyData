@@ -48,6 +48,7 @@ from src.dashboard.components import (
     rank_top_songs,
     rank_top_albums,
 )
+from src.pipeline.listening_analytics import calculate_listening_streak
 
 _TOP_N = 20
 _MIN_ALBUM_TRACKS = 5
@@ -131,7 +132,7 @@ class OverviewTab:
         unique_artists = int(summary.iloc[0]["unique_artists"])
         unique_songs = int(summary.iloc[0]["unique_songs"])
         unique_albums = self._count_unique_albums(all_plays)
-        streak = self._calculate_listening_streak(daily)
+        streak = calculate_listening_streak(daily)
 
         # Row 1 — stat cards
         stat_cards = create_stat_cards_row(
@@ -1325,31 +1326,3 @@ class OverviewTab:
             valid_plays["albumName"].notna() & (valid_plays["albumName"] != "")
         ]
         return len(albums[["albumName", "artistName"]].drop_duplicates())
-
-    @staticmethod
-    def _calculate_listening_streak(daily: pd.DataFrame) -> int:
-        """Calculate longest consecutive days with listening activity.
-
-        :param daily: Daily listening DataFrame
-        :return: Longest streak in days
-        """
-        df = daily.copy()
-        df["date"] = pd.to_datetime(df["date"])
-        active_days = (
-            df[df["hours_listened"] > 0]["date"].sort_values().reset_index(drop=True)
-        )
-
-        if active_days.empty:
-            return 0
-
-        diffs = active_days.diff().dt.days
-        streak = 1
-        max_streak = 1
-        for d in diffs.iloc[1:]:
-            if d == 1:
-                streak += 1
-                max_streak = max(max_streak, streak)
-            else:
-                streak = 1
-
-        return max_streak
