@@ -200,3 +200,26 @@
     border-color: #22D3EE !important;
     transform: translateY(-2px);
 }
+
+/* Mobile: the sidebar is an overlay. Page margin stays at the collapsed width
+   (60px) regardless of state, so content is never pushed under the sidebar.
+   The sidebar width is still set inline by the toggle callback (it can cover
+   content when expanded). Labels are hidden only while the callback has added
+   the `sidebar--collapsed` class. */
+@media (max-width: 700px) {
+    #page-content {
+        margin-left: 60px !important;
+        padding: 16px !important;
+    }
+    #sidebar.sidebar--collapsed #sidebar-title,
+    #sidebar.sidebar--collapsed .sidebar-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px !important;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+    }
+}

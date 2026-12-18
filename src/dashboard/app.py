@@ -37,6 +37,7 @@ from src.dashboard.tabs.genres import GenresTab
 from src.dashboard.tabs.lookup import LookupTab
 from src.dashboard.tabs.rediscover import RediscoverTab
 from src.dashboard.components import rank_top_artists
+from src.dashboard.history_coverage import history_coverage
 from src.artwork import ArtworkService
 
 logger = logging.getLogger(__name__)
@@ -307,6 +308,7 @@ class DashboardApp:
         sidebar = html.Div(
             [brand, html.Div(nav_links), collapse_btn],
             id="sidebar",
+            className="sidebar",
             style={
                 "position": "fixed",
                 "top": "0",
@@ -515,6 +517,7 @@ class DashboardApp:
         @self._app.callback(
             [
                 Output("sidebar", "style"),
+                Output("sidebar", "className"),
                 Output("page-content", "style"),
                 Output("collapse-icon", "className"),
                 Output("sidebar-collapsed", "data"),
@@ -548,6 +551,7 @@ class DashboardApp:
                     "minHeight": "100vh",
                     "transition": "margin-left 0.3s",
                 }
+                sidebar_class = "sidebar sidebar--collapsed"
                 icon = "bi bi-chevron-right"
             else:
                 sidebar_style = {
@@ -570,9 +574,16 @@ class DashboardApp:
                     "minHeight": "100vh",
                     "transition": "margin-left 0.3s",
                 }
+                sidebar_class = "sidebar"
                 icon = "bi bi-chevron-left"
 
-            return sidebar_style, content_style, icon, new_collapsed
+            return (
+                sidebar_style,
+                sidebar_class,
+                content_style,
+                icon,
+                new_collapsed,
+            )
 
     def _register_navigation(self) -> None:
         """Register nav-link click -> active-tab store callback."""
@@ -876,11 +887,7 @@ class DashboardApp:
                                 "maxWidth": "520px",
                             },
                         ),
-                        html.P(
-                            "Podcast and audiobook records without a song, and video, "
-                            "are excluded from this dashboard.",
-                            style={"color": TEXT_SECONDARY, "fontSize": "14px"},
-                        ),
+                        history_coverage(self._data),
                         review,
                         # Nav tiles
                         html.Div(
