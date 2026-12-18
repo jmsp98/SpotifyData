@@ -1,8 +1,23 @@
 # Import overlap warning: design note (issue #84 follow-up, revised)
 
-Status: design only. No implementation. Builds on
-`docs/import-safety-investigation.md`. Synthetic examples only; nothing here
-was checked against any listener's exports, and no tests were run.
+> **Implementation status (18 December 2026):** The sections below are the
+> original design and are kept as history. Current state: cache schema is now
+> 10 (sections 9 and 11 say 9, which was the earlier plan). The summary is
+> derived from loader-parsed rows and exact-byte digests, and only the aggregate
+> is stored. Cache generation revalidates input identity; it does not capture a
+> point-in-time snapshot, so partial reads and change-back between reads remain
+> possible (section 3). The single-file path skips overlap analysis.
+>
+> Synthetic performance, measured by an independent agent: 120,000 synthetic
+> records with unique, minute-spaced timestamps, split into two equal files.
+> Median of five fresh process loader runs. Baseline (same loader, no overlap
+> analysis): 0.127 s, peak RSS 247.9 MiB. Revised (with overlap analysis):
+> 0.321 s, peak RSS 256.0 MiB. These figures depend on workload and machine.
+> They are not end-to-end app or browser timings. Pairwise comparison and memory
+> use scale with file count and record count (section 10).
+
+The original design below builds on `docs/import-safety-investigation.md`.
+Its examples are synthetic; no listener's exports were checked.
 
 ## 1. Goal, scope and non-goals
 

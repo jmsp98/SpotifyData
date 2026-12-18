@@ -4,9 +4,14 @@ import hashlib
 import io
 import time
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 import pandas as pd
 
+from src.pipeline.import_overlap import (
+    _summarise_parsed_import_overlap,
+    _validate_history_rows,
+)
 from src.pipeline.sources import SourceChangedError, source_files, update_source_hash
 
 logger = logging.getLogger(__name__)
@@ -35,6 +40,7 @@ class Loader:
         self._raw_dataframe = None
         self._source_hash: str | None = None
         self._source_digests: list[tuple[str, str]] = []
+        self._import_overlap: dict | None = None
 
     def load(self) -> "Loader":
         """Load streaming history JSON files.
@@ -63,6 +69,7 @@ class Loader:
 
         self._source_hash = None
         self._source_digests = []
+        self._import_overlap = None
         json_files = source_files(self._data_dir)
         if not json_files:
             raise FileNotFoundError(
@@ -72,24 +79,37 @@ class Loader:
             )
         hasher = hashlib.sha256()
         digests = []
-        for json_file in json_files:
-            try:
-                contents = json_file.read_bytes()
-            except FileNotFoundError:
-                if source_files(self._data_dir) != json_files:
-                    raise SourceChangedError() from None
-                raise
-            digests.append(
-                (json_file.name, update_source_hash(hasher, json_file, contents))
-            )
-            # Decode explicitly to preserve the original UTF-8 and JSON error semantics.
-            data = json.load(io.StringIO(contents.decode("utf-8"), newline=None))
-            all_records.extend(data)
+
+        def read_contents() -> Iterator[tuple[str, object]]:
+            for json_file in json_files:
+                try:
+                    contents = json_file.read_bytes()
+                except FileNotFoundError:
+                    if source_files(self._data_dir) != json_files:
+                        raise SourceChangedError() from None
+                    raise
+                digest = update_source_hash(hasher, json_file, contents)
+                digests.append((json_file.name, digest))
+                # Preserve the loader's UTF-8 and JSON error semantics.
+                data = json.load(io.StringIO(contents.decode("utf-8"), newline=None))
+                del contents
+                if len(json_files) == 1:
+                    _validate_history_rows(data)
+                yield digest, data
+                all_records.extend(data)
+
+        if len(json_files) == 1:
+            for _ in read_contents():
+                pass
+            overlap = {"files": [], "identical_groups": [], "overlapping_pairs": []}
+        else:
+            overlap = _summarise_parsed_import_overlap(read_contents())
 
         if source_files(self._data_dir) != json_files:
             raise SourceChangedError()
         self._source_hash = hasher.hexdigest()
         self._source_digests = digests
+        self._import_overlap = overlap
 
         return all_records
 
@@ -102,6 +122,11 @@ class Loader:
     def source_digests(self) -> list[tuple[str, str]]:
         """Ordered filename and byte digest pairs from the last successful load."""
         return self._source_digests.copy()
+
+    @property
+    def import_overlap(self) -> dict | None:
+        """Privacy-limited overlap summary from the last successful load."""
+        return self._import_overlap
 
     @property
     def raw_records(self) -> list[dict] | None:

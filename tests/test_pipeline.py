@@ -417,7 +417,10 @@ def test_noop_enrichment_preserves_results(history_dir: Path) -> None:
     enriched = RunPipeline(data_dir=history_dir, album_enricher=lambda albums: albums)
     enriched.run()
     for name, frame in baseline.get_all_data().items():
-        pd.testing.assert_frame_equal(frame, enriched.get_all_data()[name])
+        if isinstance(frame, pd.DataFrame):
+            pd.testing.assert_frame_equal(frame, enriched.get_all_data()[name])
+        else:
+            assert frame == enriched.get_all_data()[name]
 
 
 def test_pipeline_reads_explicit_history_path(
