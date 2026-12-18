@@ -1,0 +1,144 @@
+"""User journeys against generated listening history, not personal data."""
+
+import os
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("RUN_BROWSER_TESTS") != "1",
+    reason="Set RUN_BROWSER_TESTS=1 and install the browser group to opt in",
+)
+
+
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop-1440x900", "mobile-390x844"],
+)
+def test_home_and_rediscover_lookup_journey(page) -> None:
+    from playwright.sync_api import expect
+
+    assert page.evaluate("[innerWidth, innerHeight]") == list(
+        page.viewport_size.values()
+    )
+    expect(page.get_by_role("heading", name="Your Music in Full")).to_be_visible()
+    warning = page.locator("#import-overlap-warning")
+    expect(warning).to_be_visible()
+    expect(warning).to_contain_text("Overlapping date ranges")
+    expect(warning).to_contain_text("1 record with matching details")
+    coverage = page.locator("#history-coverage")
+    expect(coverage).to_be_visible()
+    expect(coverage).to_contain_text("1 January 2020 to 1 July 2024")
+    expect(coverage).to_contain_text("52 included records; 52 plays")
+    expect(coverage).to_contain_text("1 overlong record")
+    review = page.locator("#tab-panel-home details")
+    review.locator("summary").click()
+    row = review.locator("tbody tr")
+    expect(row).to_have_count(1)
+    expect(row).to_be_visible()
+    expect(row.locator("td")).to_have_text(
+        [
+            "2024-06-01 00:00:00",
+            "Excluded",
+            "Synthetic Artist",
+            "Synthetic Album",
+            "1 hour 0 minutes 0.001 seconds",
+        ]
+    )
+
+    sidebar = page.locator("#sidebar")
+    navigation = page.get_by_role("navigation", name="Main navigation")
+    home = navigation.get_by_role("button", name="Home", exact=True)
+    rediscover = navigation.get_by_role("button", name="Rediscover", exact=True)
+    lookup = navigation.get_by_role("button", name="Lookup", exact=True)
+    expect(home).to_have_attribute("aria-current", "page")
+    expect(navigation.locator('[aria-current="page"]')).to_have_count(1)
+    toggle = page.get_by_role("button", name="Collapse sidebar")
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    toggle.focus()
+    expect(toggle).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(sidebar).to_have_class("sidebar sidebar--collapsed")
+    expect(sidebar).to_have_css("width", "60px")
+    toggle = page.get_by_role("button", name="Expand sidebar")
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    for label, indicator in [
+        ("Home", "H"),
+        ("Overview", "O"),
+        ("Your Music in Full", "MF"),
+        ("Artists", "Ar"),
+        ("Songs", "S"),
+        ("Rediscover", "R"),
+        ("Albums", "Al"),
+        ("Genres", "G"),
+        ("Lookup", "L"),
+    ]:
+        control = navigation.get_by_role("button", name=label, exact=True)
+        expect(control).to_be_visible()
+        visual_label = control.get_by_text(indicator, exact=True)
+        expect(visual_label).to_be_visible()
+        box = visual_label.bounding_box()
+        sidebar_box = sidebar.bounding_box()
+        assert box["width"] > 1 and box["height"] > 1
+        assert box["x"] >= sidebar_box["x"]
+        assert box["x"] + box["width"] <= sidebar_box["x"] + sidebar_box["width"]
+    if page.viewport_size["width"] == 390:
+        expect(page.locator("#page-content")).to_have_css("margin-left", "60px")
+    toggle.focus()
+    page.keyboard.press("Space")
+    expect(sidebar).to_have_class("sidebar")
+    toggle = page.get_by_role("button", name="Collapse sidebar")
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    toggle.focus()
+    page.keyboard.press("Enter")
+    expect(sidebar).to_have_class("sidebar sidebar--collapsed")
+
+    rediscover.focus()
+    expect(rediscover).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("#tab-panel-rediscover")).to_be_visible()
+    expect(rediscover).to_have_attribute("aria-current", "page")
+    expect(home).not_to_have_attribute("aria-current", "page")
+    expect(navigation.locator('[aria-current="page"]')).to_have_count(1)
+    expect(page.locator("#rediscover-rules")).to_contain_text(
+        "Your imported history may not include your latest listening."
+    )
+    expect(page.locator("#lookup-search")).to_have_count(0)
+    songs = page.locator("#rediscover-song-list")
+    expect(
+        songs.get_by_role("button", name="Synthetic Sunrise", exact=False)
+    ).to_be_visible()
+    expect(
+        songs.get_by_role("button", name="Synthetic Moonlight", exact=False)
+    ).to_be_visible()
+    # The consecutive identical handoff checks a repeated request with unchanged data.
+    for song, count in [
+        ("Synthetic Sunrise", 26),
+        ("Synthetic Sunrise", 26),
+        ("Synthetic Moonlight", 25),
+        ("Synthetic Sunrise", 26),
+    ]:
+        songs.get_by_role("button", name=song, exact=False).click()
+        detail = page.locator("#rediscover-detail")
+        expect(detail.get_by_role("heading", name=song)).to_be_visible()
+        expect(detail).to_contain_text(f"Total qualifying plays: {count}")
+        button = page.get_by_role("button", name="View song profile")
+        expect(button).to_be_enabled()
+        button.click()
+        expect(page.locator("#tab-panel-lookup")).to_be_visible()
+        expect(lookup).to_have_attribute("aria-current", "page")
+        expect(rediscover).not_to_have_attribute("aria-current", "page")
+        expect(navigation.locator('[aria-current="page"]')).to_have_count(1)
+        expect(page.locator("#lookup-type")).to_contain_text("Song")
+        expect(page.locator("#lookup-search")).to_contain_text(
+            f"{song} - Synthetic Artist"
+        )
+        expect(
+            page.locator("#lookup-content").get_by_role("heading", name=song)
+        ).to_be_visible()
+        expect(page.locator("#lookup-content")).to_contain_text("Total Plays")
+        expect(page.locator("#lookup-content")).to_contain_text(str(count))
+        rediscover.click()
+        expect(page.locator("#tab-panel-rediscover")).to_be_visible()
+        expect(rediscover).to_have_attribute("aria-current", "page")

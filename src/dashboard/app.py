@@ -67,15 +67,25 @@ LOOPBACK_HOST = "127.0.0.1"
 
 # ── Navigation items ─────────────────────────────────────────────────────────
 NAV_ITEMS = [
-    {"id": "home", "label": "Home", "icon": "bi bi-house-fill"},
-    {"id": "overview", "label": "Overview", "icon": "bi bi-house-fill"},
-    {"id": "music_in_full", "label": "Your Music in Full", "icon": "bi bi-gift-fill"},
-    {"id": "artists", "label": "Artists", "icon": "bi bi-person-fill"},
-    {"id": "songs", "label": "Songs", "icon": "bi bi-music-note-beamed"},
-    {"id": "rediscover", "label": "Rediscover", "icon": "bi bi-arrow-counterclockwise"},
-    {"id": "albums", "label": "Albums", "icon": "bi bi-disc-fill"},
-    {"id": "genres", "label": "Genres", "icon": "bi bi-collection-fill"},
-    {"id": "lookup", "label": "Lookup", "icon": "bi bi-search"},
+    {"id": "home", "label": "Home", "icon": "bi bi-house-fill", "short": "H"},
+    {"id": "overview", "label": "Overview", "icon": "bi bi-house-fill", "short": "O"},
+    {
+        "id": "music_in_full",
+        "label": "Your Music in Full",
+        "icon": "bi bi-gift-fill",
+        "short": "MF",
+    },
+    {"id": "artists", "label": "Artists", "icon": "bi bi-person-fill", "short": "Ar"},
+    {"id": "songs", "label": "Songs", "icon": "bi bi-music-note-beamed", "short": "S"},
+    {
+        "id": "rediscover",
+        "label": "Rediscover",
+        "icon": "bi bi-arrow-counterclockwise",
+        "short": "R",
+    },
+    {"id": "albums", "label": "Albums", "icon": "bi bi-disc-fill", "short": "Al"},
+    {"id": "genres", "label": "Genres", "icon": "bi bi-collection-fill", "short": "G"},
+    {"id": "lookup", "label": "Lookup", "icon": "bi bi-search", "short": "L"},
 ]
 
 
@@ -232,10 +242,11 @@ class DashboardApp:
         """
         brand = html.Div(
             [
-                html.I(
-                    className="bi bi-headphones",
+                html.Span(
+                    "LH",
                     style={
-                        "fontSize": "28px",
+                        "fontSize": "16px",
+                        "fontWeight": "700",
                         "color": ACCENT,
                         "marginRight": "10px",
                     },
@@ -263,9 +274,13 @@ class DashboardApp:
         nav_links = []
         for item in NAV_ITEMS:
             nav_links.append(
-                html.Div(
+                html.Button(
                     [
-                        html.I(className=item["icon"], style={"fontSize": "18px"}),
+                        html.Span(
+                            item["short"],
+                            className="sidebar-indicator",
+                            **{"aria-hidden": "true"},
+                        ),
                         html.Span(
                             item["label"],
                             className="sidebar-label",
@@ -273,11 +288,18 @@ class DashboardApp:
                         ),
                     ],
                     id=f"nav-{item['id']}",
+                    className="sidebar-nav-button",
+                    type="button",
+                    title=item["label"],
+                    **{
+                        "aria-label": item["label"],
+                        "aria-current": "page" if item["id"] == "home" else "false",
+                    },
                     n_clicks=0,
                     style={
                         "display": "flex",
                         "alignItems": "center",
-                        "padding": "10px 16px",
+                        "padding": "10px",
                         "cursor": "pointer",
                         "borderRadius": "6px",
                         "margin": "2px 8px",
@@ -287,13 +309,20 @@ class DashboardApp:
                 )
             )
 
-        collapse_btn = html.Div(
-            html.I(
-                className="bi bi-chevron-left",
+        collapse_btn = html.Button(
+            html.Span(
+                "<",
+                className="sidebar-collapse-icon",
                 id="collapse-icon",
-                style={"fontSize": "16px"},
+                **{"aria-hidden": "true"},
             ),
             id="sidebar-toggle",
+            type="button",
+            **{
+                "aria-label": "Collapse sidebar",
+                "aria-expanded": "true",
+                "aria-controls": "sidebar-navigation",
+            },
             n_clicks=0,
             style={
                 "display": "flex",
@@ -308,7 +337,15 @@ class DashboardApp:
         )
 
         sidebar = html.Div(
-            [brand, html.Div(nav_links), collapse_btn],
+            [
+                brand,
+                html.Nav(
+                    nav_links,
+                    id="sidebar-navigation",
+                    **{"aria-label": "Main navigation"},
+                ),
+                collapse_btn,
+            ],
             id="sidebar",
             className="sidebar",
             style={
@@ -521,8 +558,10 @@ class DashboardApp:
                 Output("sidebar", "style"),
                 Output("sidebar", "className"),
                 Output("page-content", "style"),
-                Output("collapse-icon", "className"),
                 Output("sidebar-collapsed", "data"),
+                Output("collapse-icon", "children"),
+                Output("sidebar-toggle", "aria-label"),
+                Output("sidebar-toggle", "aria-expanded"),
             ],
             Input("sidebar-toggle", "n_clicks"),
             State("sidebar-collapsed", "data"),
@@ -554,7 +593,6 @@ class DashboardApp:
                     "transition": "margin-left 0.3s",
                 }
                 sidebar_class = "sidebar sidebar--collapsed"
-                icon = "bi bi-chevron-right"
             else:
                 sidebar_style = {
                     "position": "fixed",
@@ -577,14 +615,15 @@ class DashboardApp:
                     "transition": "margin-left 0.3s",
                 }
                 sidebar_class = "sidebar"
-                icon = "bi bi-chevron-left"
 
             return (
                 sidebar_style,
                 sidebar_class,
                 content_style,
-                icon,
                 new_collapsed,
+                ">" if new_collapsed else "<",
+                "Expand sidebar" if new_collapsed else "Collapse sidebar",
+                "false" if new_collapsed else "true",
             )
 
     def _register_navigation(self) -> None:
@@ -617,7 +656,7 @@ class DashboardApp:
                     {
                         "display": "flex",
                         "alignItems": "center",
-                        "padding": "10px 16px",
+                        "padding": "10px",
                         "cursor": "pointer",
                         "borderRadius": "6px",
                         "margin": "2px 8px",
@@ -628,6 +667,13 @@ class DashboardApp:
                 )
 
             return styles
+
+        @self._app.callback(
+            [Output(f"nav-{item['id']}", "aria-current") for item in NAV_ITEMS],
+            Input("active-tab", "data"),
+        )
+        def mark_current_navigation(active):
+            return ["page" if item["id"] == active else "false" for item in NAV_ITEMS]
 
     def _register_tab_visibility(self) -> None:
         """Toggle visibility of tab panels based on active tab."""

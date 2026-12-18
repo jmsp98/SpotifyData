@@ -201,6 +201,68 @@
     transform: translateY(-2px);
 }
 
+/* Sidebar controls remain usable without the external icon font or Bootstrap. */
+#sidebar-navigation {
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.sidebar-nav-button,
+#sidebar-toggle {
+    box-sizing: border-box;
+    background: transparent;
+    border: 0;
+    font: inherit;
+    text-align: left;
+}
+
+.sidebar-nav-button {
+    width: calc(100% - 16px);
+    min-height: 44px;
+}
+
+.sidebar-indicator {
+    flex: 0 0 24px;
+    text-align: center;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+#sidebar.sidebar--collapsed .sidebar-nav-button {
+    width: calc(100% - 8px);
+    margin: 2px 4px !important;
+    padding: 10px 6px !important;
+}
+
+#sidebar-toggle {
+    width: 100%;
+    min-height: 44px;
+    flex-shrink: 0;
+}
+
+.sidebar-collapse-icon {
+    font-size: 20px;
+    line-height: 1;
+}
+
+.sidebar-nav-button:focus-visible,
+#sidebar-toggle:focus-visible {
+    outline: 2px solid #22D3EE;
+    outline-offset: -3px;
+}
+
+#sidebar.sidebar--collapsed #sidebar-title,
+#sidebar.sidebar--collapsed .sidebar-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px !important;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+}
+
 /* Mobile: the sidebar is an overlay. Page margin stays at the collapsed width
    (60px) regardless of state, so content is never pushed under the sidebar.
    The sidebar width is still set inline by the toggle callback (it can cover
@@ -210,16 +272,5 @@
     #page-content {
         margin-left: 60px !important;
         padding: 16px !important;
-    }
-    #sidebar.sidebar--collapsed #sidebar-title,
-    #sidebar.sidebar--collapsed .sidebar-label {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        padding: 0;
-        margin: -1px !important;
-        overflow: hidden;
-        clip: rect(0, 0, 0, 0);
-        white-space: nowrap;
     }
 }
