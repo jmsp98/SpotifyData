@@ -35,6 +35,7 @@ from src.dashboard.app import DashboardApp
 from src.artwork import ArtworkService
 from src.pipeline.discogs_enrichment import DiscogsEnrichment
 from src.pipeline.runner import RunPipeline
+from src.pipeline.sources import SourceChangedError
 
 logging.basicConfig(
     level=logging.INFO,
@@ -94,14 +95,17 @@ def _open_browser(port: int) -> None:
 # ── Pipeline execution ───────────────────────────────────────────────────────
 
 
-def _run_pipeline(enrichment: DiscogsEnrichment) -> dict:
+def _run_pipeline(enrichment: DiscogsEnrichment, source_hash: str) -> dict:
     """Execute the data pipeline and return the results dictionary.
 
     :param enrichment: Local Discogs lookup coordinator for this launch
+    :param source_hash: Source identity used to configure enrichment
     :return: Dictionary of pipeline outputs (DataFrames and objects)
     """
     logger.info("Running data pipeline …")
-    pipeline = RunPipeline(album_enricher=enrichment.enrich)
+    pipeline = RunPipeline(
+        album_enricher=enrichment.enrich, expected_source_hash=source_hash
+    )
     pipeline.run()
     return pipeline.get_all_data()
 
@@ -112,21 +116,30 @@ def _load_or_run_pipeline(reprocess: bool) -> dict:
     :param reprocess: If True, ignore any existing cache and re-run
     :return: Dictionary of pipeline outputs
     """
-    enrichment = DiscogsEnrichment(compute_raw_data_hash())
+    source_hash = compute_raw_data_hash()
+    enrichment = DiscogsEnrichment(source_hash)
     if (
         not reprocess
         and not enrichment.needs_refresh
         and is_cache_valid(enrichment_fingerprint=enrichment.fingerprint)
     ):
         logger.info("Cache is valid — loading cached data")
-        data = load_cache()
+        data = load_cache(
+            source_hash=source_hash, enrichment_fingerprint=enrichment.fingerprint
+        )
         if data is not None:
+            if compute_raw_data_hash() != source_hash:
+                raise SourceChangedError()
             return data
         logger.warning("Cache load failed — falling back to pipeline run")
 
-    data = _run_pipeline(enrichment)
+    data = _run_pipeline(enrichment, source_hash)
     data["discogs_warning"] = enrichment.warning
-    save_cache(data, enrichment_fingerprint=enrichment.fingerprint)
+    save_cache(
+        data, enrichment_fingerprint=enrichment.fingerprint, source_hash=source_hash
+    )
+    if compute_raw_data_hash() != source_hash:
+        raise SourceChangedError()
     return data
 
 
@@ -172,7 +185,7 @@ def main() -> None:
     # 1. Data
     try:
         data = _load_or_run_pipeline(reprocess=args.reprocess)
-    except FileNotFoundError as error:
+    except (FileNotFoundError, SourceChangedError) as error:
         logger.error("%s", error)
         sys.exit(1)
 

@@ -268,13 +268,21 @@ def _worker_cold() -> dict[str, Any]:
     )
     if valid:
         raise RuntimeError("Cold run found a valid cache; the cache was not cleared")
-    pipeline = mods.RunPipeline(album_enricher=enrichment.enrich)
+    pipeline = mods.RunPipeline(
+        album_enricher=enrichment.enrich, expected_source_hash=digest
+    )
     _, pipeline_s = _timed(pipeline.run)
     data, collect_s = _timed(pipeline.get_all_data)
     data["discogs_warning"] = enrichment.warning
     _, save_s = _timed(
-        lambda: mods.save_cache(data, enrichment_fingerprint=enrichment.fingerprint)
+        lambda: mods.save_cache(
+            data,
+            enrichment_fingerprint=enrichment.fingerprint,
+            source_hash=pipeline.source_hash,
+        )
     )
+    if mods.compute_raw_data_hash() != digest:
+        raise RuntimeError("History changed during the cold run")
     _, app_s = _build_dashboard(mods, data)
     phases = {
         "compute_hash_s": hash_s,
@@ -313,9 +321,15 @@ def _load_warm(mods: SimpleNamespace) -> tuple[dict[str, Any], dict[str, float]]
     )
     if not valid or enrichment.needs_refresh:
         raise RuntimeError("Warm run found no valid cache")
-    data, load_s = _timed(mods.load_cache)
+    data, load_s = _timed(
+        lambda: mods.load_cache(
+            source_hash=digest, enrichment_fingerprint=enrichment.fingerprint
+        )
+    )
     if data is None:
         raise RuntimeError("Warm run could not load the cache")
+    if mods.compute_raw_data_hash() != digest:
+        raise RuntimeError("History changed during the warm run")
     return data, {
         "compute_hash_s": hash_s,
         "discogs_lookup_s": enrichment_s,

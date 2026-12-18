@@ -18,10 +18,15 @@ def test_period_recomputes_cached_pipeline_results_without_double_counting(
     pipeline_data: dict, history_dir: Path, tmp_path: Path
 ) -> None:
     """A UTC day keeps skips in time and preserves resolved artist credits."""
-    from src.dashboard.cache import load_cache, save_cache
+    from src.dashboard.cache import compute_raw_data_hash, load_cache, save_cache
 
     cache_dir = tmp_path / "period-cache"
-    save_cache(pipeline_data, history_dir, cache_dir)
+    save_cache(
+        pipeline_data,
+        history_dir,
+        cache_dir,
+        source_hash=compute_raw_data_hash(history_dir),
+    )
     cached = load_cache(cache_dir)
     result = select_period(
         cached, "custom", start_date="2023-12-31", end_date="2023-12-31"

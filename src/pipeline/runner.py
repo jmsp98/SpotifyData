@@ -12,6 +12,7 @@ import pandas as pd
 
 from src.pipeline.time_aggregation import TimeAggregator
 from src.pipeline.loader import DATA_DIR, Loader
+from src.pipeline.sources import SourceChangedError
 from src.pipeline.preprocessor import DataPreprocessor
 from src.pipeline.aggregations import Aggregator
 from src.pipeline.constants import MIN_PLAY_MS
@@ -45,6 +46,7 @@ class RunPipeline:
         self,
         data_dir: Path = DATA_DIR,
         album_enricher: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
+        expected_source_hash: str | None = None,
     ) -> None:
         """Configure the input and optional album enrichment.
 
@@ -55,9 +57,12 @@ class RunPipeline:
 
         :param data_dir: Directory containing streaming history JSON files
         :param album_enricher: Optional function returning album metadata
+        :param expected_source_hash: Required source identity before enrichment, if set
         """
         self._data_dir = data_dir
         self._album_enricher = album_enricher
+        self._expected_source_hash = expected_source_hash
+        self.source_hash: str | None = None
         self._enrichment_columns: list[str] = []
         self._all_plays: pd.DataFrame | None = None
         self._valid_plays: pd.DataFrame | None = None
@@ -69,8 +74,15 @@ class RunPipeline:
         :return: All plays DataFrame (including sub-threshold)
         """
         logger.info("Loading streaming history")
+        self.source_hash = None
         loader = Loader(self._data_dir)
         loader.load()
+        self.source_hash = loader.source_hash
+        if (
+            self._expected_source_hash is not None
+            and self.source_hash != self._expected_source_hash
+        ):
+            raise SourceChangedError()
 
         preprocessor = DataPreprocessor()
         preprocessor.process(loader.raw_dataframe)

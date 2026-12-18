@@ -9,7 +9,7 @@ exports overlap or contain repeated records. Run the characterisation suite with
 behaviour record the current implementation; they are not requirements to keep
 that behaviour. Update them when a safe design is implemented.
 
-## Current behaviour
+## Investigation findings before the cache changes
 
 - `Loader` reads every file matching `Streaming_History_Audio_*.json`, sorted by
   filename, and concatenates rows. It does not identify export batches, attach
@@ -46,7 +46,36 @@ that behaviour. Update them when a safe design is implemented.
   Cache validity checks metadata and source hash, not pickle integrity;
   `load_cache` separately rejects unreadable or inappropriate contents.
 
-## Recommended policy, not implemented
+## Cache/source-byte follow-up
+
+The loader now hashes each file from the same bytes it decodes and parses, in
+filename order. It retains ordered per-file byte digests in memory for future
+overlap analysis; these are not logged or persisted. It re-lists matching names
+after reading and aborts on a changed set. The launcher checks the parsed source
+identity against the one used for enrichment, and checks current source bytes
+before saving and again before returning. Cache hits check the identity in the
+same cache file that is loaded, and recheck the sources before returning. The
+cache schema was bumped, so earlier caches are rebuilt.
+
+Each cache file contains a metadata header followed by its pickle. A new file is
+written privately in the cache directory and replaces the previous file only
+after writing and checking inputs. Failed writes and replacement errors leave
+the previous file intact. The launcher never falls back to a cache whose input
+identity does not match. A process killed during writing may leave a sensitive
+temporary file in the cache directory. This is not a durable transaction: there
+is no fsync, power-loss guarantee, writer lock or automatic orphan cleanup.
+Concurrent launches can replace each other's generations; a reader checks the
+generation it opens, but no guarantee is made about which writer wins.
+
+These checks do **not** make a point-in-time snapshot. Individual reads may
+observe concurrent writes; different files are read at different times, and a
+change and reversal between checks can go unnoticed. A change after the final
+check can make the displayed dashboard stale. The stored identity nevertheless
+describes the exact byte sequences supplied to the parser, not a later re-read.
+Stop changing files before launching and keep them unchanged while using the
+dashboard. This work does not detect overlap or establish event identity.
+
+## Recommended policy, not yet fully implemented
 
 1. Keep original exports private and unchanged. Stage each selected import as a
    separately identified batch, recording source provenance and row occurrence
@@ -91,20 +120,19 @@ that behaviour. Update them when a safe design is implemented.
   anything, and preserve backups when uncertain. Files with the same name can
   overwrite each other in Finder; do not assume replacement merges history.
 - If a rebuild fails, stop changing files and restore the known-good source set
-  from backup; relaunch. If the intact old cache matches, it can be reused;
-  otherwise a successful rebuild is needed. A cache destroyed by interruption
-  cannot be recovered by this application: restore a trusted backup if available,
-  or rebuild from intact source files. Cache files are local pickle files; never
-  restore or open an untrusted cache. Reprocessing does not fix overlapping or
-  missing input files.
+  from backup; relaunch. If the old cache matches, it can be reused; otherwise a
+  successful rebuild is needed. An interrupted write may leave a temporary
+  cache file containing sensitive data; remove it only when no dashboard launch
+  is running. Cache files are local pickle files; never restore or open an
+  untrusted cache. Reprocessing does not fix overlapping or missing input files.
 
 ## Remaining gaps
 
 The tests do not establish a reliable cross-export event identity, real export
 coverage, the frequency of overlap, or a suitable listener-facing reconciliation
 workflow. They do not simulate every file-read race, an actual process kill,
-power loss, disk durability failure, concurrent writers, metadata partial writes,
+power loss, disk durability failure, concurrent writers, all partial writes,
 or the full browser startup. The launcher failure test substitutes enrichment
 and runs the real pipeline and cache against synthetic paths; it is not an
-end-to-end UI test. Snapshot semantics, transactional cache design, user choice,
-privacy retention and recovery UX require follow-up design and implementation.
+end-to-end UI test. Point-in-time snapshot semantics, durable cache transactions,
+user choice, privacy retention and recovery UX require follow-up design and implementation.

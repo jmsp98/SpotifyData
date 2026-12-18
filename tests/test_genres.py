@@ -9,7 +9,7 @@ from dash import Dash, html
 from plotly.utils import PlotlyJSONEncoder
 
 from src.dashboard.app import DashboardApp
-from src.dashboard.cache import load_cache, save_cache
+from src.dashboard.cache import compute_raw_data_hash, load_cache, save_cache
 from src.dashboard.tabs.genres import GenresTab
 from src.pipeline.runner import RunPipeline
 
@@ -331,7 +331,12 @@ def test_genres_year_and_cache_round_trip(
     classified_data: dict, history_dir, tmp_path
 ) -> None:
     cache_dir = tmp_path / "genre-cache"
-    save_cache(classified_data, history_dir, cache_dir)
+    save_cache(
+        classified_data,
+        history_dir,
+        cache_dir,
+        source_hash=compute_raw_data_hash(history_dir),
+    )
     cached = load_cache(cache_dir)
     result = _update(cached, "genres", "plays", "year", 2024)
     assert _rows(result) == [
