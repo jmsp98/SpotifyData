@@ -1,20 +1,21 @@
 """Summarise possible overlap between in-memory history file contents.
 
-This module does not read files, log input or change records. The input bytes
-must be the same bytes supplied to the loader; no snapshot is taken here.
+This module does not read files, log input or change records. When called with
+parsed rows, their digest must come from the exact bytes that were parsed.
 """
 
 import hashlib
 import json
 import math
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from itertools import combinations
 from typing import Any
 
 import pandas as pd
 
 
-def summarise_import_overlap(file_contents: list[bytes]) -> dict[str, Any]:
+def summarise_import_overlap(file_contents: Iterable[bytes]) -> dict[str, Any]:
     """Summarise possible overlap in ordered, UTF-8 JSON history files.
 
     File numbers are one-based positions in the input, not filenames. Each file
@@ -37,15 +38,29 @@ def summarise_import_overlap(file_contents: list[bytes]) -> dict[str, Any]:
     :param file_contents: Exact bytes of each file, in caller-defined order
     :return: Privacy-limited aggregate overlap summary
     """
+    return _summarise_parsed_import_overlap(
+        (hashlib.sha256(content).hexdigest(), json.loads(content.decode("utf-8")))
+        for content in file_contents
+    )
+
+
+def _validate_history_rows(rows: Any) -> None:
+    """Reject anything other than a JSON array of objects."""
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("History file must contain an array of objects")
+
+
+def _summarise_parsed_import_overlap(
+    inputs: Iterable[tuple[str, Any]],
+) -> dict[str, Any]:
+    """Summarise ordered pairs of exact-byte SHA-256 digests and parsed rows."""
     files = []
     metadata = []
-    digest_groups: dict[bytes, list[int]] = defaultdict(list)
-    for number, content in enumerate(file_contents, 1):
-        rows = json.loads(content.decode("utf-8"))
-        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-            raise ValueError("History file must contain an array of objects")
+    digest_groups: dict[str, list[int]] = defaultdict(list)
+    for number, (digest, rows) in enumerate(inputs, 1):
+        _validate_history_rows(rows)
         if rows:
-            digest_groups[hashlib.sha256(content).digest()].append(number)
+            digest_groups[digest].append(number)
 
         timestamps = pd.to_datetime(
             [row.get("ts") if isinstance(row.get("ts"), str) else None for row in rows],

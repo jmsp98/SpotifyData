@@ -43,12 +43,29 @@ Double-click **`launch.command`**. Your browser opens the dashboard. The first
 start processes your data and takes a little while; later starts are fast. Close
 the Terminal window to stop the dashboard.
 
-If you add newer Spotify files later, the dashboard detects changed files when
-you launch again, but it does not detect overlapping records or warn you about
-them. Overlapping exports can count the same listening more than once. Stop the
-dashboard before changing files, keep private backups, and check which files you
-need before replacing or combining exports. A newer export may not contain all
-your older history. Never upload your history or cache files for help.
+When you import two or more files, the dashboard checks for identical files and
+overlapping date ranges. It warns you without displaying filenames or individual
+records and counts records it could not compare, including those with missing or
+unparseable timestamps. These checks and counts are not performed for a single
+file. The summary describes the processed import and may use saved results; it is
+not a live check. Relaunch after changing files.
+
+File numbers refer to the imported files named like
+`Streaming_History_Audio_*.json`, ordered by their names at import, starting with
+File 1. This computer ordering can differ from Finder's order, including for
+numbers and capital letters. Files may have changed since then, so do not identify
+or remove a file by number alone. Check your exports and their contents locally.
+
+All imported rows are retained, subject to the usual listening-statistics filters;
+overlapping exports can count the same listening more than once. Records with the
+same time, artist, song and duration are not necessarily duplicates: genuine
+repeats can match too, and zero matches do not rule out overlap. Each count compares
+only the two files named beside it, not distinct listening events; do not add
+counts together. Records without a usable time, artist, song or duration cannot be
+compared. Before changing files, stop the dashboard and make a private backup.
+Move unneeded files out of the history folder, then relaunch. Check what you need
+first: a newer export may not contain all your older history. Never upload history
+or cache files for help.
 
 ## Rediscover music
 

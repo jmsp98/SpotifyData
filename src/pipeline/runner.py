@@ -67,6 +67,7 @@ class RunPipeline:
         self._all_plays: pd.DataFrame | None = None
         self._valid_plays: pd.DataFrame | None = None
         self._overlong_records: pd.DataFrame | None = None
+        self._import_overlap: dict | None = None
 
     def load(self) -> pd.DataFrame:
         """Load streaming history data.
@@ -75,6 +76,7 @@ class RunPipeline:
         """
         logger.info("Loading streaming history")
         self.source_hash = None
+        self._import_overlap = None
         loader = Loader(self._data_dir)
         loader.load()
         self.source_hash = loader.source_hash
@@ -90,6 +92,7 @@ class RunPipeline:
         self._all_plays = preprocessor.all_plays
         self._valid_plays = preprocessor.valid_plays
         self._overlong_records = preprocessor.overlong_records
+        self._import_overlap = loader.import_overlap
         self._enrichment_columns = []
 
         if self._album_enricher is not None and "albumName" in self._all_plays:
@@ -202,6 +205,7 @@ class RunPipeline:
         ].copy()
         expanded = self._aggregator.expanded_records_df
         return {
+            "import_overlap": self._import_overlap,
             "valid_plays": self._valid_plays,
             "overlong_records": self._overlong_records.loc[
                 :,

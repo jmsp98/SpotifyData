@@ -38,6 +38,7 @@ from src.dashboard.tabs.lookup import LookupTab
 from src.dashboard.tabs.rediscover import RediscoverTab
 from src.dashboard.components import rank_top_artists
 from src.dashboard.history_coverage import history_coverage
+from src.dashboard.import_warning import import_warning
 from src.artwork import ArtworkService
 
 logger = logging.getLogger(__name__)
@@ -189,6 +190,7 @@ class DashboardApp:
                                 if self._data.get("discogs_warning")
                                 else []
                             )
+                            + [import_warning(self._data.get("import_overlap"))]
                             + [self._artwork_controls()]
                             + [
                                 html.Div(
