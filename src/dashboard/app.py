@@ -38,7 +38,7 @@ from src.dashboard.tabs.lookup import LookupTab
 from src.dashboard.tabs.rediscover import RediscoverTab
 from src.dashboard.components import rank_top_artists
 from src.dashboard.history_coverage import history_coverage
-from src.dashboard.import_warning import import_warning
+from src.dashboard.import_warning import has_identical_files, import_warning
 from src.artwork import ArtworkService
 
 logger = logging.getLogger(__name__)
@@ -189,8 +189,7 @@ class DashboardApp:
                     [
                         self._build_sidebar(),
                         html.Div(
-                            [import_warning(self._data.get("import_overlap"))]
-                            + [self._artwork_controls()]
+                            [self._artwork_controls()]
                             + [
                                 html.Div(
                                     [
@@ -881,6 +880,17 @@ class DashboardApp:
                 },
             )
 
+        identical_notice = (
+            html.P(
+                "Some imported files are identical. Check Imported history below "
+                "before changing files; nothing has been removed.",
+                id="identical-files-notice",
+                style={"color": WHITE, "margin": "24px 0 0"},
+            )
+            if has_identical_files(self._data.get("import_overlap"))
+            else None
+        )
+
         return html.Div(
             [
                 # Glow effect
@@ -924,8 +934,6 @@ class DashboardApp:
                                 "maxWidth": "520px",
                             },
                         ),
-                        history_coverage(self._data),
-                        review,
                         # Nav tiles
                         html.Div(
                             tile_elements,
@@ -934,6 +942,22 @@ class DashboardApp:
                                 "flexWrap": "wrap",
                                 "gap": "12px",
                                 "justifyContent": "center",
+                            },
+                        ),
+                        identical_notice,
+                        html.Details(
+                            [
+                                html.Summary("Imported history"),
+                                history_coverage(self._data),
+                                review,
+                                import_warning(self._data.get("import_overlap")),
+                            ],
+                            id="imported-history",
+                            style={
+                                "color": TEXT_SECONDARY,
+                                "textAlign": "left",
+                                "marginTop": "24px",
+                                "overflowWrap": "anywhere",
                             },
                         ),
                         # Footer

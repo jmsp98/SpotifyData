@@ -1,4 +1,4 @@
-"""Privacy-limited, nonblocking warning about imported history overlap."""
+"""Privacy-limited imported history overlap diagnostics."""
 
 import pandas as pd
 from dash import html
@@ -30,6 +30,22 @@ def _utc(value: object) -> str | None:
         return f"{timestamp.day} {seconds}{'.' + fraction if fraction else ''} UTC"
     except (ValueError, TypeError, OverflowError):
         return None
+
+
+def has_identical_files(summary: object) -> bool:
+    """Return whether the summary contains a valid identical-file group.
+
+    :param summary: Privacy-limited import overlap summary, if available
+    :return: Whether an identical-file notice can be shown
+    """
+    return (
+        isinstance(summary, dict)
+        and all(
+            isinstance(summary.get(key), list)
+            for key in ("files", "identical_groups", "overlapping_pairs")
+        )
+        and any(_file_numbers(group, 2) for group in summary["identical_groups"])
+    )
 
 
 def import_warning(summary: object) -> html.Section | None:
@@ -110,6 +126,8 @@ def import_warning(summary: object) -> html.Section | None:
             html.P(
                 "With two or more imported files, the dashboard checks for overlap "
                 "and counts records it cannot compare, including missing or unparseable timestamps. "
+                "Known podcast and audiobook records without a song are excluded from these counts; "
+                "dated records of all kinds contribute to file date ranges. "
                 "It does not perform these checks for a single file. "
                 "Some files may overlap, or some records could not be compared. "
                 "All imported rows are retained; the usual listening-statistics filters still apply. "
@@ -142,6 +160,6 @@ def import_warning(summary: object) -> html.Section | None:
             ),
         ],
         id="import-overlap-warning",
-        className="alert alert-warning",
+        style={"overflowWrap": "anywhere"},
         **{"aria-labelledby": "import-overlap-heading"},
     )

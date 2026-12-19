@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from dash import html
+from dash.development.base_component import Component
 from plotly.utils import PlotlyJSONEncoder
 
 from src.dashboard.app import DashboardApp
@@ -17,7 +18,7 @@ def _render(component: object) -> str:
 
 
 def test_warning_describes_overlap_without_private_fields(pipeline_data: dict) -> None:
-    """The persistent dashboard warning explains findings without exposing inputs."""
+    """Home diagnostics explain findings without exposing source details."""
     summary = {
         "files": [
             {"file": 1, "unassessed_rows": 2, "unparseable_timestamps": 1},
@@ -48,6 +49,7 @@ def test_warning_describes_overlap_without_private_fields(pipeline_data: dict) -
     assert '"id": "import-overlap-warning"' in output
     assert '"aria-labelledby": "import-overlap-heading"' in output
     assert '"role": "alert"' not in output
+    assert "alert-warning" not in output
     assert "File 1, File 2" in output
     assert "File 1 and File 3" in output
     assert "1 July 2024 12:30:00 UTC" in output
@@ -162,3 +164,54 @@ def test_real_synthetic_import_renders_identical_files(history_dir: Path) -> Non
     assert "File 1, File 2" in output
     assert original.name not in output
     assert duplicate.name not in output
+    assert "Some imported files are identical" in output
+    assert "nothing has been removed" in output
+
+
+def test_disclosure_is_closed_below_tiles_and_contains_diagnostics(
+    pipeline_data: dict,
+) -> None:
+    summary = {
+        "files": [],
+        "identical_groups": [],
+        "overlapping_pairs": [
+            {
+                "files": [1, 2],
+                "start_utc": "2024-01-01T00:00:00Z",
+                "end_utc": "2024-01-01T00:00:00Z",
+                "candidate_rows": 0,
+            }
+        ],
+    }
+    layout = DashboardApp({**pipeline_data, "import_overlap": summary})._app.layout
+
+    def find(node: object, component_id: str) -> Component | None:
+        if isinstance(node, Component):
+            if getattr(node, "id", None) == component_id:
+                return node
+            return find(getattr(node, "children", None), component_id)
+        if isinstance(node, (list, tuple)):
+            return next(
+                (found for child in node if (found := find(child, component_id))), None
+            )
+        return None
+
+    home = find(layout, "tab-panel-home")
+    disclosure = find(home, "imported-history")
+    assert isinstance(disclosure, html.Details)
+    assert not getattr(disclosure, "open", False)
+    assert isinstance(disclosure.children[0], html.Summary)
+    assert disclosure.children[0].children == "Imported history"
+    assert find(disclosure, "history-coverage") is not None
+    assert find(disclosure, "import-overlap-warning") is not None
+    assert find(layout, "identical-files-notice") is None
+    assert _render(home).index("landing-tile-lookup") < _render(home).index(
+        '"id": "imported-history"'
+    )
+    assert "Zero matches do not rule out overlap" in _render(disclosure)
+
+
+def test_overview_omits_redundant_unknown_notice(pipeline_data: dict) -> None:
+    pipeline_data["play_summary"].loc[0, "unknown_durations"] = 2
+    overview = DashboardApp(pipeline_data)._tabs["overview"].get_layout()
+    assert "music records have missing or invalid durations" not in _render(overview)

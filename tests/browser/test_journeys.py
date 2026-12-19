@@ -23,7 +23,16 @@ def test_home_and_rediscover_lookup_journey(page) -> None:
         page.viewport_size.values()
     )
     expect(page.get_by_role("heading", name="Your Music in Full")).to_be_visible()
+    disclosure = page.locator("#imported-history")
+    expect(disclosure).not_to_have_attribute("open", "")
     warning = page.locator("#import-overlap-warning")
+    expect(warning).not_to_be_visible()
+    expect(page.locator("#identical-files-notice")).to_have_count(0)
+    summary = disclosure.locator(":scope > summary")
+    summary.focus()
+    expect(summary).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(disclosure).to_have_attribute("open", "")
     expect(warning).to_be_visible()
     expect(warning).to_contain_text("Overlapping date ranges")
     expect(warning).to_contain_text("1 record with matching details")
@@ -32,8 +41,9 @@ def test_home_and_rediscover_lookup_journey(page) -> None:
     expect(coverage).to_contain_text("1 January 2020 to 1 July 2024")
     expect(coverage).to_contain_text("52 included records; 52 plays")
     expect(coverage).to_contain_text("1 overlong record")
-    review = page.locator("#tab-panel-home details")
-    review.locator("summary").click()
+    review = disclosure.locator("details")
+    review.locator("summary").focus()
+    page.keyboard.press("Space")
     row = review.locator("tbody tr")
     expect(row).to_have_count(1)
     expect(row).to_be_visible()
@@ -98,6 +108,7 @@ def test_home_and_rediscover_lookup_journey(page) -> None:
     expect(rediscover).to_be_focused()
     page.keyboard.press("Enter")
     expect(page.locator("#tab-panel-rediscover")).to_be_visible()
+    expect(warning).not_to_be_visible()
     expect(rediscover).to_have_attribute("aria-current", "page")
     expect(home).not_to_have_attribute("aria-current", "page")
     expect(navigation.locator('[aria-current="page"]')).to_have_count(1)
@@ -142,3 +153,38 @@ def test_home_and_rediscover_lookup_journey(page) -> None:
         rediscover.click()
         expect(page.locator("#tab-panel-rediscover")).to_be_visible()
         expect(rediscover).to_have_attribute("aria-current", "page")
+
+
+@pytest.mark.parametrize("dashboard_url", ["identical"], indirect=True)
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop-1440x900", "mobile-390x844"],
+)
+def test_identical_files_notice_and_optional_details(page) -> None:
+    from playwright.sync_api import expect
+
+    notice = page.locator("#identical-files-notice")
+    expect(notice).to_be_visible()
+    expect(notice).to_contain_text("files are identical")
+    expect(notice).to_contain_text("nothing has been removed")
+    disclosure = page.locator("#imported-history")
+    expect(disclosure).not_to_have_attribute("open", "")
+    expect(page.locator("#history-coverage")).not_to_be_visible()
+    disclosure.locator(":scope > summary").focus()
+    page.keyboard.press("Space")
+    expect(disclosure).to_have_attribute("open", "")
+    expect(page.locator("#import-overlap-warning")).to_contain_text("File 2, File 3")
+    expect(page.locator("#import-overlap-warning")).to_contain_text(
+        "numbers alone cannot safely identify a file"
+    )
+    expect(page.locator("#history-coverage")).to_contain_text(
+        "53 included records; 53 plays"
+    )
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "button", name="Overview", exact=True
+    ).click()
+    expect(page.locator("#tab-panel-overview")).to_be_visible()
+    expect(notice).not_to_be_visible()
+    expect(page.locator("#import-overlap-warning")).not_to_be_visible()

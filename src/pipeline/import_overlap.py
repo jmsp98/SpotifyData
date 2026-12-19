@@ -14,6 +14,8 @@ from typing import Any
 
 import pandas as pd
 
+from src.pipeline.preprocessor import NON_MUSIC_FIELDS, non_music_mask
+
 
 def summarise_import_overlap(file_contents: Iterable[bytes]) -> dict[str, Any]:
     """Summarise possible overlap in ordered, UTF-8 JSON history files.
@@ -29,8 +31,11 @@ def summarise_import_overlap(file_contents: Iterable[bytes]) -> dict[str, Any]:
     and pairwise candidate row count). Pairs within an identical group are not
     repeated. Candidate counts are not distinct-event or duplicate counts and
     must not be summed across pairs. No keys, digests or filenames are returned.
-    Unassessed rows lack a parseable string timestamp, nonblank string artist
-    and track names, or a finite numeric, non-boolean duration. Unparseable
+    Spans include all dated source rows, including excluded nonmusic. Known
+    podcast and audiobook rows without a nonblank track are excluded from
+    candidate and unassessed/unparseable counts. Other unassessed rows lack a
+    parseable string timestamp, nonblank string artist and track names, or a
+    finite numeric, non-boolean duration. Unparseable
     timestamps are also counted separately. String timestamps use pandas mixed
     parsing with UTC; timezone-naive timestamps are interpreted as UTC. This is
     not ISO-only validation and is stricter on types than the loader.
@@ -62,6 +67,11 @@ def _summarise_parsed_import_overlap(
         if rows:
             digest_groups[digest].append(number)
 
+        non_music = non_music_mask(
+            pd.DataFrame.from_records(
+                rows, columns=[*NON_MUSIC_FIELDS, "master_metadata_track_name"]
+            )
+        ).to_numpy()
         timestamps = pd.to_datetime(
             [row.get("ts") if isinstance(row.get("ts"), str) else None for row in rows],
             utc=True,
@@ -76,7 +86,9 @@ def _summarise_parsed_import_overlap(
         )
         keys: Counter[tuple[Any, ...]] = Counter()
         unassessed = 0
-        for row, timestamp in zip(rows, timestamps):
+        for row, timestamp, excluded in zip(rows, timestamps, non_music):
+            if excluded:
+                continue
             values = (
                 row.get("master_metadata_album_artist_name"),
                 row.get("master_metadata_track_name"),
@@ -100,7 +112,7 @@ def _summarise_parsed_import_overlap(
             {
                 "file": number,
                 "unassessed_rows": unassessed,
-                "unparseable_timestamps": int(timestamps.isna().sum()),
+                "unparseable_timestamps": int((timestamps.isna() & ~non_music).sum()),
             }
         )
         metadata.append((span, keys))

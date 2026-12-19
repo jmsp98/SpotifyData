@@ -848,16 +848,17 @@ def test_dashboard_handles_history_without_classifiable_records(
     pipeline = RunPipeline()
     pipeline.run()
     data = pipeline.get_all_data()
-    assert (
-        DashboardApp(data).server.test_client().get("/_dash-layout").status_code == 200
-    )
+    response = DashboardApp(data).server.test_client().get("/_dash-layout")
+    assert response.status_code == 200
+    assert b"4 records with unknown duration" in response.data
+    assert data["play_summary"].iloc[0]["total_plays"] == 0
     text = [
         c.children
         for c in _components(OverviewTab(data).get_layout())
         if isinstance(getattr(c, "children", None), str)
     ]
-    assert any(
-        "4 music records have missing or invalid durations" in item for item in text
+    assert not any(
+        "music records have missing or invalid durations" in item for item in text
     )
 
 

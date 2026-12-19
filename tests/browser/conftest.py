@@ -70,7 +70,9 @@ def block_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def dashboard_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+def dashboard_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> str:
     """Generate overlapping exports and serve the real pipeline on loopback."""
     browser_path = _browser_path()
     monkeypatch.chdir(tmp_path)
@@ -103,6 +105,10 @@ def dashboard_url(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     (history / "Streaming_History_Audio_b.json").write_text(
         json.dumps([old[0]]), encoding="utf-8"
     )
+    if getattr(request, "param", "overlap") == "identical":
+        (history / "Streaming_History_Audio_c.json").write_text(
+            json.dumps([old[0]]), encoding="utf-8"
+        )
     pipeline = RunPipeline(history)
     pipeline.run()
     dashboard = DashboardApp(pipeline.get_all_data())
