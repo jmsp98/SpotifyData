@@ -6,7 +6,7 @@ from dash import Input, Output, dcc, html
 from src.dashboard.components import create_ranked_table
 from src.dashboard.theme import TEXT_SECONDARY, WHITE
 from src.pipeline.constants import MIN_PLAY_MS
-from src.pipeline.period import select_period_records
+from src.pipeline.period import get_period_bounds, select_period_records
 
 
 def _format_measure(value: float, measure: str) -> str:
@@ -119,6 +119,20 @@ class GenresTab:
         :param data: Pipeline output dictionary
         """
         self._records = data.get("records", pd.DataFrame())
+        timestamps = pd.to_datetime(
+            self._records.get("timestamp", pd.Series(dtype="object")),
+            utc=True,
+            format="mixed",
+            errors="coerce",
+        ).dropna()
+        self._observed_bounds = (
+            (
+                timestamps.min().tz_localize(None).normalize(),
+                timestamps.max().tz_localize(None).normalize(),
+            )
+            if not timestamps.empty
+            else None
+        )
         self._warning = data.get("discogs_warning")
         if self._warning is None and not {"genres", "styles"}.issubset(
             self._records.columns
@@ -179,6 +193,12 @@ class GenresTab:
                 html.P(
                     "Last 12 months includes today and starts the day after the same UTC date 12 months ago.",
                     style={"color": TEXT_SECONDARY, "marginTop": "12px"},
+                ),
+                html.P(
+                    id="genres-period-coverage",
+                    role="status",
+                    **{"aria-live": "polite"},
+                    style={"color": TEXT_SECONDARY, "overflowWrap": "anywhere"},
                 ),
             ]
         )
@@ -253,6 +273,45 @@ class GenresTab:
 
         :param app: Dash application
         """
+
+        @app.callback(
+            Output("genres-period-coverage", "children"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
+        )
+        def update_period_coverage(
+            period: str, year: int | None, start_date: str | None, end_date: str | None
+        ) -> str:
+            try:
+                bounds = get_period_bounds(
+                    period, year=year, start_date=start_date, end_date=end_date
+                )
+            except ValueError:
+                return ""
+            if bounds is None:
+                return ""
+            if self._observed_bounds is None:
+                return "No usable observed dates in included records to compare with this period."
+            earliest, latest = self._observed_bounds
+            before, after = bounds[0] < earliest, bounds[1] > latest
+            if not before and not after:
+                return ""
+
+            def format_date(value: pd.Timestamp) -> str:
+                return f"{value.day} {value.strftime('%B %Y')}"
+
+            edges = []
+            if before:
+                edges.append(f"before {format_date(earliest)}")
+            if after:
+                edges.append(f"after {format_date(latest)}")
+            return (
+                "Selected period extends beyond the observed dates of included records (UTC): "
+                + " and ".join(edges)
+                + "."
+            )
 
         @app.callback(
             Output("genres-results", "children"),

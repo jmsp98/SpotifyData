@@ -9,6 +9,47 @@ from src.pipeline.constants import MIN_PLAY_MS
 from src.pipeline.time_aggregation import TimeAggregator
 
 
+def get_period_bounds(
+    period: str,
+    *,
+    year: int | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    today: date | None = None,
+) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """Resolve inclusive UTC calendar dates for a period.
+
+    :param period: One of all, rolling, year or custom
+    :param year: Calendar year for the year selection
+    :param start_date: Inclusive ISO date for a custom selection
+    :param end_date: Inclusive ISO date for a custom selection
+    :param today: UTC calendar date override, for reproducible callers
+    :return: Inclusive bounds, or None for all time
+    :raises ValueError: If the period or its dates are invalid
+    """
+    if period == "all":
+        return None
+    try:
+        if period == "rolling":
+            end = pd.Timestamp(today or datetime.now(timezone.utc).date())
+            start = end - pd.DateOffset(months=12) + pd.Timedelta(days=1)
+        elif period == "year":
+            if isinstance(year, bool) or not isinstance(year, int):
+                raise ValueError("Invalid year")
+            start = pd.Timestamp(date(year, 1, 1))
+            end = pd.Timestamp(date(year, 12, 31))
+        elif period == "custom":
+            start = pd.Timestamp(date.fromisoformat(start_date))
+            end = pd.Timestamp(date.fromisoformat(end_date))
+        else:
+            raise ValueError("Unknown period")
+        if start > end:
+            raise ValueError("Invalid range")
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError("Choose a valid date range") from exc
+    return start, end
+
+
 def select_period_records(
     frame: pd.DataFrame,
     period: str,
@@ -32,26 +73,12 @@ def select_period_records(
     :return: A copy of the selected records; for period all, a copy of the frame
     :raises ValueError: If the period or its dates are invalid
     """
-    if period == "all":
+    bounds = get_period_bounds(
+        period, year=year, start_date=start_date, end_date=end_date, today=today
+    )
+    if bounds is None:
         return frame.copy()
-    try:
-        if period == "rolling":
-            end = pd.Timestamp(today or datetime.now(timezone.utc).date())
-            start = end - pd.DateOffset(months=12) + pd.Timedelta(days=1)
-        elif period == "year":
-            if isinstance(year, bool) or not isinstance(year, int):
-                raise ValueError("Invalid year")
-            start = pd.Timestamp(date(year, 1, 1))
-            end = pd.Timestamp(date(year, 12, 31))
-        elif period == "custom":
-            start = pd.Timestamp(date.fromisoformat(start_date))
-            end = pd.Timestamp(date.fromisoformat(end_date))
-        else:
-            raise ValueError("Unknown period")
-        if start > end:
-            raise ValueError("Invalid range")
-    except (ValueError, TypeError, OverflowError) as exc:
-        raise ValueError("Choose a valid date range") from exc
+    start, end = bounds
 
     if frame.empty and "timestamp" not in frame:
         return frame.copy()

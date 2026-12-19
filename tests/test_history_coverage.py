@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from dash.development.base_component import Component
 
@@ -97,6 +98,35 @@ def test_coverage_reports_observed_dates_and_existing_play_definitions(
     assert "30 seconds" in text and "Listening time" in text
     assert "partial observed span" in text
     assert "not available" in text
+
+
+def test_coverage_parses_mixed_datetime_formats_and_utc_offsets() -> None:
+    text = _text(
+        history_coverage(
+            {
+                "records": pd.DataFrame(
+                    {
+                        "timestamp": [
+                            "2024-06-15T12:00:00Z",
+                            "2024-01-01 00:30:00+01:00",
+                            "2024-12-31T23:30:00-02:00",
+                        ]
+                    }
+                ),
+                "unknown_duration_timestamps": pd.DataFrame(
+                    {
+                        "timestamp": [
+                            "2024-06-15T12:00:00Z",
+                            "2024-01-01 00:30:00+01:00",
+                            "bad date",
+                        ]
+                    }
+                ),
+            }
+        )
+    )
+    assert "Observed end dates (UTC): 31 December 2023 to 1 January 2025." in text
+    assert "1 undated record is excluded from listening statistics" in text
 
 
 @pytest.mark.parametrize(
