@@ -135,7 +135,7 @@ def test_failed_refresh_retains_lookup_warns_and_retries(
         assert rows.loc["New Track", "styles"] == []
         assert "incomplete" in data["discogs_warning"]
     response = DashboardApp(data).server.test_client().get("/_dash-layout")
-    assert b"Discogs classifications may be incomplete" in response.data
+    assert b"Discogs classifications may be incomplete" not in response.data
     client = DashboardApp(data).server.test_client()
     dependencies = client.get("/_dash-dependencies").get_json()
     output = next(
@@ -397,4 +397,4 @@ def test_corrupt_lookup_with_unavailable_dump_warns(history_dir: Path) -> None:
     assert "incomplete" in data["discogs_warning"]
     assert data["records"]["matched"].isna().all()
     response = DashboardApp(data).server.test_client().get("/_dash-layout")
-    assert b"Discogs classifications may be incomplete" in response.data
+    assert b"Discogs classifications may be incomplete" not in response.data

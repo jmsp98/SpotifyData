@@ -6,8 +6,8 @@
 > When byte-identical file groups exist, a compact Home notice directs the user
 > to the disclosure; it does not identify a file to remove or claim confirmed
 > duplicate listening. The detailed guidance remains local and cautions that file
-> numbers alone cannot safely identify files. The unrelated classification warning
-> is unchanged by this work.
+> numbers alone cannot safely identify files. Classification warnings appear on
+> Genres, not globally.
 >
 > **Implementation status (18 December 2026):** The sections below are the
 > original design and are kept as history. Current state: cache schema is now

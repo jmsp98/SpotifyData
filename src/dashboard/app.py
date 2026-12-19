@@ -189,18 +189,7 @@ class DashboardApp:
                     [
                         self._build_sidebar(),
                         html.Div(
-                            (
-                                [
-                                    dbc.Alert(
-                                        self._data["discogs_warning"],
-                                        color="warning",
-                                        id="discogs-warning",
-                                    )
-                                ]
-                                if self._data.get("discogs_warning")
-                                else []
-                            )
-                            + [self._artwork_controls()]
+                            [self._artwork_controls()]
                             + [
                                 html.Div(
                                     [
