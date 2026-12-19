@@ -24,7 +24,9 @@ def history_coverage(data: dict) -> html.Section:
         return f"{n:,} {singular if n == 1 else plural}"
 
     if isinstance(records, pd.DataFrame) and "timestamp" in records:
-        dates = pd.to_datetime(records["timestamp"], utc=True, errors="coerce").dropna()
+        dates = pd.to_datetime(
+            records["timestamp"], format="mixed", utc=True, errors="coerce"
+        ).dropna()
         if dates.empty:
             span = "No usable observed dates in included records."
         else:
@@ -38,7 +40,11 @@ def history_coverage(data: dict) -> html.Section:
 
     if isinstance(unknown, pd.DataFrame) and "timestamp" in unknown:
         undated = (
-            pd.to_datetime(unknown["timestamp"], utc=True, errors="coerce").isna().sum()
+            pd.to_datetime(
+                unknown["timestamp"], format="mixed", utc=True, errors="coerce"
+            )
+            .isna()
+            .sum()
         )
         undated_text = (
             f"Among music records with a song and artist, {undated:,} undated "

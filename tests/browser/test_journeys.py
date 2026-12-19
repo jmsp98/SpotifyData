@@ -16,6 +16,42 @@ pytestmark = pytest.mark.skipif(
     indirect=True,
     ids=["desktop-1440x900", "mobile-390x844"],
 )
+def test_shared_period_note_follows_selection_and_navigation(page) -> None:
+    from playwright.sync_api import expect
+
+    navigation = page.get_by_role("navigation", name="Main navigation")
+    navigation.get_by_role("button", name="Genres", exact=True).click()
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+        expect(page.get_by_role("button", name="Expand sidebar")).to_have_attribute(
+            "aria-expanded", "false"
+        )
+    note = page.locator("#genres-period-coverage")
+    expect(note).to_be_empty()
+    expect(note).to_have_attribute("role", "status")
+    period = page.locator("#genres-period")
+    period.click()
+    page.get_by_text("Year", exact=True).click()
+    expect(note).to_contain_text("after 1 July 2024")
+    expect(note).to_be_visible()
+    box = note.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= page.viewport_size["width"]
+    navigation.get_by_role("button", name="Lookup", exact=True).click()
+    expect(note).to_contain_text("after 1 July 2024")
+    expect(note).to_be_visible()
+    period.click()
+    page.get_by_text("All time", exact=True).click()
+    expect(note).to_be_empty()
+    navigation.get_by_role("button", name="Overview", exact=True).click()
+    expect(page.locator("#shared-period-control")).not_to_be_visible()
+
+
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop-1440x900", "mobile-390x844"],
+)
 def test_home_and_rediscover_lookup_journey(page) -> None:
     from playwright.sync_api import expect
 

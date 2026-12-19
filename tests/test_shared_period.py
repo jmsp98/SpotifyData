@@ -7,11 +7,198 @@ from threading import Lock
 
 import pandas as pd
 import pytest
+from dash import Dash
 
 from src.dashboard.app import DashboardApp
 from src.dashboard.tabs import lookup
+from src.dashboard.tabs.genres import GenresTab
 from src.dashboard.tabs.lookup import LookupTab
+from src.pipeline import period as period_module
+from src.pipeline.period import select_period_records
 from src.pipeline.runner import RunPipeline
+
+
+def _coverage_note(client, period, year=None, start=None, end=None):
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": "genres-period-coverage.children",
+            "outputs": {"id": "genres-period-coverage", "property": "children"},
+            "inputs": [
+                {"id": "genres-period", "property": "value", "value": period},
+                {"id": "genres-year", "property": "value", "value": year},
+                {"id": "genres-dates", "property": "start_date", "value": start},
+                {"id": "genres-dates", "property": "end_date", "value": end},
+            ],
+            "state": [],
+            "changedPropIds": ["genres-period.value"],
+        },
+    )
+    assert response.status_code == 200
+    return response.get_json()["response"]["genres-period-coverage"]["children"]
+
+
+def _genres_client(records):
+    app = Dash(__name__)
+    tab = GenresTab({"records": records})
+    app.layout = tab.get_period_layout()
+    tab.register_callbacks(app)
+    return app.server.test_client()
+
+
+def test_period_coverage_note_reports_only_observed_outer_boundaries(pipeline_data):
+    client = DashboardApp(pipeline_data).server.test_client()
+    note = _coverage_note(client, "year", 2024)
+    assert "after" in note
+    assert "1 July 2024" in note
+    assert "complete" not in note
+    assert not _coverage_note(client, "all")
+    assert not _coverage_note(client, "custom", start="2023-12-31", end="2024-07-01")
+
+
+def test_period_coverage_ignores_excluded_records(history_dir):
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = [
+        {**template, "ts": timestamp, "ms_played": duration}
+        for timestamp, duration in [
+            ("2022-01-01T00:00:00Z", 3600001),
+            ("2022-02-01T00:00:00Z", None),
+            ("2023-12-31T23:30:00Z", 29999),
+            ("2024-07-01T23:30:00Z", 3600000),
+            ("2025-01-01T00:00:00Z", None),
+            ("2025-02-01T00:00:00Z", 3600001),
+        ]
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    assert data["records"]["msPlayed"].tolist() == [29999, 3600000]
+    assert pd.to_datetime(data["records"]["timestamp"], utc=True).tolist() == [
+        pd.Timestamp("2023-12-31T23:30:00Z"),
+        pd.Timestamp("2024-07-01T23:30:00Z"),
+    ]
+    assert len(data["overlong_records"]) == 2
+    assert len(data["unknown_duration_timestamps"]) == 2
+    client = DashboardApp(data).server.test_client()
+    note = _coverage_note(client, "custom", start="2022-01-01", end="2025-02-01")
+    assert "before 31 December 2023" in note
+    assert "after 1 July 2024" in note
+    assert not _coverage_note(client, "custom", start="2023-12-31", end="2024-07-01")
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "before", "after"),
+    [
+        ("2023-12-30", "2024-01-01", True, False),
+        ("2024-01-01", "2024-07-02", False, True),
+        ("2023-12-30", "2024-07-02", True, True),
+        ("2024-02-01", "2024-02-02", False, False),
+        ("2022-01-01", "2022-12-31", True, False),
+        ("2025-01-01", "2025-12-31", False, True),
+    ],
+)
+def test_period_coverage_uses_all_included_records_not_selected_records(
+    start, end, before, after
+):
+    client = _genres_client(
+        pd.DataFrame(
+            {
+                "timestamp": [
+                    "2024-01-01T00:15:00+01:00",
+                    pd.Timestamp("2024-07-01 23:59", tz="UTC"),
+                    "bad",
+                    None,
+                ]
+            }
+        )
+    )
+    note = _coverage_note(client, "custom", start=start, end=end)
+    assert ("before 31 December 2023" in note) is before
+    assert ("after 1 July 2024" in note) is after
+    assert bool(note) is (before or after)
+
+
+@pytest.mark.parametrize("timestamps", [[], [None, "invalid"]])
+def test_period_coverage_distinguishes_unusable_dates_from_empty_selection(
+    timestamps,
+):
+    client = _genres_client(pd.DataFrame({"timestamp": timestamps}))
+    assert "No usable observed dates" in _coverage_note(client, "year", 2024)
+    assert not _coverage_note(client, "all")
+    assert not _coverage_note(client, "custom", start="2024-01-01")
+
+
+def test_period_coverage_reuses_observed_bounds(monkeypatch):
+    client = _genres_client(pd.DataFrame({"timestamp": ["2024-02-29T23:00:00Z"]}))
+
+    def unexpected_parse(*args, **kwargs):
+        pytest.fail("Coverage callback reparsed observed timestamps")
+
+    monkeypatch.setattr(pd, "to_datetime", unexpected_parse)
+    assert "before 29 February 2024" in _coverage_note(client, "year", 2024)
+    assert not _coverage_note(client, "custom", start="2024-02-29", end="2024-02-29")
+    assert "after 29 February 2024" in _coverage_note(client, "year", 2024)
+
+
+@pytest.mark.parametrize(
+    ("period", "year", "start", "end"),
+    [
+        ("year", None, None, None),
+        ("year", True, None, None),
+        ("custom", None, None, None),
+        ("custom", None, "2024-02-30", "2024-03-01"),
+        ("custom", None, "2024-03-01", "2024-02-29"),
+        ("unknown", None, None, None),
+    ],
+)
+def test_invalid_period_has_no_coverage_note(pipeline_data, period, year, start, end):
+    client = DashboardApp(pipeline_data).server.test_client()
+    assert not _coverage_note(client, period, year, start, end)
+
+
+@pytest.mark.parametrize(
+    ("today", "first", "last"),
+    [
+        (date(2024, 2, 29), "2023-03-01", "2024-02-29"),
+        (date(2025, 2, 28), "2024-02-29", "2025-02-28"),
+    ],
+)
+def test_rolling_note_and_filter_share_leap_day_bounds(
+    pipeline_data, monkeypatch, today, first, last
+):
+    class Clock:
+        @classmethod
+        def now(cls, tz):
+            assert tz is period_module.timezone.utc
+            return pd.Timestamp(today, tz="UTC")
+
+    monkeypatch.setattr(period_module, "datetime", Clock)
+    records = pipeline_data["records"].iloc[:2].copy()
+    records["timestamp"] = pd.to_datetime([first, last])
+    assert len(select_period_records(records, "rolling")) == 2
+    for selected, expected in (
+        (records, ""),
+        (records.iloc[[1]], "before"),
+        (records.iloc[[0]], "after"),
+    ):
+        client = DashboardApp(
+            {**pipeline_data, "records": selected}
+        ).server.test_client()
+        note = _coverage_note(client, "rolling")
+        assert expected in note if expected else not note
+
+
+def test_period_coverage_missing_timestamp_and_validation_are_independent(
+    pipeline_data,
+):
+    client = _genres_client(pd.DataFrame({"msPlayed": [1000]}))
+    assert "No usable observed dates" in _coverage_note(client, "year", 2024)
+    dashboard = DashboardApp(pipeline_data)
+    assert "Choose a valid date range" in _lookup(
+        dashboard.server.test_client(), "custom"
+    )
 
 
 def _lookup(
