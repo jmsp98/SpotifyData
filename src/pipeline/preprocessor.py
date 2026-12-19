@@ -14,6 +14,35 @@ from src.pipeline.text_utils import (
 
 logger = logging.getLogger(__name__)
 
+NON_MUSIC_FIELDS = (
+    "episode_name",
+    "episode_show_name",
+    "spotify_episode_uri",
+    "audiobook_title",
+    "audiobook_uri",
+    "audiobook_chapter_uri",
+    "audiobook_chapter_title",
+)
+
+
+def non_music_mask(df: pd.DataFrame) -> pd.Series:
+    """Identify known nonmusic rows without a nonblank track name.
+
+    :param df: DataFrame containing raw history fields
+    :return: Boolean mask aligned to the input rows
+    """
+    present = [field for field in NON_MUSIC_FIELDS if field in df.columns]
+    if not present:
+        return pd.Series(False, index=df.index)
+    fields = df[present].astype("string").apply(lambda col: col.str.strip())
+    has_non_music = fields.ne("").fillna(False).any(axis=1)
+    if "master_metadata_track_name" in df:
+        track = df["master_metadata_track_name"].astype("string").str.strip()
+        has_track = track.ne("").fillna(False)
+    else:
+        has_track = pd.Series(False, index=df.index)
+    return has_non_music & ~has_track
+
 
 class DataPreprocessor:
     """Preprocesses raw Spotify streaming data.
@@ -71,25 +100,7 @@ class DataPreprocessor:
         :param df: Raw DataFrame from JSON
         :return: DataFrame with normalised columns
         """
-        non_music_fields = (
-            "episode_name",
-            "episode_show_name",
-            "spotify_episode_uri",
-            "audiobook_title",
-            "audiobook_uri",
-            "audiobook_chapter_uri",
-            "audiobook_chapter_title",
-        )
-        present = [field for field in non_music_fields if field in df.columns]
-        if present:
-            fields = df[present].astype("string").apply(lambda col: col.str.strip())
-            has_non_music = fields.ne("").fillna(False).any(axis=1)
-            if "master_metadata_track_name" in df:
-                track = df["master_metadata_track_name"].astype("string").str.strip()
-                has_track = track.ne("").fillna(False)
-            else:
-                has_track = pd.Series(False, index=df.index)
-            df = df.loc[~(has_non_music & ~has_track)]
+        df = df.loc[~non_music_mask(df)]
         excluded = [c for c in EXCLUDED_RAW_COLUMNS if c in df.columns]
         df = df.drop(columns=excluded).rename(columns=COLUMN_MAP)
         df = df.drop(columns=["incognitoMode"], errors="ignore")

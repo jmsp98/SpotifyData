@@ -264,16 +264,6 @@ class OverviewTab:
                         "fontWeight": "700",
                     },
                 ),
-                (
-                    html.P(
-                        f"{int(summary.iloc[0]['unknown_durations'])} music records have "
-                        "missing or invalid durations or timestamps and are excluded from plays, "
-                        "skips and listening time.",
-                        style={"color": TEXT_SECONDARY},
-                    )
-                    if summary.iloc[0]["unknown_durations"]
-                    else None
-                ),
                 stat_cards,
                 highlight_row,
                 create_section_header("Listening Over Time"),

@@ -1,12 +1,24 @@
 # Import overlap warning: design note (issue #84 follow-up, revised)
 
+> **Presentation update (issue #97):** Home places coverage, excluded-record
+> review and import diagnostics in an initially closed native disclosure below
+> the navigation tiles. Routine overlap findings are no longer global alerts.
+> When byte-identical file groups exist, a compact Home notice directs the user
+> to the disclosure; it does not identify a file to remove or claim confirmed
+> duplicate listening. The detailed guidance remains local and cautions that file
+> numbers alone cannot safely identify files. The unrelated classification warning
+> is unchanged by this work.
+>
 > **Implementation status (18 December 2026):** The sections below are the
 > original design and are kept as history. Current state: cache schema is now
-> 10 (sections 9 and 11 say 9, which was the earlier plan). The summary is
+> 11 (sections 9 and 11 describe the earlier plan). The summary is
 > derived from loader-parsed rows and exact-byte digests, and only the aggregate
 > is stored. Cache generation revalidates input identity; it does not capture a
 > point-in-time snapshot, so partial reads and change-back between reads remain
 > possible (section 3). The single-file path skips overlap analysis.
+> Known podcast and audiobook rows without a track are excluded from candidate,
+> unassessed and unparseable counts. Date ranges still include all dated source
+> rows; whole-file identity still uses the original bytes.
 >
 > Synthetic performance, measured by an independent agent: 120,000 synthetic
 > records with unique, minute-spaced timestamps, split into two equal files.

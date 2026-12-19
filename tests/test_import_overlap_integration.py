@@ -5,11 +5,13 @@ import hashlib
 import pickle
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from src.dashboard import cache
 from src.pipeline.import_overlap import summarise_import_overlap
 from src.pipeline.loader import Loader
+from src.pipeline.preprocessor import DataPreprocessor
 from src.pipeline.runner import RunPipeline
 from src.pipeline.sources import SourceChangedError
 
@@ -64,6 +66,113 @@ def _write(directory: Path, name: str, content: bytes) -> Path:
     path = directory / f"Streaming_History_Audio_{name}.json"
     path.write_bytes(content)
     return path
+
+
+def test_nonmusic_diagnostics_follow_pipeline_classification() -> None:
+    from src.dashboard.import_warning import import_warning
+
+    fields = (
+        "episode_name",
+        "episode_show_name",
+        "spotify_episode_uri",
+        "audiobook_title",
+        "audiobook_uri",
+        "audiobook_chapter_uri",
+        "audiobook_chapter_title",
+    )
+    base = {
+        "ts": "invalid",
+        "master_metadata_album_artist_name": "Artist",
+        "master_metadata_track_name": None,
+        "ms_played": None,
+    }
+    excluded = [{**base, field: " content "} for field in fields]
+    excluded += [
+        {**base, "episode_name": False},
+        {**base, "episode_name": 0, "master_metadata_track_name": "  "},
+        {**base, "episode_name": []},
+    ]
+    retained = [
+        {**base, "episode_name": "   ", "master_metadata_track_name": "Song"},
+        {**base, "episode_name": None, "master_metadata_track_name": "Song"},
+        {**base, "episode_name": "podcast", "master_metadata_track_name": "Song"},
+        {**base, "episode_name": "podcast", "master_metadata_track_name": 0},
+        {**base, "episode_name": " ", "master_metadata_track_name": ""},
+        {**base, "master_metadata_track_name": ""},
+    ]
+    rows = [*excluded, *retained]
+    frame = pd.DataFrame([{**row, "fixture_id": i} for i, row in enumerate(rows)])
+    normalised = DataPreprocessor()._normalise_columns(frame)
+    assert normalised["fixture_id"].tolist() == list(range(len(excluded), len(rows)))
+
+    content = json.dumps(rows).encode()
+    result = summarise_import_overlap([content, b" " + content])
+    assert result["files"] == [
+        {"file": number, "unassessed_rows": 6, "unparseable_timestamps": 6}
+        for number in (1, 2)
+    ]
+
+    only_nonmusic = json.dumps(excluded).encode()
+    quiet = summarise_import_overlap([only_nonmusic, b" " + only_nonmusic])
+    assert quiet["files"] == [
+        {"file": number, "unassessed_rows": 0, "unparseable_timestamps": 0}
+        for number in (1, 2)
+    ]
+    assert import_warning(quiet) is None
+
+
+def test_nonmusic_spans_identity_and_repeated_music_are_preserved(
+    tmp_path: Path, event: dict
+) -> None:
+    podcast = {"ts": "2023-12-01T00:00:00Z", "episode_name": "Podcast"}
+    audiobook = {"ts": "2024-02-01T00:00:00Z", "audiobook_uri": "Book"}
+    first = json.dumps([podcast, event, event, audiobook]).encode()
+    second = json.dumps([event, podcast]).encode()
+    for name, content in (("a", first), ("b", second), ("c", first)):
+        _write(tmp_path, name, content)
+
+    loader = Loader(tmp_path).load()
+    assert loader.raw_records == json.loads(first) + json.loads(second) + json.loads(
+        first
+    )
+    summary = loader.import_overlap
+    assert summary["identical_groups"] == [[1, 3]]
+    assert summary["overlapping_pairs"] == [
+        {
+            "files": pair,
+            "start_utc": "2023-12-01T00:00:00+00:00",
+            "end_utc": "2024-01-01T10:00:00+00:00",
+            "candidate_rows": 1,
+        }
+        for pair in ([1, 2], [2, 3])
+    ]
+    assert all(item["unassessed_rows"] == 0 for item in summary["files"])
+
+    pipeline = RunPipeline(tmp_path)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    assert data["import_overlap"] == summary
+    assert data["play_summary"].iloc[0]["total_plays"] == 5
+    assert data["records"]["msPlayed"].sum() == 300000
+
+
+def test_nonmusic_only_identical_bytes_and_mixed_candidates(event: dict) -> None:
+    nonmusic = {"ts": "invalid", "episode_name": "Podcast"}
+    content = json.dumps([nonmusic]).encode()
+    identical = summarise_import_overlap([content, content, b" " + content])
+    assert identical["identical_groups"] == [[1, 2]]
+    assert identical["overlapping_pairs"] == []
+    assert all(item["unassessed_rows"] == 0 for item in identical["files"])
+
+    mixed = {**event, "episode_name": "Podcast"}
+    unknown = {**event, "master_metadata_track_name": None, "episode_name": " "}
+    first = json.dumps([nonmusic, mixed, mixed, unknown]).encode()
+    second = json.dumps([mixed, unknown]).encode()
+    result = summarise_import_overlap([first, second])
+    assert result["identical_groups"] == []
+    assert result["overlapping_pairs"][0]["candidate_rows"] == 1
+    assert [item["unassessed_rows"] for item in result["files"]] == [1, 1]
+    assert [item["unparseable_timestamps"] for item in result["files"]] == [0, 0]
 
 
 def test_loader_parses_each_input_once(
@@ -145,7 +254,8 @@ def test_cache_hit_preserves_summary_and_invalidates_on_change(
     monkeypatch.chdir(tmp_path)
     history = tmp_path / "data/raw/SpotifyExtendedStreamingHistory"
     history.mkdir(parents=True)
-    content = json.dumps([event]).encode()
+    nonmusic = {"ts": "invalid", "audiobook_title": "Synthetic book"}
+    content = json.dumps([event, nonmusic]).encode()
     _write(history, "sensitive_name", content)
     second = _write(history, "second", content)
 
@@ -163,6 +273,10 @@ def test_cache_hit_preserves_summary_and_invalidates_on_change(
     monkeypatch.setattr(run_dashboard, "DiscogsEnrichment", SyntheticEnrichment)
     fresh = run_dashboard._load_or_run_pipeline(False)
     assert fresh["import_overlap"]["identical_groups"] == [[1, 2]]
+    assert all(
+        item["unassessed_rows"] == item["unparseable_timestamps"] == 0
+        for item in fresh["import_overlap"]["files"]
+    )
 
     def reject_pipeline(*args, **kwargs):
         pytest.fail("valid cache should not reprocess")
@@ -299,7 +413,7 @@ def test_reloading_after_failure_clears_previous_summary(
     assert loader.source_hash is None
 
 
-def test_schema_nine_cache_is_rejected(tmp_path: Path, event: dict) -> None:
+def test_schema_ten_cache_is_rejected(tmp_path: Path, event: dict) -> None:
     _write(tmp_path, "a", json.dumps([event]).encode())
     pipeline = RunPipeline(tmp_path)
     pipeline.run()
@@ -310,8 +424,8 @@ def test_schema_nine_cache_is_rejected(tmp_path: Path, event: dict) -> None:
     cache_file = cache_dir / cache.CACHE_FILE.name
     header, payload = cache_file.read_bytes().split(b"\n", 1)
     metadata = json.loads(header)
-    assert metadata["schema_version"] == 10
-    metadata["schema_version"] = 9
+    assert metadata["schema_version"] == 11
+    metadata["schema_version"] = 10
     cache_file.write_bytes(json.dumps(metadata).encode() + b"\n" + payload)
     assert not cache.is_cache_valid(tmp_path, cache_dir)
     assert cache.load_cache(cache_dir) is None

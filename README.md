@@ -44,11 +44,14 @@ start processes your data and takes a little while; later starts are fast. Close
 the Terminal window to stop the dashboard.
 
 When you import two or more files, the dashboard checks for identical files and
-overlapping date ranges. It warns you without displaying filenames or individual
-records and counts records it could not compare, including those with missing or
-unparseable timestamps. These checks and counts are not performed for a single
-file. The summary describes the processed import and may use saved results; it is
-not a live check. Relaunch after changing files.
+overlapping date ranges. A notice on Home flags identical files. Open **Imported
+history** on Home to review the findings without displaying filenames or individual
+records, including counts it could not compare, such as those with missing or
+unparseable timestamps. Podcast and audiobook records without a song are excluded
+from comparison counts, but records of all kinds with parseable string timestamps
+still contribute to file date ranges. These checks and counts are not performed
+for a single file. The summary describes the processed import and may use saved
+results; it is not a live check. Relaunch after changing files.
 
 File numbers refer to the imported files named like
 `Streaming_History_Audio_*.json`, ordered by their names at import, starting with
