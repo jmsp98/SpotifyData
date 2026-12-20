@@ -166,6 +166,241 @@ def _components(component):
             yield from _components(value)
 
 
+def test_real_pipeline_keeps_whitespace_distinct_through_handoff(history_dir):
+    template = {
+        "ts": "2020-01-01T12:00:00Z",
+        "ms_played": 30000,
+        "conn_country": "GB",
+        "master_metadata_track_name": "Split",
+        "master_metadata_album_artist_name": "Artist",
+        "master_metadata_album_album_name": "Album",
+        "spotify_track_uri": "spotify:track:0123456789ABCDEFGHIJKL",
+    }
+    padded = {**template, "master_metadata_album_artist_name": " Artist "}
+    records = [template.copy() for _ in range(13)]
+    records += [padded.copy() for _ in range(12)]
+    records += [
+        {**template, "master_metadata_track_name": "Qualified"} for _ in range(25)
+    ]
+    records += [
+        {
+            **padded,
+            "ts": "2021-01-01T12:00:00Z",
+            "master_metadata_track_name": "Qualified",
+            "spotify_track_uri": "spotify:track:ABCDEFGHIJKLMNOPQRSTUV",
+        }
+        for _ in range(25)
+    ]
+    records += [
+        {
+            **template,
+            "ts": "2022-01-01T12:00:00Z",
+            "ms_played": 1000,
+            "master_metadata_track_name": "Qualified",
+        },
+        {
+            **template,
+            "ts": "2024-01-01T12:00:00Z",
+            "master_metadata_track_name": "Anchor",
+        },
+        {
+            **template,
+            "ts": "2023-01-01T12:00:00Z",
+            "ms_played": 3600001,
+            "master_metadata_track_name": "Qualified",
+            "spotify_track_uri": "spotify:track:ABCDEFGHIJKLMNOPQRSTUV",
+        },
+        {
+            **template,
+            "ts": "2023-01-01T12:00:00Z",
+            "ms_played": "invalid",
+            "master_metadata_track_name": "Qualified",
+        },
+    ]
+    (history_dir / "Streaming_History_Audio_2024.json").write_text(json.dumps(records))
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    dashboard = DashboardApp(pipeline.get_all_data())
+    client = dashboard.server.test_client()
+    controls = [
+        _prop("rediscover-min-plays", "value", 25),
+        _prop("rediscover-years", "value", 2),
+    ]
+    listing = _update(
+        client,
+        "..rediscover-rules.children...rediscover-song-list.children..",
+        [
+            _prop("rediscover-rules", "children", None),
+            _prop("rediscover-song-list", "children", None),
+        ],
+        controls,
+    ).get_json()
+    buttons = [c for c in _components(listing) if c["type"] == "Button"]
+    assert len(buttons) == 2
+    assert all("Split" not in json.dumps(button) for button in buttons)
+    assert all("Exact names" in json.dumps(button) for button in buttons)
+    assert len({json.dumps(button["props"]["children"]) for button in buttons}) == 2
+    lower = _update(
+        client,
+        "..rediscover-rules.children...rediscover-song-list.children..",
+        [
+            _prop("rediscover-rules", "children", None),
+            _prop("rediscover-song-list", "children", None),
+        ],
+        [
+            _prop("rediscover-min-plays", "value", 12),
+            _prop("rediscover-years", "value", 2),
+        ],
+    ).get_json()
+    split = [
+        c
+        for c in _components(lower)
+        if c["type"] == "Button" and "Split" in json.dumps(c)
+    ]
+    assert len(split) == 2
+    assert any("13 plays" in json.dumps(button) for button in split)
+    assert any("12 plays" in json.dumps(button) for button in split)
+
+    for button in buttons:
+        position = button["props"]["id"]["index"]
+        detail = _update(
+            client,
+            "rediscover-detail.children",
+            _prop("rediscover-detail", "children", None),
+            [_prop("rediscover-selected", "data", position), *controls],
+        ).get_json()
+        opened = _update(
+            client,
+            "rediscover-lookup.data",
+            _prop("rediscover-lookup", "data", None),
+            [_prop("rediscover-open-lookup", "n_clicks", 1)],
+            [_prop("rediscover-selected", "data", position), *controls],
+        )
+        assert opened.status_code == 200
+        identity = opened.get_json()["response"]["rediscover-lookup"]["data"]
+        artist = identity["artist"]
+        assert identity == {"artist": artist, "track": "Qualified"}
+        text = json.dumps(detail)
+        assert "Total qualifying plays: 25" in text
+        if artist == "Artist":
+            assert "Last observed: 01 January 2022 at 12:00 UTC" in text
+            assert "Peak year: 2020 (25 plays)" in text
+            assert "0123456789ABCDEFGHIJKL" in text
+            assert "ABCDEFGHIJKLMNOPQRSTUV" not in text
+        else:
+            assert artist == " Artist "
+            assert "Last observed: 01 January 2021 at 12:00 UTC" in text
+            assert "Peak year: 2021 (25 plays)" in text
+            assert "ABCDEFGHIJKLMNOPQRSTUV" in text
+            assert "0123456789ABCDEFGHIJKL" not in text
+        nav_output = next(
+            key
+            for key, callback in dashboard._app.callback_map.items()
+            if {"id": "rediscover-lookup", "property": "data"} in callback["inputs"]
+            and "tab-panel-lookup.children" in key
+        )
+        navigation = _update(
+            client,
+            nav_output,
+            [
+                _prop("active-tab", "data", None),
+                _prop("tab-panel-lookup", "children", None),
+                _prop("rendered-tabs", "data", None),
+                _prop("genres-period", "value", None),
+            ],
+            [_prop("rediscover-lookup", "data", identity)],
+            [_prop("rendered-tabs", "data", ["home", "rediscover"])],
+        )
+        assert navigation.status_code == 200
+        search = next(
+            c
+            for c in _components(navigation.get_json())
+            if c["props"].get("id") == "lookup-search"
+        )
+        key = f"{artist}|||Qualified"
+        assert search["props"]["value"] == key
+        profile = _update(
+            client,
+            "lookup-content.children",
+            _prop("lookup-content", "children", None),
+            [
+                _prop("lookup-type", "value", "song"),
+                _prop("lookup-search", "value", key),
+                _prop("lookup-compare", "value", None),
+                _prop("genres-period", "value", "all"),
+                _prop("genres-year", "value", 2024),
+                _prop("genres-dates", "start_date", None),
+                _prop("genres-dates", "end_date", None),
+            ],
+        )
+        assert profile.status_code == 200
+        assert any(
+            c["type"] == "P" and c["props"].get("children") == artist
+            for c in _components(profile.get_json())
+        )
+
+
+def test_delimiter_boundary_collision_never_opens_wrong_profile(history_dir):
+    template = {
+        "ts": "2020-01-01T12:00:00Z",
+        "ms_played": 30000,
+        "conn_country": "GB",
+        "master_metadata_album_album_name": "Album",
+        "master_metadata_album_artist_name": "Artist|",
+        "master_metadata_track_name": "Song",
+    }
+    records = [
+        template,
+        {
+            **template,
+            "master_metadata_album_artist_name": "Artist",
+            "master_metadata_track_name": "|Song",
+        },
+        {
+            **template,
+            "ts": "2024-01-01T12:00:00Z",
+            "master_metadata_track_name": "Anchor",
+        },
+    ]
+    (history_dir / "Streaming_History_Audio_2024.json").write_text(json.dumps(records))
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    dashboard = DashboardApp(pipeline.get_all_data())
+    client = dashboard.server.test_client()
+    controls = [
+        _prop("rediscover-min-plays", "value", 1),
+        _prop("rediscover-years", "value", 2),
+    ]
+    listing = _update(
+        client,
+        "..rediscover-rules.children...rediscover-song-list.children..",
+        [
+            _prop("rediscover-rules", "children", None),
+            _prop("rediscover-song-list", "children", None),
+        ],
+        controls,
+    ).get_json()
+    buttons = [c for c in _components(listing) if c["type"] == "Button"]
+    assert len(buttons) == 2
+    for button in buttons:
+        position = button["props"]["id"]["index"]
+        opened = _update(
+            client,
+            "rediscover-lookup.data",
+            _prop("rediscover-lookup", "data", None),
+            [_prop("rediscover-open-lookup", "n_clicks", 1)],
+            [_prop("rediscover-selected", "data", position), *controls],
+        )
+        if " by Artist| " in json.dumps(button):
+            assert opened.status_code == 204
+        else:
+            assert opened.status_code == 200
+            assert opened.get_json()["response"]["rediscover-lookup"]["data"] == {
+                "artist": "Artist",
+                "track": "|Song",
+            }
+
+
 @pytest.fixture
 def rediscover_dashboard(history_dir):
     template = {
@@ -538,9 +773,7 @@ def test_invalid_rediscover_selection_is_ignored(rediscover_dashboard, position)
 
 
 @pytest.mark.parametrize("ambiguous_duration", [None, 30000, 1000])
-def test_whitespace_identity_resolves_only_unique_raw_pair(
-    history_dir, ambiguous_duration
-):
+def test_whitespace_identity_resolves_exact_raw_pair(history_dir, ambiguous_duration):
     template = {
         "ts": "2020-01-01T12:00:00Z",
         "ms_played": 30000,
@@ -612,7 +845,7 @@ def test_whitespace_identity_resolves_only_unique_raw_pair(
         for c in _components(detail)
         if c["props"].get("id") == "rediscover-open-lookup"
     )
-    assert button["props"]["disabled"] is (ambiguous_duration is not None)
+    assert button["props"]["disabled"] is False
     opened = _update(
         client,
         "rediscover-lookup.data",
@@ -624,13 +857,9 @@ def test_whitespace_identity_resolves_only_unique_raw_pair(
             _prop("rediscover-years", "value", 2),
         ],
     )
-    if ambiguous_duration is not None:
-        assert opened.status_code == 204
-        return
-
     assert opened.status_code == 200
     identity = opened.get_json()["response"]["rediscover-lookup"]["data"]
-    assert identity == {"artist": "Padded artist", "track": "Padded song"}
+    assert identity == {"artist": " Padded artist ", "track": " Padded song "}
     nav_output = next(
         key
         for key, callback in dashboard._app.callback_map.items()

@@ -7,7 +7,10 @@ the Dash callbacks through the test client.
 import json
 from pathlib import Path
 
+import pandas as pd
+
 from src.dashboard.app import DashboardApp
+from src.dashboard.tabs.rediscover import _build_song_table, _prepare_records
 from src.pipeline.runner import RunPipeline
 
 LIST_OUTPUT = "..rediscover-rules.children...rediscover-song-list.children.."
@@ -219,6 +222,44 @@ def test_exact_threshold_includes_and_one_less_excludes(history_dir: Path) -> No
     assert _listed(client, "Exactly Thirty")
     assert not _listed(client, "Just Under")
     assert "Total qualifying plays: 25" in _detail(client, "Exactly Thirty")
+
+
+def test_invalid_and_empty_identities_are_not_coerced_into_songs() -> None:
+    records = pd.DataFrame(
+        [
+            {
+                "artistName": artist,
+                "trackName": track,
+                "timestamp": REFERENCE_TS,
+                "msPlayed": 30000,
+            }
+            for artist, track in [
+                ("Artist", "Song"),
+                (" Artist ", "Song"),
+                ("Artist", " Song "),
+                (" ", "Song"),
+                ("Artist", "\t"),
+                (None, "Song"),
+                ("Artist", None),
+                (123, "Song"),
+                ("Artist", 42),
+            ]
+        ]
+    )
+    songs, yearly = _build_song_table(_prepare_records(records))
+    assert set(zip(songs["artist"], songs["track"])) == {
+        ("Artist", "Song"),
+        (" Artist ", "Song"),
+        ("Artist", " Song "),
+    }
+    assert songs["plays"].tolist() == [1, 1, 1]
+    assert yearly.to_dict() == {
+        ("Artist", "Song", 2024): 1,
+        (" Artist ", "Song", 2024): 1,
+        ("Artist", " Song ", 2024): 1,
+    }
+    empty, empty_yearly = _build_song_table(_prepare_records(records.iloc[3:]))
+    assert empty.empty and empty_yearly.empty
 
 
 def test_calendar_cutoff_is_inclusive_and_one_second_later_is_excluded(

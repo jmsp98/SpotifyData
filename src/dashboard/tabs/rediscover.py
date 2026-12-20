@@ -13,6 +13,9 @@ when the song has exactly one valid ``spotify:track:<id>`` URI. The link is
 built from that validated ID using the fixed open.spotify.com/track/ prefix.
 """
 
+import json
+import re
+
 import pandas as pd
 from dash import ALL, Input, Output, State, dcc, html, ctx
 from dash.exceptions import PreventUpdate
@@ -51,13 +54,27 @@ _INPUT_STYLE = {
 
 
 def _clean_text(series: pd.Series) -> pd.Series:
-    """Strip whitespace and turn blank strings into missing values.
+    """Keep exact strings, treating non-strings and blanks as missing.
 
     :param series: Raw text column
     :return: String-typed series with ``pd.NA`` for missing or blank entries
     """
-    text = series.astype("string").str.strip()
-    return text.replace("", pd.NA)
+    valid = series.map(lambda value: isinstance(value, str) and bool(value.strip()))
+    return series.where(valid, pd.NA).astype("string")
+
+
+def _visible_identity(artist: str, track: str) -> str:
+    """Show whitespace explicitly in names that otherwise look identical.
+
+    :param artist: Exact artist name
+    :param track: Exact track name
+    :return: Escaped names with spaces represented by Unicode code points
+    """
+
+    def visible(value: str) -> str:
+        return json.dumps(value, ensure_ascii=True).replace(" ", "\\u0020")
+
+    return f"Exact names (spaces shown as \\u0020): artist={visible(artist)}; song={visible(track)}"
 
 
 def _prepare_records(records: pd.DataFrame) -> pd.DataFrame:
@@ -200,6 +217,15 @@ class RediscoverTab:
         self._reference = _reference_timestamp(prepared)
         self._songs, self._yearly = _build_song_table(prepared)
         self._lookup = lookup
+        display_pairs = {}
+        for artist, track in self._songs[["artist", "track"]].itertuples(index=False):
+            display = tuple(
+                re.sub(r"\s+", " ", name).strip() for name in (artist, track)
+            )
+            display_pairs.setdefault(display, []).append((artist, track))
+        self._ambiguous_display = {
+            pair for pairs in display_pairs.values() if len(pairs) > 1 for pair in pairs
+        }
 
     # ── Layout ───────────────────────────────────────────────────────────
 
@@ -413,6 +439,14 @@ class RediscoverTab:
                         f"last heard {_format_utc(row.last_heard, with_time=False)}",
                         style={"color": TEXT_SECONDARY, "fontSize": "12px"},
                     ),
+                    (
+                        html.Div(
+                            _visible_identity(row.artist, row.track),
+                            style={**_LABEL_STYLE, "overflowWrap": "anywhere"},
+                        )
+                        if (row.artist, row.track) in self._ambiguous_display
+                        else None
+                    ),
                 ],
                 id={"type": "rediscover-song", "index": int(position)},
                 n_clicks=None,
@@ -488,6 +522,14 @@ class RediscoverTab:
                     str(row["track"]), style={"color": WHITE, "marginBottom": "4px"}
                 ),
                 html.Div(f"by {row['artist']}", style={"color": TEXT_SECONDARY}),
+                (
+                    html.Div(
+                        _visible_identity(row["artist"], row["track"]),
+                        style={**_LABEL_STYLE, "overflowWrap": "anywhere"},
+                    )
+                    if (row["artist"], row["track"]) in self._ambiguous_display
+                    else None
+                ),
                 html.Div(
                     f"Total qualifying plays: {int(row['plays']):,}",
                     style={"marginTop": "12px", "color": WHITE},
