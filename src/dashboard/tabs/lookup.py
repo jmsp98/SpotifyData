@@ -98,27 +98,6 @@ class LookupTab:
             and "|||" not in track
             and f"{artist}|||{track}".split("|||") == [artist, track]
         }
-        self._rediscover_song_options = {}
-        records = data["records"].dropna(subset=["timestamp"])
-        for artist, track in (
-            records[["artistName", "trackName"]]
-            .drop_duplicates()
-            .itertuples(index=False, name=None)
-        ):
-            if not isinstance(artist, str) or not isinstance(track, str):
-                continue
-            normalised = (artist.strip(), track.strip())
-            if not all(normalised):
-                continue
-            if normalised in self._rediscover_song_options:
-                self._rediscover_song_options[normalised] = None
-            else:
-                key = f"{artist}|||{track}"
-                self._rediscover_song_options[normalised] = (
-                    self._all_song_options.get(key)
-                    if key.split("|||") == [artist, track]
-                    else None
-                )
         # Pipeline data and cached tables are read-only for the app's lifetime.
         # Cached tabs contain only derived history, never browser selections.
         # Serialize cache misses so simultaneous callbacks do not duplicate work.
@@ -156,8 +135,8 @@ class LookupTab:
     def song_option(self, artist: object, track: object) -> dict | None:
         """Find an unambiguous song identity in this period's profile data.
 
-        :param artist: Artist name, potentially stripped by Rediscover
-        :param track: Track name, potentially stripped by Rediscover
+        :param artist: Exact pipeline artist name
+        :param track: Exact pipeline track name
         :return: Exact dropdown option, or None when missing or ambiguous
         """
         if not isinstance(artist, str) or not isinstance(track, str):
@@ -166,7 +145,7 @@ class LookupTab:
             return None
         if f"{artist}|||{track}".split("|||") != [artist, track]:
             return None
-        return self._rediscover_song_options.get((artist.strip(), track.strip()))
+        return self._all_song_options.get(f"{artist}|||{track}")
 
     def get_layout(self, song: dict | None = None) -> html.Div:
         """Build the Lookup tab layout with search dropdowns and comparison toggle.
