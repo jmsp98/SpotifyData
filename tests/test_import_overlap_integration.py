@@ -413,7 +413,7 @@ def test_reloading_after_failure_clears_previous_summary(
     assert loader.source_hash is None
 
 
-def test_schema_ten_cache_is_rejected(tmp_path: Path, event: dict) -> None:
+def test_previous_cache_schema_is_rejected(tmp_path: Path, event: dict) -> None:
     _write(tmp_path, "a", json.dumps([event]).encode())
     pipeline = RunPipeline(tmp_path)
     pipeline.run()
@@ -424,8 +424,8 @@ def test_schema_ten_cache_is_rejected(tmp_path: Path, event: dict) -> None:
     cache_file = cache_dir / cache.CACHE_FILE.name
     header, payload = cache_file.read_bytes().split(b"\n", 1)
     metadata = json.loads(header)
-    assert metadata["schema_version"] == 11
-    metadata["schema_version"] = 10
+    assert metadata["schema_version"] == 12
+    metadata["schema_version"] = 11
     cache_file.write_bytes(json.dumps(metadata).encode() + b"\n" + payload)
     assert not cache.is_cache_valid(tmp_path, cache_dir)
     assert cache.load_cache(cache_dir) is None

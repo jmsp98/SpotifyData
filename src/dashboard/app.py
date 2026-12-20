@@ -36,6 +36,7 @@ from src.dashboard.tabs.albums import AlbumsTab
 from src.dashboard.tabs.genres import GenresTab
 from src.dashboard.tabs.lookup import LookupTab
 from src.dashboard.tabs.rediscover import RediscoverTab
+from src.dashboard.tabs.day import DayTab
 from src.dashboard.components import rank_top_artists
 from src.dashboard.history_coverage import history_coverage
 from src.dashboard.import_warning import has_identical_files, import_warning
@@ -77,6 +78,7 @@ NAV_ITEMS = [
     },
     {"id": "artists", "label": "Artists", "icon": "bi bi-person-fill", "short": "Ar"},
     {"id": "songs", "label": "Songs", "icon": "bi bi-music-note-beamed", "short": "S"},
+    {"id": "day", "label": "Day timeline", "icon": "bi bi-calendar-day", "short": "D"},
     {
         "id": "rediscover",
         "label": "Rediscover",
@@ -152,6 +154,7 @@ class DashboardApp:
             "genres": GenresTab(data),
             "lookup": lookup,
             "rediscover": RediscoverTab(data, lookup),
+            "day": DayTab(data),
         }
 
         self._setup_layout()

@@ -116,17 +116,7 @@ def test_sidebar_controls_have_native_buttons_and_offline_indicators(toggle_clie
 
 
 def test_navigation_button_click_selects_tab(toggle_client):
-    tabs = [
-        "home",
-        "overview",
-        "music_in_full",
-        "artists",
-        "songs",
-        "rediscover",
-        "albums",
-        "genres",
-        "lookup",
-    ]
+    tabs = [item["id"] for item in NAV_ITEMS]
     response = toggle_client.post(
         "/_dash-update-component",
         headers=TRUSTED,

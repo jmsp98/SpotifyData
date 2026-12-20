@@ -26,7 +26,13 @@ def _render_artists(client, headers):
 
 def test_rebinding_cannot_read_layout_or_lazy_tab(pipeline_data):
     pipeline_data["overlong_records"] = pd.DataFrame(
-        [{"trackName": "Private Synthetic Song", "msPlayed": 3600001}]
+        [
+            {
+                "trackName": "Private Synthetic Song",
+                "msPlayed": 3600001,
+                "timestamp": pd.Timestamp("2024-01-01"),
+            }
+        ]
     )
     client = DashboardApp(pipeline_data).server.test_client()
     trusted = {"Host": "127.0.0.1:8050", "Origin": "http://127.0.0.1:8050"}
