@@ -84,7 +84,7 @@ class DataPreprocessor:
         df = self._add_featured_artist(df)
         df = self._add_remix_artist(df)
 
-        df = df.sort_values("timestamp").reset_index(drop=True)
+        df = df.sort_values("timestamp", kind="stable").reset_index(drop=True)
         df = self._normalise_timezone(df)
         df = self._add_date_columns(df)
         df_filtered = self._filter_by_minimum_duration(df)

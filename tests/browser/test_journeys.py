@@ -14,6 +14,56 @@ pytestmark = pytest.mark.skipif(
     "page",
     [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
     indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_day_timeline_navigation_and_empty_date(page) -> None:
+    from playwright.sync_api import expect
+
+    navigation = page.get_by_role("navigation", name="Main navigation")
+    button = navigation.get_by_role("button", name="Day timeline", exact=True)
+    button.focus()
+    page.keyboard.press("Enter")
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    expect(button).to_have_attribute("aria-current", "page")
+    content = page.locator("#day-timeline-content")
+    expect(content).to_contain_text("1 July 2024")
+    expect(content).to_contain_text("Synthetic Recent")
+    expect(content).to_contain_text("does not prove complete coverage")
+    status = page.locator("#day-timeline-status")
+    expect(status).to_have_attribute("role", "status")
+    expect(status).to_contain_text("1 July 2024")
+    expect(status).to_contain_text("1 included record.")
+    expect(status.locator("ol")).to_have_count(0)
+    expect(content).not_to_have_attribute("role", "status")
+    expect(content).not_to_have_attribute("aria-live", "polite")
+    expect(content.locator('[role="status"], [aria-live]')).to_have_count(0)
+    observed = page.get_by_role("combobox", name="Choose an observed date")
+    observed.focus()
+    expect(observed).to_be_focused()
+    box = observed.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= page.viewport_size["width"]
+    observed.select_option("2020-01-01")
+    expect(observed).to_have_value("2020-01-01")
+    expect(page.get_by_label("Record-end date (UTC)")).to_have_value("2020-01-01")
+    expect(content).to_contain_text("Synthetic Sunrise")
+    expect(status).to_contain_text("1 January 2020")
+    date_input = page.get_by_label("Record-end date (UTC)")
+    date_input.fill("2024-06-01")
+    expect(content).to_contain_text("No included records")
+    expect(content).to_contain_text("1 overlong record")
+    expect(status).to_contain_text("1 June 2024: 0 included records.")
+    observed.select_option("2020-01-01")
+    expect(date_input).to_have_value("2020-01-01")
+    expect(content).to_contain_text("Synthetic Sunrise")
+    box = content.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= page.viewport_size["width"]
+
+
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
     ids=["desktop-1440x900", "mobile-390x844"],
 )
 def test_shared_period_note_follows_selection_and_navigation(page) -> None:
