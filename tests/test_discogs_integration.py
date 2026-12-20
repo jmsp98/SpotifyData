@@ -160,9 +160,15 @@ def test_failed_refresh_retains_lookup_warns_and_retries(
     assert response.status_code == 200
     genres = response.get_json()["response"]["tab-panel-genres"]["children"]
     assert "Discogs classifications may be incomplete" in json.dumps(genres)
-    assert b"Genres and Lookup only" in client.get("/_dash-layout").data
+    assert (
+        b"Overview, Artists, Songs, Albums, Genres and Lookup only"
+        in client.get("/_dash-layout").data
+    )
     period_layout = str(GenresTab(data).get_period_layout().to_plotly_json())
-    assert "This period applies to Genres and Lookup only" in period_layout
+    assert (
+        "This period applies to Overview, Artists, Songs, Albums, Genres and Lookup only"
+        in period_layout
+    )
     assert "Your Music in Full keeps its own year comparison" in period_layout
     assert "genres-period" in period_layout
     _dump("<masters/>")

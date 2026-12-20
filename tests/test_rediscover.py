@@ -279,7 +279,9 @@ def test_real_pipeline_keeps_whitespace_distinct_through_handoff(history_dir):
         assert opened.status_code == 200
         identity = opened.get_json()["response"]["rediscover-lookup"]["data"]
         artist = identity["artist"]
-        assert identity == {"artist": artist, "track": "Qualified"}
+        assert identity["artist"] == artist
+        assert identity["track"] == "Qualified"
+        assert identity["event"]
         text = json.dumps(detail)
         assert "Total qualifying plays: 25" in text
         if artist == "Artist":
@@ -395,10 +397,10 @@ def test_delimiter_boundary_collision_never_opens_wrong_profile(history_dir):
             assert opened.status_code == 204
         else:
             assert opened.status_code == 200
-            assert opened.get_json()["response"]["rediscover-lookup"]["data"] == {
-                "artist": "Artist",
-                "track": "|Song",
-            }
+            identity = opened.get_json()["response"]["rediscover-lookup"]["data"]
+            assert identity["artist"] == "Artist"
+            assert identity["track"] == "|Song"
+            assert identity["event"]
 
 
 @pytest.fixture
@@ -472,7 +474,9 @@ def test_rediscover_opens_selected_song_profile(rediscover_dashboard, rendered):
     )
     assert opened.status_code == 200
     identity = opened.get_json()["response"]["rediscover-lookup"]["data"]
-    assert identity == {"artist": "Target artist", "track": "Common"}
+    assert identity["artist"] == "Target artist"
+    assert identity["track"] == "Common"
+    assert identity["event"]
 
     nav_output = next(
         key
@@ -859,7 +863,9 @@ def test_whitespace_identity_resolves_exact_raw_pair(history_dir, ambiguous_dura
     )
     assert opened.status_code == 200
     identity = opened.get_json()["response"]["rediscover-lookup"]["data"]
-    assert identity == {"artist": " Padded artist ", "track": " Padded song "}
+    assert identity["artist"] == " Padded artist "
+    assert identity["track"] == " Padded song "
+    assert identity["event"]
     nav_output = next(
         key
         for key, callback in dashboard._app.callback_map.items()
@@ -912,3 +918,39 @@ def test_whitespace_identity_resolves_exact_raw_pair(history_dir, ambiguous_dura
         c["type"] == "P" and c["props"].get("children") == " Padded artist "
         for c in profile_components
     )
+
+
+def test_repeated_selection_and_handoff(rediscover_dashboard):
+    client = rediscover_dashboard.server.test_client()
+    song_id = {"index": 0, "type": "rediscover-song"}
+    changed = json.dumps(song_id, separators=(",", ":")) + ".n_clicks"
+    for selected, status in [(None, 200), (0, 204), (1, 200)]:
+        response = _update(
+            client,
+            "rediscover-selected.data",
+            _prop("rediscover-selected", "data", None),
+            [[_prop(song_id, "n_clicks", 2)]],
+            [_prop("rediscover-selected", "data", selected)],
+            changed=changed,
+        )
+        assert response.status_code == status
+
+    controls = [
+        _prop("rediscover-selected", "data", 0),
+        _prop("rediscover-min-plays", "value", 1),
+        _prop("rediscover-years", "value", 2),
+    ]
+    identities = []
+    for _ in range(2):
+        response = _update(
+            client,
+            "rediscover-lookup.data",
+            _prop("rediscover-lookup", "data", None),
+            [_prop("rediscover-open-lookup", "n_clicks", 1)],
+            controls,
+        )
+        assert response.status_code == 200
+        identities.append(response.get_json()["response"]["rediscover-lookup"]["data"])
+    assert identities[0]["artist"] == identities[1]["artist"]
+    assert identities[0]["track"] == identities[1]["track"]
+    assert identities[0]["event"] != identities[1]["event"]

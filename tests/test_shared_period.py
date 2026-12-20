@@ -517,15 +517,35 @@ def test_shared_selector_is_persistent_and_scope_is_explicit(pipeline_data):
     assert layout.status_code == 200
     text = json.dumps(layout.get_json())
     assert '"id": "genres-period"' in text
-    assert "Genres and Lookup" in text
-    assert "Overview, Artists, Songs and Albums" in text
+    assert "Overview, Artists, Songs, Albums, Genres and Lookup only" in text
+    assert (
+        "Rediscover uses all imported history; Day timeline uses its own date" in text
+    )
+    assert "Your Music in Full keeps its own year comparison" in text
+    assert (
+        "Opening a song profile from Rediscover resets this period to all imported history"
+        in text
+    )
+    assert "All imported history" in text
+    assert "UTC, inclusive" in text
+    assert "Imported years may be incomplete" in text
     assert text.count('"id": "genres-period"') == 1
     assert text.index('"id": "shared-period-title"') < text.index(
         '"id": "genres-period"'
     )
 
 
-@pytest.mark.parametrize(("tab", "title"), [("genres", "Genres"), ("lookup", "Lookup")])
+@pytest.mark.parametrize(
+    ("tab", "title"),
+    [
+        ("overview", "Overview"),
+        ("artists", "Artists"),
+        ("songs", "Songs"),
+        ("albums", "Albums"),
+        ("genres", "Genres"),
+        ("lookup", "Lookup"),
+    ],
+)
 def test_shared_heading_identifies_active_tab(pipeline_data, tab, title):
     client = DashboardApp(pipeline_data).server.test_client()
     response = client.post(
@@ -546,9 +566,15 @@ def test_shared_heading_identifies_active_tab(pipeline_data, tab, title):
     ("tab", "display"),
     [
         ("genres", "block"),
+        ("artists", "block"),
+        ("overview", "block"),
+        ("songs", "block"),
+        ("albums", "block"),
         ("lookup", "block"),
         ("music_in_full", "none"),
-        ("overview", "none"),
+        ("rediscover", "none"),
+        ("day", "none"),
+        ("home", "none"),
     ],
 )
 def test_selector_visibility_matches_scope(pipeline_data, tab, display):

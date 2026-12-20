@@ -1,10 +1,6 @@
 """Shared exclusive year buttons for the ranking tabs."""
 
-import json
-
-from dash import Dash, callback_context, html
-from dash.dependencies import Input, Output
-from dash.exceptions import PreventUpdate
+from dash import html
 
 from src.dashboard.theme import ACCENT, BLACK, CARD_BG, CARD_BORDER, TEXT_SECONDARY
 
@@ -52,43 +48,3 @@ def create_year_buttons(years: list[int], prefix: str) -> html.Div:
             "marginTop": "8px",
         },
     )
-
-
-def register_year_controls(app: Dash, years: list[int], prefix: str) -> None:
-    """Register exclusive panel selection; repeated clicks keep the panel open.
-
-    :param app: Dash app instance
-    :param years: Years with corresponding buttons and panels, in order
-    :param prefix: Tab-specific prefix for button and panel IDs
-    :return: None
-    """
-    if not years:
-        return
-
-    @app.callback(
-        [
-            Output({"type": f"{prefix}-year-panel", "index": year}, "style")
-            for year in years
-        ]
-        + [
-            Output({"type": f"{prefix}-year-btn", "index": year}, "style")
-            for year in years
-        ],
-        [
-            Input({"type": f"{prefix}-year-btn", "index": year}, "n_clicks")
-            for year in years
-        ],
-        prevent_initial_call=True,
-    )
-    def select_year(*n_clicks_list: int | None) -> list[dict[str, str]]:
-        if not callback_context.triggered:
-            raise PreventUpdate
-
-        prop_id = callback_context.triggered[0]["prop_id"].rsplit(".", 1)[0]
-        clicked_year = json.loads(prop_id)["index"]
-        return [
-            {"display": "block" if year == clicked_year else "none"} for year in years
-        ] + [
-            _ACTIVE_BUTTON_STYLE if year == clicked_year else _BUTTON_STYLE
-            for year in years
-        ]
