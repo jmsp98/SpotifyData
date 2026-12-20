@@ -1,5 +1,6 @@
 """User journeys against generated listening history, not personal data."""
 
+import json
 import os
 
 import pytest
@@ -8,6 +9,36 @@ pytestmark = pytest.mark.skipif(
     os.environ.get("RUN_BROWSER_TESTS") != "1",
     reason="Set RUN_BROWSER_TESTS=1 and install the browser group to opt in",
 )
+
+
+@pytest.fixture
+def ranking_history(monkeypatch):
+    """Extend only this journey's generated history with qualifying albums."""
+    from src.pipeline.runner import RunPipeline
+
+    run = RunPipeline.run
+
+    def run_with_rankings(pipeline):
+        path = pipeline._data_dir / "Streaming_History_Audio_a.json"
+        records = json.loads(path.read_text(encoding="utf-8"))
+        template = records[0]
+        records.extend(
+            {**template, "master_metadata_track_name": f"Synthetic Old {i}"}
+            for i in range(3)
+        )
+        records.extend(
+            {
+                **template,
+                "ts": "2024-07-01T10:00:00+00:00",
+                "master_metadata_album_album_name": "Synthetic Recent Album",
+                "master_metadata_track_name": f"Synthetic Ranked {i}",
+            }
+            for i in [0, 0, 0, 1, 2, 3, 4]
+        )
+        path.write_text(json.dumps(records), encoding="utf-8")
+        return run(pipeline)
+
+    monkeypatch.setattr(RunPipeline, "run", run_with_rankings)
 
 
 @pytest.mark.parametrize(
@@ -90,10 +121,263 @@ def test_shared_period_note_follows_selection_and_navigation(page) -> None:
     expect(note).to_contain_text("after 1 July 2024")
     expect(note).to_be_visible()
     period.click()
-    page.get_by_text("All time", exact=True).click()
+    page.locator("#shared-period-control").get_by_text(
+        "All imported history", exact=True
+    ).click()
     expect(note).to_be_empty()
     navigation.get_by_role("button", name="Overview", exact=True).click()
-    expect(page.locator("#shared-period-control")).not_to_be_visible()
+    expect(page.locator("#shared-period-control")).to_be_visible()
+
+
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_overview_period_and_details_survive_navigation(page) -> None:
+    from playwright.sync_api import expect
+
+    navigation = page.get_by_role("navigation", name="Main navigation")
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    navigation.get_by_role("button", name="Overview", exact=True).click()
+    content = page.locator("#overview-content")
+    expect(content).to_contain_text("Synthetic Sunrise")
+    period = page.locator("#genres-period")
+    period.click()
+    page.get_by_text("Year", exact=True).click()
+    expect(content).to_contain_text("Selected period")
+    expect(content).to_contain_text("Synthetic Recent")
+    expect(content).not_to_contain_text("Synthetic Sunrise")
+    expect(content).to_contain_text("Selected-period clock comparison unavailable")
+    page.wait_for_function(
+        """() => [...document.querySelectorAll('#overview-content .js-plotly-plot')]
+        .some(node => node.data?.[0]?.name === 'Selected period' && node.data?.[1]?.name === 'All time')"""
+    )
+    values = page.locator("#overview-content .js-plotly-plot").evaluate_all(
+        "nodes => nodes.find(node => node.data?.[0]?.name === 'Selected period' && node.data?.[1]?.name === 'All time').data.map(trace => trace.y[0])"
+    )
+    assert values == pytest.approx([1 / 60, 7 / 60 / 235])
+    content.get_by_text("Synthetic Recent - Synthetic Artist", exact=True).click()
+    detail = page.locator("#overview-song-detail")
+    expect(detail).to_contain_text("1 plays in selected period")
+    artist_button = content.locator("span").get_by_text("Synthetic Artist", exact=True)
+    artist_detail = page.locator("#overview-artist-detail")
+    artist_button.click()
+    expect(artist_detail).to_contain_text("Top songs for Synthetic Artist")
+    navigation.get_by_role("button", name="Lookup", exact=True).click()
+    navigation.get_by_role("button", name="Overview", exact=True).click()
+    expect(content).to_contain_text("Synthetic Recent")
+    expect(content).not_to_contain_text("Synthetic Sunrise")
+    expect(detail).to_contain_text("1 plays in selected period")
+    period.click()
+    page.locator("#shared-period-control").get_by_text(
+        "All imported history", exact=True
+    ).click()
+    expect(content).to_contain_text("Synthetic Sunrise")
+    expect(detail).to_have_text("")
+    expect(artist_detail).to_have_text("")
+    artist_button.click()
+    expect(artist_detail).to_contain_text("Top songs for Synthetic Artist")
+    content.get_by_text("Synthetic Recent - Synthetic Artist", exact=True).click()
+    expect(detail).to_contain_text("1 plays all-time")
+    content.get_by_text("Synthetic Sunrise - Synthetic Artist", exact=True).click()
+    expect(detail).to_contain_text("26 plays all-time")
+
+
+@pytest.mark.usefixtures("ranking_history")
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_overview_album_detail_resets_on_period_change(page) -> None:
+    from playwright.sync_api import expect
+
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "button", name="Overview", exact=True
+    ).click()
+    content = page.locator("#overview-content")
+    album_button = content.get_by_text(
+        "Synthetic Recent Album - Synthetic Artist", exact=True
+    )
+    detail = page.locator("#overview-album-detail")
+    album_button.click()
+    expect(detail).to_contain_text("Top songs from Synthetic Recent Album")
+    period = page.locator("#genres-period")
+    period.click()
+    page.get_by_text("Year", exact=True).click()
+    expect(content).to_contain_text("Selected period")
+    expect(detail).to_have_text("")
+    album_button.click()
+    expect(detail).to_contain_text("Top songs from Synthetic Recent Album")
+
+
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_artists_period_before_first_visit_and_after_return(page) -> None:
+    from playwright.sync_api import expect
+
+    navigation = page.get_by_role("navigation", name="Main navigation")
+    navigation.get_by_role("button", name="Genres", exact=True).click()
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    period = page.locator("#genres-period")
+    period.click()
+    page.get_by_text("Year", exact=True).click()
+    expect(page.locator("#genres-year")).to_contain_text("2024")
+    navigation.get_by_role("button", name="Artists", exact=True).click()
+    expect(page.locator("#shared-period-control")).to_be_visible()
+    results = page.locator("#artists-results")
+    expect(results).to_contain_text("Top 10 Artists in Selected Period")
+    expect(results.locator("tbody tr").first).to_contain_text("Synthetic Recent")
+    expect(results.get_by_role("button", name="2024")).to_be_visible()
+    expect(results.get_by_role("button", name="2020")).to_have_count(0)
+    results.get_by_role("button", name="2024").click()
+    expect(results.locator("#artists-year-container")).to_contain_text(
+        "Synthetic Recent"
+    )
+    expect(results.locator("#artists-year-container tbody tr").first).to_be_visible()
+    period.click()
+    page.locator("#shared-period-control").get_by_text(
+        "All imported history", exact=True
+    ).click()
+    expect(results).to_contain_text("All-Time Top 10 Artists")
+    expect(results.locator("tbody tr").first).to_contain_text("Synthetic Sunrise")
+    results.get_by_role("button", name="2020").click()
+    expect(results.locator("#artists-year-container tbody tr").first).to_be_visible()
+    navigation.get_by_role("button", name="Lookup", exact=True).click()
+    period.click()
+    page.get_by_text("Year", exact=True).click()
+    expect(page.locator("#genres-year")).to_contain_text("2024")
+    navigation.get_by_role("button", name="Artists", exact=True).click()
+    expect(results).to_contain_text("Top 10 Artists in Selected Period")
+    expect(results.locator("tbody tr").first).to_contain_text("Synthetic Recent")
+    expect(results.get_by_role("button", name="2020")).to_have_count(0)
+    results.get_by_role("button", name="2024").click()
+    expect(results.locator("#artists-year-container tbody tr").first).to_be_visible()
+    box = page.locator("#shared-period-control").bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= page.viewport_size["width"]
+
+
+@pytest.mark.usefixtures("ranking_history")
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_songs_and_albums_periods_and_session_isolation(page, dashboard_url) -> None:
+    from playwright.sync_api import expect
+
+    navigation = page.get_by_role("navigation", name="Main navigation")
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    navigation.get_by_role("button", name="Genres", exact=True).click()
+    period = page.locator("#genres-period")
+    period.click()
+    page.get_by_text("Year", exact=True).click()
+    for tab, top in [
+        ("Songs", "Synthetic Ranked 0"),
+        ("Albums", "Synthetic Recent Album"),
+    ]:
+        navigation.get_by_role("button", name=tab, exact=True).click()
+        results = page.locator(f"#{tab.lower()}-results")
+        expect(results).to_contain_text(f"Top 10 {tab} in Selected Period")
+        expect(results.locator("tbody tr").first).to_contain_text(top)
+        expect(results.get_by_role("button", name="2024")).to_be_visible()
+        expect(results.get_by_role("button", name="2020")).to_have_count(0)
+        results.get_by_role("button", name="2024").click()
+        expect(
+            results.locator(f"#{tab.lower()}-year-container tbody tr").first
+        ).to_be_visible()
+
+    other_context = page.context.browser.new_context(
+        viewport=page.viewport_size, service_workers="block"
+    )
+    try:
+        other_context.route(
+            "**/*",
+            lambda route: (
+                route.continue_()
+                if route.request.url.startswith(dashboard_url + "/")
+                else route.abort()
+            ),
+        )
+        other_context.route_web_socket("**/*", lambda ws: ws.close())
+        other = other_context.new_page()
+        other_errors = []
+        other.on("pageerror", lambda error: other_errors.append(str(error)))
+        other.goto(dashboard_url, wait_until="domcontentloaded")
+        other_nav = other.get_by_role("navigation", name="Main navigation")
+        if page.viewport_size["width"] == 390:
+            other.get_by_role("button", name="Collapse sidebar").click()
+        other_nav.get_by_role("button", name="Songs", exact=True).click()
+        expect(other.locator("#songs-results")).to_contain_text("All-Time Top 10 Songs")
+        expect(other.locator("#songs-results tbody tr").first).to_contain_text(
+            "Synthetic Sunrise"
+        )
+
+        period.click()
+        page.locator("#shared-period-control").get_by_text(
+            "All imported history", exact=True
+        ).click()
+        expect(page.locator("#albums-results")).to_contain_text(
+            "All-Time Top 10 Albums"
+        )
+        expect(page.locator("#albums-results tbody tr").first).to_contain_text(
+            "Synthetic Album"
+        )
+        for tab, top in [("Albums", "Synthetic Album"), ("Songs", "Synthetic Sunrise")]:
+            navigation.get_by_role("button", name=tab, exact=True).click()
+            results = page.locator(f"#{tab.lower()}-results")
+            expect(results).to_contain_text(f"All-Time Top 10 {tab}")
+            expect(results.locator("tbody tr").first).to_contain_text(top)
+            panels = results.locator(f"#{tab.lower()}-year-container")
+            expect(panels.locator("tbody tr:visible")).to_have_count(0)
+            results.get_by_role("button", name="2020").click()
+            expect(panels.locator("tbody tr").first).to_be_visible()
+            expect(panels.locator("tbody tr").first).to_contain_text(top)
+        other.locator("#genres-period").click()
+        other.get_by_text("Year", exact=True).click()
+        expect(other.locator("#songs-results tbody tr").first).to_contain_text(
+            "Synthetic Ranked 0"
+        )
+        expect(page.locator("#songs-results tbody tr").first).to_contain_text(
+            "Synthetic Sunrise"
+        )
+        navigation.get_by_role("button", name="Albums", exact=True).click()
+        period.click()
+        page.get_by_text("Year", exact=True).click()
+        expect(page.locator("#albums-results tbody tr").first).to_contain_text(
+            "Synthetic Recent Album"
+        )
+        for tab, top in [
+            ("Albums", "Synthetic Recent Album"),
+            ("Songs", "Synthetic Ranked 0"),
+        ]:
+            navigation.get_by_role("button", name=tab, exact=True).click()
+            results = page.locator(f"#{tab.lower()}-results")
+            expect(results).to_contain_text(f"Top 10 {tab} in Selected Period")
+            expect(results.locator("tbody tr").first).to_contain_text(top)
+            panels = results.locator(f"#{tab.lower()}-year-container")
+            expect(panels.locator("tbody tr:visible")).to_have_count(0)
+            results.get_by_role("button", name="2024").click()
+            expect(panels.locator("tbody tr").first).to_be_visible()
+            expect(panels.locator("tbody tr").first).to_contain_text(top)
+        box = page.locator("#shared-period-control").bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= page.viewport_size["width"]
+        assert not other_errors
+    finally:
+        other_context.close()
 
 
 @pytest.mark.parametrize(
@@ -210,13 +494,21 @@ def test_home_and_rediscover_lookup_journey(page) -> None:
         songs.get_by_role("button", name="Synthetic Moonlight", exact=False)
     ).to_be_visible()
     # The consecutive identical handoff checks a repeated request with unchanged data.
-    for song, count in [
-        ("Synthetic Sunrise", 26),
-        ("Synthetic Sunrise", 26),
-        ("Synthetic Moonlight", 25),
-        ("Synthetic Sunrise", 26),
+    for song, count, selection_status in [
+        ("Synthetic Sunrise", 26, 200),
+        ("Synthetic Sunrise", 26, 204),
+        ("Synthetic Moonlight", 25, 200),
+        ("Synthetic Sunrise", 26, 200),
     ]:
-        songs.get_by_role("button", name=song, exact=False).click()
+        with page.expect_response(
+            lambda response: (
+                response.url.split("?", 1)[0].endswith("/_dash-update-component")
+                and response.request.post_data_json.get("output")
+                == "rediscover-selected.data"
+            )
+        ) as selection:
+            songs.get_by_role("button", name=song, exact=False).click()
+        assert selection.value.status == selection_status
         detail = page.locator("#rediscover-detail")
         expect(detail.get_by_role("heading", name=song)).to_be_visible()
         expect(detail).to_contain_text(f"Total qualifying plays: {count}")

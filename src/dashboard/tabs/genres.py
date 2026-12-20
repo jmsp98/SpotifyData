@@ -140,7 +140,7 @@ class GenresTab:
             self._warning = "Discogs classification data is not available."
 
     def get_period_layout(self) -> html.Div:
-        """Build the period controls shared by Genres and Lookup.
+        """Build the persistent period controls shared by the selected views.
 
         :return: Persistent period controls
         """
@@ -154,8 +154,10 @@ class GenresTab:
         return html.Div(
             [
                 html.P(
-                    "This period applies to Genres and Lookup only. Overview, Artists, Songs and Albums show all history; "
+                    "This period applies to Overview, Artists, Songs, Albums, Genres and Lookup only. "
+                    "Rediscover uses all imported history; Day timeline uses its own date. "
                     "Your Music in Full keeps its own year comparison. "
+                    "Opening a song profile from Rediscover resets this period to all imported history. "
                     "Dates use the record's end date in UTC, inclusive. Imported years may be incomplete.",
                     style={"color": TEXT_SECONDARY},
                 ),
@@ -163,7 +165,7 @@ class GenresTab:
                 dcc.Dropdown(
                     id="genres-period",
                     options=[
-                        {"label": "All time", "value": "all"},
+                        {"label": "All imported history", "value": "all"},
                         {"label": "Last 12 months", "value": "rolling"},
                         {"label": "Year", "value": "year"},
                         {"label": "Custom dates", "value": "custom"},

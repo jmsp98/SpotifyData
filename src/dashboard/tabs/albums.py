@@ -1,209 +1,174 @@
-"""Albums tab — all-time and per-year top 10 tables.
+"""Album rankings for the shared period and its constituent years."""
 
-UI feedback round: year tables hidden behind clickable buttons. Only one
-year visible at a time. "Tracks" column added to year tables. Albums must
-have 5+ unique tracks globally. Single canonical artist from plays_per_album.
-"""
+from typing import Callable
 
 import pandas as pd
-from dash import html
+from dash import ALL, Input, Output, State, ctx, html
+from dash.exceptions import PreventUpdate
 
-from src.dashboard.theme import TEXT_SECONDARY, WHITE
-from src.dashboard.year_controls import create_year_buttons, register_year_controls
 from src.dashboard.components import (
     create_ranked_table,
     create_section_header,
     format_number,
     rank_top_albums,
 )
+from src.dashboard.theme import TEXT_SECONDARY, WHITE
+from src.dashboard.year_controls import (
+    _ACTIVE_BUTTON_STYLE,
+    _BUTTON_STYLE,
+    create_year_buttons,
+)
+from src.pipeline.period import select_period
 
 _TOP_N = 10
 _MIN_ALBUM_TRACKS = 5
+_ALBUM_KEY = ["albumName", "artistName"]
 
 
 class AlbumsTab:
-    """Albums tab with all-time and per-year top-10 tables.
-
-    Only albums with at least ``_MIN_ALBUM_TRACKS`` unique tracks listened
-    to are included. Year tables shown on button click, one at a time.
+    """Albums with at least five distinct tracks in the displayed period.
 
     :param data: Pipeline output dictionary
+    :param period_provider: Optional shared period data provider
     """
 
-    def __init__(self, data: dict) -> None:
-        self._albums_df = self._filter_albums(
-            data.get("plays_per_album", pd.DataFrame())
-        )
+    def __init__(
+        self, data: dict, *, period_provider: Callable[..., dict] | None = None
+    ) -> None:
+        self._data = data
+        self._period_provider = period_provider
+        self._albums_df = data.get("plays_per_album", pd.DataFrame())
         self._albums_year = data.get("plays_per_album_year", pd.DataFrame())
         self._valid_plays = data["valid_plays"]
-
-        # Pre-compute set of qualifying album keys (albumName, artistName) with 5+ tracks
-        self._qualified_albums: set[tuple[str, str]] = set()
-        if not self._albums_df.empty:
-            self._qualified_albums = set(
-                zip(self._albums_df["albumName"], self._albums_df["artistName"])
-            )
-
-        # Canonical artist lookup from plays_per_album
-        self._album_artist: dict[tuple[str, str], str] = {}
-        if not self._albums_df.empty:
-            for _, row in self._albums_df.iterrows():
-                self._album_artist[(row["albumName"], row["artistName"])] = row[
-                    "artistName"
-                ]
-
-        # Tracks count lookup
-        self._album_tracks: dict[tuple[str, str], int] = {}
-        if not self._albums_df.empty:
-            for _, row in self._albums_df.iterrows():
-                self._album_tracks[(row["albumName"], row["artistName"])] = int(
-                    row.get("unique_tracks", 0)
-                )
-
-        self._years: list[int] = []
-        if not self._albums_year.empty:
-            self._years = [int(y) for y in sorted(self._albums_year["year"].unique())]
-
-    @staticmethod
-    def _filter_albums(albums: pd.DataFrame) -> pd.DataFrame:
-        """Filter to albums with enough unique tracks.
-
-        :param albums: Raw plays_per_album DataFrame
-        :return: Filtered DataFrame
-        """
-        if albums.empty:
-            return albums
-        return albums[albums["unique_tracks"] >= _MIN_ALBUM_TRACKS]
-
-    def get_layout(self) -> html.Div:
-        """Build the Albums tab layout.
-
-        :return: Div containing all album tables
-        """
-        if self._albums_df.empty:
-            return html.Div(
-                html.P(
-                    "No album data available.",
-                    style={"color": TEXT_SECONDARY, "fontSize": "16px"},
-                ),
-            )
-
-        year_buttons = create_year_buttons(self._years, "albums")
-
-        year_panels = []
-        for year in self._years:
-            year_panels.append(
-                html.Div(
-                    self._build_year_table(year),
-                    id={"type": "albums-year-panel", "index": year},
-                    style={"display": "none"},
-                )
-            )
-
-        return html.Div(
-            [
-                html.H2(
-                    "Albums",
-                    style={
-                        "color": WHITE,
-                        "marginBottom": "20px",
-                        "fontWeight": "700",
-                    },
-                ),
-                create_section_header("All-Time Top 10 Albums"),
-                self._build_all_time_table(),
-                create_section_header("Top 10 Albums by Year"),
-                year_buttons,
-                html.Div(year_panels, id="albums-year-container"),
-            ]
+        self._records = data["records"]
+        self._years = (
+            [int(year) for year in sorted(self._albums_year["year"].dropna().unique())]
+            if not self._albums_year.empty
+            else []
         )
 
+    def get_layout(self) -> html.Div:
+        """Build the stable Albums tab container.
+
+        :return: Div containing the album results
+        """
+        return html.Div(self._build_results(), id="albums-results")
+
+    def _build_results(self, period: str = "all") -> list | html.Div:
+        """Build tables and initially hidden year controls for this period.
+
+        :param period: Selection type, used to label the overall ranking
+        :return: Album tables or an empty-state message
+        """
+        if (
+            self._albums_df.empty
+            or not (self._albums_df["unique_tracks"] >= _MIN_ALBUM_TRACKS).any()
+        ):
+            return html.Div(
+                (
+                    "No album data available."
+                    if period == "all"
+                    else "No qualifying albums in this period."
+                ),
+                style={"color": TEXT_SECONDARY},
+            )
+
+        panels = [
+            html.Div(
+                self._build_table(year),
+                id={"type": "albums-year-panel", "index": year},
+                style={"display": "none"},
+            )
+            for year in self._years
+        ]
+        return [
+            html.H2(
+                "Albums",
+                style={"color": WHITE, "marginBottom": "20px", "fontWeight": "700"},
+            ),
+            create_section_header(
+                "All-Time Top 10 Albums"
+                if period == "all"
+                else "Top 10 Albums in Selected Period"
+            ),
+            self._build_table(),
+            create_section_header("Top 10 Albums by Year"),
+            create_year_buttons(self._years, "albums"),
+            html.Div(panels, id="albums-year-container"),
+        ]
+
     def register_callbacks(self, app) -> None:
-        """Register year button toggle callback.
+        """Register period refresh and exclusive dynamic year controls.
 
         :param app: Dash app instance
         """
-        register_year_controls(app, self._years, "albums")
 
-    # ── Table builders ───────────────────────────────────────────────────
-
-    def _build_all_time_table(self) -> html.Div:
-        """Build the all-time top 10 albums table.
-
-        Columns: Rank, Album, Artist, Plays, Hours, Tracks, Most Played Song, Most Played Year.
-
-        :return: Styled table Div
-        """
-        top = rank_top_albums(
-            self._albums_year,
-            self._albums_df,
-            self._valid_plays,
-            n=_TOP_N,
-            min_tracks=_MIN_ALBUM_TRACKS,
+        @app.callback(
+            Output("albums-results", "children"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
         )
+        def update_albums(
+            period: str, year: int | None, start_date: str | None, end_date: str | None
+        ) -> list | html.Div:
+            try:
+                if self._period_provider is None:
+                    data = select_period(
+                        self._data,
+                        period,
+                        year=year,
+                        start_date=start_date,
+                        end_date=end_date,
+                    )
+                else:
+                    data = self._period_provider(
+                        period, year=year, start_date=start_date, end_date=end_date
+                    )
+            except ValueError:
+                return html.Div(
+                    "Choose a valid date range.", style={"color": TEXT_SECONDARY}
+                )
+            except KeyError:
+                return html.Div(
+                    "Dates are unavailable for this listening history.",
+                    style={"color": TEXT_SECONDARY},
+                )
+            tab = self if period == "all" else AlbumsTab(data)
+            return tab._build_results(period)
 
-        # Most played year per album (by albumName + artistName)
-        top_keys_df = top[["albumName", "artistName"]].drop_duplicates()
-        year_filtered = self._albums_year.merge(
-            top_keys_df, on=["albumName", "artistName"], how="inner"
+        @app.callback(
+            Output({"type": "albums-year-panel", "index": ALL}, "style"),
+            Output({"type": "albums-year-btn", "index": ALL}, "style"),
+            Input({"type": "albums-year-btn", "index": ALL}, "n_clicks"),
+            State({"type": "albums-year-panel", "index": ALL}, "id"),
+            State({"type": "albums-year-btn", "index": ALL}, "id"),
+            prevent_initial_call=True,
         )
-        best_year_df = year_filtered.sort_values(
-            "plays", ascending=False
-        ).drop_duplicates(["albumName", "artistName"])
-        best_year = best_year_df.set_index(["albumName", "artistName"])["year"]
-        best_year_plays = best_year_df.set_index(["albumName", "artistName"])["plays"]
-
-        # Most played song per album (all-time)
-        vp_filtered = self._valid_plays.merge(
-            top_keys_df, on=["albumName", "artistName"], how="inner"
-        )
-        song_counts = (
-            vp_filtered.groupby(["albumName", "artistName", "trackName"])
-            .size()
-            .reset_index(name="plays")
-        )
-        best_song_df = song_counts.sort_values(
-            "plays", ascending=False
-        ).drop_duplicates(["albumName", "artistName"])
-        best_song = best_song_df.set_index(["albumName", "artistName"])["trackName"]
-        best_song_plays = best_song_df.set_index(["albumName", "artistName"])["plays"]
-
-        rows = []
-        for rank, (_, row) in enumerate(top.iterrows(), 1):
-            album = row["albumName"]
-            artist = row["artistName"]
-            plays = format_number(int(row["play_count"]))
-            hours = f"{row['time_played_mins'] / 60:.1f}h"
-            tracks = str(int(row.get("unique_tracks", 0)))
-            song_name = str(best_song.get((album, artist), "—"))
-            yr_val = best_year.get((album, artist))
-            yr_str = str(int(yr_val)) if yr_val is not None else "—"
-            rows.append(
-                [str(rank), album, artist, plays, hours, tracks, song_name, yr_str]
+        def select_year(
+            clicks: list[int], panels: list[dict], buttons: list[dict]
+        ) -> tuple[list[dict], list[dict]]:
+            selected = ctx.triggered_id
+            if not isinstance(selected, dict) or not any(clicks or []):
+                raise PreventUpdate
+            year = selected["index"]
+            return (
+                [
+                    {"display": "block" if panel["index"] == year else "none"}
+                    for panel in panels
+                ],
+                [
+                    _ACTIVE_BUTTON_STYLE if button["index"] == year else _BUTTON_STYLE
+                    for button in buttons
+                ],
             )
 
-        return create_ranked_table(
-            headers=[
-                "#",
-                "Album",
-                "Artist",
-                "Plays",
-                "Hours",
-                "Tracks",
-                "Most Played Song",
-                "Most Played Year",
-            ],
-            rows_data=rows,
-        )
+    def _build_table(self, year: int | None = None) -> html.Div:
+        """Build a period or year table using matching album and artist pairs.
 
-    def _build_year_table(self, year: int) -> html.Div:
-        """Build the top 10 albums table for a single year.
-
-        Only albums with 5+ tracks (per-year) are shown.
-        Columns: Rank, Album, Artist, Plays, Hours, Tracks, Most Played Day.
-
-        :param year: The year to filter on
-        :return: Styled table Div
+        :param year: Year within the selected period, or None for the full period
+        :return: Styled table or empty-state message
         """
         top = rank_top_albums(
             self._albums_year,
@@ -213,96 +178,67 @@ class AlbumsTab:
             year=year,
             min_tracks=_MIN_ALBUM_TRACKS,
         )
-
         if top.empty:
             return html.Div(
-                html.P(
-                    "No qualifying albums this year.",
-                    style={"color": TEXT_SECONDARY, "fontSize": "14px"},
-                ),
-                style={"marginBottom": "16px"},
+                "No qualifying albums this year.", style={"color": TEXT_SECONDARY}
             )
 
-        # Most played day per album this year (by albumName + artistName)
-        vp = self._valid_plays[self._valid_plays["year"] == year].copy()
-        vp["date"] = pd.to_datetime(vp["date"])
+        plays = self._valid_plays
+        records = self._records
+        if year is not None:
+            plays = plays[plays["year"] == year]
+            records = records[records["year"] == year]
 
-        top_keys_df = top[["albumName", "artistName"]].drop_duplicates()
-        vp_filtered = vp.merge(top_keys_df, on=["albumName", "artistName"], how="inner")
-        day_counts = (
-            vp_filtered.groupby(["albumName", "artistName", "date"])
+        tracks = plays.groupby(_ALBUM_KEY)["trackName"].nunique()
+        times = records.groupby(_ALBUM_KEY)["msPlayed"].sum()
+        songs = (
+            plays.groupby(_ALBUM_KEY + ["trackName"])
             .size()
             .reset_index(name="plays")
+            .sort_values("plays", ascending=False)
+            .drop_duplicates(_ALBUM_KEY)
+            .set_index(_ALBUM_KEY)["trackName"]
         )
-        best_day_df = day_counts.sort_values("plays", ascending=False).drop_duplicates(
-            ["albumName", "artistName"]
-        )
-        best_day = best_day_df.set_index(["albumName", "artistName"])["date"]
-        best_day_plays = best_day_df.set_index(["albumName", "artistName"])["plays"]
-
-        # Most played song per album this year
-        song_counts = (
-            vp_filtered.groupby(["albumName", "artistName", "trackName"])
-            .size()
-            .reset_index(name="plays")
-        )
-        best_song_df = song_counts.sort_values(
-            "plays", ascending=False
-        ).drop_duplicates(["albumName", "artistName"])
-        best_song = best_song_df.set_index(["albumName", "artistName"])["trackName"]
-        best_song_plays = best_song_df.set_index(["albumName", "artistName"])["plays"]
+        if year is None:
+            best = (
+                self._albums_year.sort_values("plays", ascending=False)
+                .drop_duplicates(_ALBUM_KEY)
+                .set_index(_ALBUM_KEY)["year"]
+                if not self._albums_year.empty
+                else pd.Series(dtype="float64")
+            )
+        else:
+            days = plays.assign(date=pd.to_datetime(plays["date"]))
+            best = (
+                days.groupby(_ALBUM_KEY + ["date"])
+                .size()
+                .reset_index(name="plays")
+                .sort_values("plays", ascending=False)
+                .drop_duplicates(_ALBUM_KEY)
+                .set_index(_ALBUM_KEY)["date"]
+            )
 
         rows = []
         for rank, (_, row) in enumerate(top.iterrows(), 1):
-            album = row["albumName"]
-            artist = self._album_artist.get(
-                (album, row.get("artistName", "")),
-                row.get("artistName", "—"),
-            )
-            plays = format_number(int(row["plays"]))
-            hours = f"{row['time_played_mins'] / 60:.1f}h"
-            tracks = str(self._album_tracks.get((album, artist), 0))
-            song_name = str(best_song.get((album, artist), "—"))
-            day_val = best_day.get((album, artist))
-            if day_val is None:
-                day_val = best_day.get((album, row.get("artistName", "")))
-            day_str = (
-                day_val.strftime("%B %d")
-                if day_val is not None and pd.notna(day_val)
-                else "—"
-            )
+            key = (row["albumName"], row["artistName"])
+            best_value = best.get(key)
+            if pd.isna(best_value):
+                best_label = "—"
+            elif year is None:
+                best_label = str(int(best_value))
+            else:
+                best_label = best_value.strftime("%B %d")
             rows.append(
-                [str(rank), album, artist, plays, hours, tracks, song_name, day_str]
+                [
+                    str(rank),
+                    *key,
+                    format_number(int(row["play_count" if year is None else "plays"])),
+                    f"{times.get(key, 0) / 3_600_000:.1f}h",
+                    str(int(tracks.get(key, 0))),
+                    str(songs.get(key, "—")),
+                    best_label,
+                ]
             )
-
-        # Most played song per album this year
-        song_counts = (
-            vp_filtered.groupby(["albumName", "artistName", "trackName"])
-            .size()
-            .reset_index(name="plays")
-        )
-        best_song = (
-            song_counts.sort_values("plays", ascending=False)
-            .drop_duplicates(["albumName", "artistName"])
-            .set_index(["albumName", "artistName"])["trackName"]
-        )
-
-        rows = []
-        for rank, (_, row) in enumerate(top.iterrows(), 1):
-            album = row["albumName"]
-            artist = self._album_artist.get(
-                (album, row.get("artistName", "")),
-                row.get("artistName", "—"),
-            )
-            plays = format_number(int(row["plays"]))
-            hours = f"{row['time_played_mins'] / 60:.1f}h"
-            tracks = str(self._album_tracks.get((album, artist), 0))
-            song = str(best_song.get((album, artist), "—"))
-            day_val = best_day.get((album, artist))
-            if day_val is None:
-                day_val = best_day.get((album, row.get("artistName", "")))
-            day_str = day_val.strftime("%B %d") if pd.notna(day_val) else "—"
-            rows.append([str(rank), album, artist, plays, hours, tracks, song, day_str])
 
         return create_ranked_table(
             headers=[
@@ -313,7 +249,7 @@ class AlbumsTab:
                 "Hours",
                 "Tracks",
                 "Most Played Song",
-                "Most Played Day",
+                "Most Played Year" if year is None else "Most Played Day",
             ],
             rows_data=rows,
         )

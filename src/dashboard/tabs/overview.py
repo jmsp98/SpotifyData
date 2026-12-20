@@ -1,20 +1,20 @@
-"""Overview tab — all-time summary stats, listening patterns, and interactive details.
+"""Overview tab — period summary stats, listening patterns, and interactive details.
 
 Sections (top to bottom):
   - Summary stat cards (6)
   - Highlight cards: top artist / song / album (3)
-  - Day highlight cards (2) + week highlight cards (2)
   - Listening over time (weekly area)
-  - Top 20 all-time tables (artists / songs / albums in 3 columns)
+  - Top 20 tables (artists / songs / albums in 3 columns)
   - Artist Details (clickable buttons → stacked yearly bar by song)
   - Song Details (clickable buttons → simple yearly bar)
   - Album Details (clickable buttons → stacked yearly bar by song)
-  - Daily Listening Behaviour (two polar clocks)
-  - Weekly Listening Behaviour (day-of-week bars)
+  - Daily Listening Behaviour (day highlights and all-time polar clocks)
+  - Weekly Listening Behaviour (week highlights and day-of-week bars)
 """
 
 import json
 from datetime import datetime, timedelta
+from typing import Callable
 
 import numpy as np
 import pandas as pd
@@ -49,6 +49,7 @@ from src.dashboard.components import (
     rank_top_albums,
 )
 from src.pipeline.listening_analytics import calculate_listening_streak
+from src.pipeline.period import select_period
 
 _TOP_N = 20
 _MIN_ALBUM_TRACKS = 5
@@ -102,16 +103,40 @@ def _detail_container_style() -> dict:
 
 
 class OverviewTab:
-    """Renders the Overview tab with all-time summary statistics, tables,
-    and interactive detail panels.
-    """
+    """Render summary statistics, tables and detail panels for a period."""
 
-    def __init__(self, data: dict) -> None:
+    def __init__(
+        self,
+        data: dict,
+        all_time: dict | None = None,
+        *,
+        period_provider: Callable[..., dict] | None = None,
+    ) -> None:
         """Initialise with pipeline data.
 
         :param data: Dictionary of pipeline outputs
+        :param all_time: All-time outputs for comparison, or None for all-time view
+        :param period_provider: Optional shared period data provider
         """
         self._data = data
+        self._all_time = all_time
+        self._period_provider = period_provider
+
+    def get_shell(self) -> html.Div:
+        """Return a lazy container populated using the browser's period selection."""
+        return html.Div(id="overview-content")
+
+    def _selected_tab(self, period, year, start_date, end_date):
+        """Build a request-local view of the selected UTC record-end dates."""
+        if self._period_provider is None:
+            selected = select_period(
+                self._data, period, year=year, start_date=start_date, end_date=end_date
+            )
+        else:
+            selected = self._period_provider(
+                period, year=year, start_date=start_date, end_date=end_date
+            )
+        return OverviewTab(selected, self._data if period != "all" else None)
 
     def get_layout(self) -> html.Div:
         """Build the complete Overview tab layout.
@@ -120,7 +145,6 @@ class OverviewTab:
         """
         summary = self._data["play_summary"]
         daily = self._data["listeningpattern_daily"]
-        hourly = self._data["listeningpattern_hourly"]
         artists = self._data["plays_per_artist"]
         songs = self._data["plays_per_song"]
         albums = self._data.get("plays_per_album", pd.DataFrame())
@@ -264,11 +288,55 @@ class OverviewTab:
                         "fontWeight": "700",
                     },
                 ),
+                html.P(
+                    "All time" if self._all_time is None else "Selected period",
+                    style={"color": TEXT_SECONDARY},
+                ),
+                html.P(
+                    "Records are selected by their UTC end date. Daily listening charts, streaks and the most listened day use local dates; "
+                    "play highlights use UTC dates. Listening time includes skips.",
+                    style={"color": TEXT_SECONDARY},
+                ),
+                html.P(
+                    "Weekday averages include zero-listening days "
+                    "between the first and last local dates.",
+                    style={"color": TEXT_SECONDARY},
+                ),
+                (
+                    html.P(
+                        "The original all-time clock is retained, but its hourly aggregation can assign listening "
+                        "to the wrong hour. Its last 12 months includes skips, grouped by UTC end hour and divided by 365 days; "
+                        "its all-time pattern includes skips and averages monthly averages over recorded listening days.",
+                        style={"color": TEXT_SECONDARY},
+                    )
+                    if self._all_time is None
+                    else None
+                ),
+                (
+                    html.P(
+                        "Day and week highlights count only records in the selected period, even when the displayed day or week extends beyond it.",
+                        style={"color": TEXT_SECONDARY},
+                    )
+                    if self._all_time is not None
+                    else None
+                ),
+                (
+                    html.P(
+                        "No included records in this period.",
+                        style={"color": TEXT_SECONDARY},
+                    )
+                    if self._data["records"].empty
+                    else None
+                ),
                 stat_cards,
                 highlight_row,
                 create_section_header("Listening Over Time"),
                 self._build_listening_over_time(daily),
-                create_section_header("Top 20 — All Time"),
+                create_section_header(
+                    "Top 20 — All Time"
+                    if self._all_time is None
+                    else "Top 20 — Selected Period"
+                ),
                 tables_section,
                 create_section_header("Artist Details"),
                 artist_buttons,
@@ -281,10 +349,24 @@ class OverviewTab:
                 html.Div(id="overview-album-detail", style={"marginTop": "8px"}),
                 create_section_header("Daily Listening Behaviour"),
                 day_highlight_row,
-                self._build_listening_clock(hourly, self._data["records"]),
+                (
+                    self._build_listening_clock(
+                        self._data["listeningpattern_hourly"], self._data["records"]
+                    )
+                    if self._all_time is None
+                    else html.P(
+                        "Selected-period clock comparison unavailable: the existing hourly aggregation "
+                        "can assign listening to the wrong hour. The all-time clock is retained for comparison with previous versions.",
+                        style={"color": TEXT_SECONDARY},
+                    )
+                ),
                 create_section_header("Weekly Listening Behaviour"),
                 week_highlight_row,
-                self._build_day_of_week(daily, all_plays),
+                (
+                    self._build_day_of_week(daily)
+                    if self._all_time is None
+                    else self._build_period_patterns()
+                ),
                 # Stores for button selection state
                 dcc.Store(id="overview-selected-artist", data=None),
                 dcc.Store(id="overview-selected-song", data=None),
@@ -299,6 +381,27 @@ class OverviewTab:
         """
         self._register_button_callbacks(app)
         self._register_detail_callbacks(app)
+
+        @app.callback(
+            Output("overview-content", "children"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
+        )
+        def render_overview(period, year, start_date, end_date):
+            try:
+                selected = self._selected_tab(period, year, start_date, end_date)
+            except ValueError:
+                return html.P(
+                    "Choose a valid date range", style={"color": TEXT_SECONDARY}
+                )
+            except KeyError:
+                return html.P(
+                    "Dates are unavailable for this history.",
+                    style={"color": TEXT_SECONDARY},
+                )
+            return selected.get_layout()
 
     # ── Callback registration ────────────────────────────────────────────
 
@@ -316,7 +419,7 @@ class OverviewTab:
             prevent_initial_call=True,
         )
         def toggle_artist_btn(n_clicks_list, current):
-            if not ctx.triggered_id:
+            if not ctx.triggered_id or not any(n_clicks_list or []):
                 return no_update
             clicked = ctx.triggered_id["index"]
             return None if current == clicked else clicked
@@ -341,7 +444,7 @@ class OverviewTab:
             prevent_initial_call=True,
         )
         def toggle_song_btn(n_clicks_list, current):
-            if not ctx.triggered_id:
+            if not ctx.triggered_id or not any(n_clicks_list or []):
                 return no_update
             clicked = ctx.triggered_id["index"]
             return None if current == clicked else clicked
@@ -366,7 +469,7 @@ class OverviewTab:
             prevent_initial_call=True,
         )
         def toggle_album_btn(n_clicks_list, current):
-            if not ctx.triggered_id:
+            if not ctx.triggered_id or not any(n_clicks_list or []):
                 return no_update
             clicked = ctx.triggered_id["index"]
             return None if current == clicked else clicked
@@ -392,30 +495,57 @@ class OverviewTab:
         @app.callback(
             Output("overview-artist-detail", "children"),
             Input("overview-selected-artist", "data"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
         )
-        def render_artist_detail(artist_name):
+        def render_artist_detail(artist_name, period, year, start_date, end_date):
             if not artist_name:
                 return html.Div()
-            return self._build_artist_detail(artist_name)
+            try:
+                return self._selected_tab(
+                    period, year, start_date, end_date
+                )._build_artist_detail(artist_name)
+            except (ValueError, KeyError):
+                return html.Div()
 
         @app.callback(
             Output("overview-song-detail", "children"),
             Input("overview-selected-song", "data"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
         )
-        def render_song_detail(song_key):
+        def render_song_detail(song_key, period, year, start_date, end_date):
             if not song_key:
                 return html.Div()
-            return self._build_song_detail(song_key)
+            try:
+                return self._selected_tab(
+                    period, year, start_date, end_date
+                )._build_song_detail(song_key)
+            except (ValueError, KeyError):
+                return html.Div()
 
         @app.callback(
             Output("overview-album-detail", "children"),
             Input("overview-selected-album", "data"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
         )
-        def render_album_detail(album_key):
+        def render_album_detail(album_key, period, year, start_date, end_date):
             if not album_key:
                 return html.Div()
-            album_name, artist_name = json.loads(album_key)
-            return self._build_album_detail(album_name, artist_name)
+            try:
+                album_name, artist_name = json.loads(album_key)
+                return self._selected_tab(
+                    period, year, start_date, end_date
+                )._build_album_detail(album_name, artist_name)
+            except (ValueError, KeyError, TypeError):
+                return html.Div()
 
     # ── Top 20 tables ────────────────────────────────────────────────────
 
@@ -515,7 +645,7 @@ class OverviewTab:
                 label = f"{name} - {row[artist_col]}"
             index = (
                 json.dumps([name, str(row[artist_col])])
-                if name_col == "albumName" and artist_col
+                if name_col in ("albumName", "trackName") and artist_col
                 else name
             )
             buttons.append(
@@ -532,7 +662,7 @@ class OverviewTab:
             style={"marginBottom": "8px"},
         )
 
-    # ── Detail builders (all-time, yearly bars) ──────────────────────────
+    # ── Detail builders (selected period, yearly bars) ───────────────────
 
     def _build_artist_detail(self, artist_name: str) -> html.Div:
         """Build detail for an artist: top 3 songs, most played day,
@@ -553,7 +683,7 @@ class OverviewTab:
                 style=_detail_container_style(),
             )
 
-        # Top 3 songs all-time
+        # Top 3 songs in the selected period
         top_songs = (
             artist_plays.groupby("trackName")
             .size()
@@ -579,7 +709,7 @@ class OverviewTab:
             best_day_str = "N/A"
 
         # Stacked yearly bar chart by song
-        # Match the yearly view's rule, using this chart's all-time period.
+        # Match the yearly view's rule using this chart's selected period.
         total_artist_plays = len(artist_plays)
         other_threshold = artist_other_threshold(total_artist_plays)
         fig = self._build_stacked_year_bar(
@@ -617,11 +747,18 @@ class OverviewTab:
     def _build_song_detail(self, song_key: str) -> html.Div:
         """Build detail for a song: most played day, simple yearly bars.
 
-        :param song_key: Track name
+        :param song_key: JSON pair of track and artist names
         :return: Div with detail content
         """
         all_plays = self._data["valid_plays"]
-        song_plays = all_plays[all_plays["trackName"] == song_key]
+        try:
+            track_name, artist_name = json.loads(song_key)
+        except (ValueError, TypeError):
+            return html.Div()
+        song_plays = all_plays[
+            (all_plays["trackName"] == track_name)
+            & (all_plays["artistName"] == artist_name)
+        ]
 
         if song_plays.empty:
             return html.Div(
@@ -685,7 +822,7 @@ class OverviewTab:
         return html.Div(
             [
                 html.P(
-                    f"{song_key} by {artist} — {total} plays all-time",
+                    f"{track_name} by {artist} — {total} plays {'all-time' if self._all_time is None else 'in selected period'}",
                     style={
                         "color": ACCENT,
                         "fontSize": "12px",
@@ -799,7 +936,7 @@ class OverviewTab:
             None means no grouping.
         :return: Plotly Figure
         """
-        # Get all-time song totals to determine colour assignment and Other
+        # Get period song totals to determine colour assignment and Other
         song_totals = (
             plays.groupby("trackName")
             .size()
@@ -892,6 +1029,42 @@ class OverviewTab:
 
     # ── Chart builders ───────────────────────────────────────────────────
 
+    def _build_period_patterns(self) -> dcc.Graph:
+        """Compare selected and all-time local weekday averages."""
+        datasets = [("Selected period", self._data), ("All time", self._all_time)]
+        fig = go.Figure()
+        for index, (label, data) in enumerate(datasets):
+            daily = data["listeningpattern_daily"].copy()
+            daily["date"] = pd.to_datetime(daily["date"])
+            colour = ACCENT if index == 0 else ACCENT_2
+            weekdays = daily["date"].dt.day_of_week
+            values = daily.groupby(weekdays)["hours_listened"].mean().reindex(range(7))
+            fig.add_trace(
+                go.Bar(
+                    x=[
+                        "Monday",
+                        "Tuesday",
+                        "Wednesday",
+                        "Thursday",
+                        "Friday",
+                        "Saturday",
+                        "Sunday",
+                    ],
+                    y=values.tolist(),
+                    name=label,
+                    marker_color=colour,
+                )
+            )
+        fig.update_layout(
+            **PLOTLY_LAYOUT,
+            barmode="group",
+            height=380,
+            margin=DEFAULT_MARGIN,
+            xaxis=dict(**AXIS_STYLE, title="Local day"),
+            yaxis=dict(**AXIS_STYLE, title="Average hours per day"),
+        )
+        return dcc.Graph(figure=fig, config={"displayModeBar": False})
+
     def _build_listening_over_time(self, daily: pd.DataFrame) -> dcc.Graph:
         """Build weekly area chart — cyan only.
 
@@ -900,7 +1073,11 @@ class OverviewTab:
         """
         df = daily.copy()
         df["date"] = pd.to_datetime(df["date"])
-        weekly = df.resample("W", on="date")["hours_listened"].sum().reset_index()
+        weekly = (
+            df.resample("W", on="date")["hours_listened"].sum().reset_index()
+            if not df.empty
+            else pd.DataFrame(columns=["date", "hours_listened"])
+        )
 
         fig = go.Figure()
         fig.add_trace(
@@ -933,11 +1110,16 @@ class OverviewTab:
         Left: Last 12 Months (cyan). Right: All Time (amber).
 
         :param hourly: Hourly listening pattern DataFrame
-        :param all_plays: Valid plays DataFrame
+        :param all_plays: Included records, including skips
         :return: Div containing two side-by-side polar charts
         """
         all_time_avg = hourly.groupby("time_of_day")["avg_minutes_listened"].mean()
         all_time_avg = all_time_avg.reset_index()
+        all_time_avg = (
+            all_time_avg.set_index("time_of_day")
+            .reindex([f"{hour:02d}:00" for hour in range(24)], fill_value=0)
+            .reset_index()
+        )
         all_time_avg["hour"] = all_time_avg["time_of_day"].str[:2].astype(int)
         all_time_avg = all_time_avg.sort_values("hour")
 
@@ -962,6 +1144,7 @@ class OverviewTab:
                 float(all_time_avg["avg_minutes_listened"].max()),
             )
             * 1.1
+            or 1
         )
 
         polar_layout = dict(
@@ -1055,13 +1238,10 @@ class OverviewTab:
             style={"display": "flex", "gap": "16px"},
         )
 
-    def _build_day_of_week(
-        self, daily: pd.DataFrame, all_plays: pd.DataFrame
-    ) -> dcc.Graph:
+    def _build_day_of_week(self, daily: pd.DataFrame) -> dcc.Graph:
         """Build day of week clustered bar chart.
 
         :param daily: Daily listening DataFrame
-        :param all_plays: Valid plays DataFrame
         :return: Plotly Graph component
         """
         cutoff = datetime.now() - timedelta(days=365)
@@ -1069,7 +1249,7 @@ class OverviewTab:
         df = daily.copy()
         df["date"] = pd.to_datetime(df["date"])
         df["day_name"] = df["date"].dt.day_name()
-        df["day_num"] = df["date"].dt.dayofweek
+        df["day_num"] = df["date"].dt.day_of_week
 
         day_order = [
             "Monday",
@@ -1200,7 +1380,7 @@ class OverviewTab:
         df["date"] = pd.to_datetime(df["timestamp"]).dt.date
         df["date_dt"] = pd.to_datetime(df["date"])
         df["week_start"] = df["date_dt"] - pd.to_timedelta(
-            df["date_dt"].dt.dayofweek, unit="D"
+            df["date_dt"].dt.day_of_week, unit="D"
         )
 
         weekly_counts = df.groupby("week_start").size().reset_index(name="plays")
@@ -1228,7 +1408,7 @@ class OverviewTab:
         df = all_plays.copy()
         df["date_dt"] = pd.to_datetime(df["timestamp"]).dt.normalize()
         df["week_start"] = df["date_dt"] - pd.to_timedelta(
-            df["date_dt"].dt.dayofweek, unit="D"
+            df["date_dt"].dt.day_of_week, unit="D"
         )
 
         week_song = (

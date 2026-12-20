@@ -367,6 +367,19 @@ def test_ties_sorted_by_last_heard_then_stable_order(history_dir: Path) -> None:
     assert more < earlier < tie_a < tie_b
 
 
+def test_tied_peak_year_uses_earliest_year_regardless_of_record_order(
+    history_dir: Path,
+) -> None:
+    older = _many(13, "2019-01-01T12:00:00Z", track="Tied Peak")
+    newer = _many(13, "2020-01-01T12:00:00Z", track="Tied Peak")
+
+    for records in (older + newer, newer + older):
+        client = _client(history_dir, [_reference_record(), *records])
+        detail = _detail(client, "Tied Peak")
+        assert "Total qualifying plays: 26" in detail
+        assert "Peak year: 2019 (13 plays)" in detail
+
+
 def test_sparse_history_with_single_record(history_dir: Path) -> None:
     """A single dated record anchors the reference and cannot be stale itself."""
     client = _client(history_dir, [_rec(REFERENCE_TS, track="Only")])
@@ -412,3 +425,38 @@ def test_conflicting_uris_show_no_link(history_dir: Path) -> None:
     detail = _detail(client, "Conflict")
     assert "Spotify link unavailable" in detail
     assert "open.spotify.com" not in detail
+
+
+def test_malformed_uris_do_not_produce_links(history_dir: Path) -> None:
+    malformed = [
+        "javascript:alert(1)",
+        "spotify:album:0123456789ABCDEFGHIJKL",
+        "spotify:track:0123456789ABCDEFGHIJK",
+        "spotify:track:0123456789ABCDEFGHIJK!",
+        f"{URI_A}?redirect=https://example.com",
+        f"https://open.spotify.com/track/{URI_A.split(':')[-1]}",
+    ]
+    records = [_reference_record()]
+    for index, uri in enumerate(malformed):
+        records += _many(25, "2020-01-01T12:00:00Z", track=f"Invalid {index}", uri=uri)
+    records += _many(24, "2020-01-01T12:00:00Z", track="Mixed", uri=malformed[0])
+    records += [_rec("2020-01-01T12:00:00Z", track="Mixed", uri=URI_A)]
+    client = _client(history_dir, records)
+
+    for index in range(len(malformed)):
+        detail = _detail(client, f"Invalid {index}")
+        assert "Spotify link unavailable" in detail
+        assert not any(
+            "href" in component["props"]
+            for component in _components(json.loads(detail))
+        )
+
+    detail = _detail(client, "Mixed")
+    links = [
+        component["props"]
+        for component in _components(json.loads(detail))
+        if "href" in component["props"]
+    ]
+    assert len(links) == 1
+    assert links[0]["href"] == f"https://open.spotify.com/track/{URI_A.split(':')[-1]}"
+    assert links[0]["rel"] == "noopener noreferrer"

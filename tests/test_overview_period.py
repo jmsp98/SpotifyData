@@ -1,0 +1,413 @@
+"""Synthetic checks of the Overview period callbacks."""
+
+import json
+import os
+import socket
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+import pandas as pd
+
+from src.dashboard.app import DashboardApp
+from src.dashboard.tabs.overview import OverviewTab
+from src.pipeline.period import select_period
+
+_getaddrinfo = socket.getaddrinfo
+
+
+def _request(client, output, inputs):
+    response = client.post(
+        "/_dash-update-component",
+        json={
+            "output": f"{output}.children",
+            "outputs": {"id": output, "property": "children"},
+            "inputs": inputs,
+            "state": [],
+            "changedPropIds": [f"{inputs[0]['id']}.{inputs[0]['property']}"],
+        },
+    )
+    assert response.status_code == 200
+    return json.dumps(response.get_json()["response"][output]["children"])
+
+
+def _selection(period, year=None, start=None, end=None):
+    return [
+        {"id": "genres-period", "property": "value", "value": period},
+        {"id": "genres-year", "property": "value", "value": year},
+        {"id": "genres-dates", "property": "start_date", "value": start},
+        {"id": "genres-dates", "property": "end_date", "value": end},
+    ]
+
+
+def test_overview_selection_and_details_follow_utc_dates(pipeline_data):
+    client = DashboardApp(pipeline_data).server.test_client()
+    selected = _selection("custom", start="2023-12-31", end="2023-12-31")
+    result = _request(client, "overview-content", selected)
+    assert "Duet (feat. Guest)" in result
+    assert "Solo" not in result
+    assert "Selected period" in result
+    assert "All time" in result
+    assert '"name": "Last 12 Months"' not in result
+    assert "clock comparison unavailable" in result
+    detail = _request(
+        client,
+        "overview-song-detail",
+        [
+            {
+                "id": "overview-selected-song",
+                "property": "data",
+                "value": json.dumps(["Duet (feat. Guest)", "Artist A"]),
+            }
+        ]
+        + selected,
+    )
+    assert "1 plays in selected period" in detail
+    assert "all-time" not in detail
+    all_time = _request(client, "overview-content", _selection("all"))
+    assert "Solo" in all_time
+    assert "Last 12 Months" in all_time
+
+
+def test_overview_invalid_and_empty_ranges_do_not_show_all_time(pipeline_data):
+    client = DashboardApp(pipeline_data).server.test_client()
+    invalid = _request(client, "overview-content", _selection("custom"))
+    assert "Choose a valid date range" in invalid
+    empty = _request(client, "overview-content", _selection("year", year=2022))
+    assert "No included records" in empty
+    assert "Duet (feat. Guest)" not in empty
+
+
+@pytest.mark.parametrize("period", ["year", "custom", "unknown"])
+def test_invalid_period_clears_detail(pipeline_data, period):
+    client = DashboardApp(pipeline_data).server.test_client()
+    result = _request(
+        client,
+        "overview-artist-detail",
+        [{"id": "overview-selected-artist", "property": "data", "value": "Mixer"}]
+        + _selection(period),
+    )
+    assert "Solo" not in result
+
+
+def test_skip_only_period_keeps_listening_time_but_no_play_rankings(history_dir):
+    from src.pipeline.runner import RunPipeline
+
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    records[0]["ts"] = "2022-01-01T12:00:00Z"
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(history_dir)
+    pipeline.run()
+    client = DashboardApp(pipeline.get_all_data()).server.test_client()
+    result = _request(client, "overview-content", _selection("year", year=2022))
+    assert "No included records" not in result
+    assert "Brief" not in result
+    assert "Total Listening" in result
+    selected = select_period(pipeline.get_all_data(), "year", year=2022)
+    assert selected["play_summary"].iloc[0]["total_plays"] == 0
+    assert selected["play_summary"].iloc[0]["total_time_hours"] == 0.01
+    weekdays = (
+        OverviewTab(selected, pipeline.get_all_data())
+        ._build_period_patterns()
+        .figure.data
+    )
+    assert weekdays[0].y[5] == pytest.approx(29999 / 3600000)
+    assert "clock comparison unavailable" in result
+
+
+def test_pattern_baselines_use_same_daily_aggregation(history_dir):
+    from src.pipeline.runner import RunPipeline
+
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    # Two listening days in January, one in February; one January record is a skip.
+    records = [
+        {**records[0], "ts": "2024-01-01T10:00:00Z"},
+        {**records[1], "ts": "2024-01-03T10:00:00Z", "ms_played": 120000},
+        {**records[1], "ts": "2024-02-01T10:00:00Z", "ms_played": 600000},
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(history_dir)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    selected = select_period(
+        data, "custom", start_date="2024-01-01", end_date="2024-01-31"
+    )
+    tab = OverviewTab(selected, data)
+    weekdays = tab._build_period_patterns().figure.data
+    assert weekdays[0].y[0] == pytest.approx(29999 / 3600000)
+    assert weekdays[0].y[1] == 0
+    assert weekdays[1].y[0] == pytest.approx((29999 / 3600000) / 5)
+    empty = select_period(data, "year", year=2022)
+    empty_tab = OverviewTab(empty, data)
+    assert all(
+        pd.isna(value) for value in empty_tab._build_period_patterns().figure.data[0].y
+    )
+
+
+def test_all_time_original_clock_and_weekday_formulas(pipeline_data, monkeypatch):
+    from datetime import datetime
+    from src.dashboard.tabs import overview
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2025, 1, 1)
+
+    monkeypatch.setattr(overview, "datetime", FixedClock)
+    tab = OverviewTab(pipeline_data)
+    clock = tab._build_listening_clock(
+        pipeline_data["listeningpattern_hourly"], pipeline_data["valid_plays"]
+    )
+    recent = clock.children[0].children.figure.data[0]
+    baseline = clock.children[1].children.figure.data[0]
+    assert sum(recent.r) == pytest.approx(2 / 365)
+    expected = (
+        pipeline_data["listeningpattern_hourly"]
+        .groupby("time_of_day")["avg_minutes_listened"]
+        .mean()
+    )
+    assert list(baseline.r) == pytest.approx(expected.tolist())
+    weekly = tab._build_day_of_week(pipeline_data["listeningpattern_daily"]).figure.data
+    daily = pipeline_data["listeningpattern_daily"].copy()
+    daily["date"] = pd.to_datetime(daily["date"])
+    monday = daily[daily["date"].dt.day_of_week == 0]["hours_listened"].mean()
+    assert weekly[1].y[list(weekly[1].x).index("Monday")] == pytest.approx(monday)
+
+
+def test_all_time_layout_clock_includes_skips(pipeline_data, monkeypatch):
+    from datetime import datetime
+    from src.dashboard.tabs import overview
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2024, 12, 30)
+
+    monkeypatch.setattr(overview, "datetime", FixedClock)
+    layout = OverviewTab(pipeline_data).get_layout()
+    clock = next(
+        child
+        for child in layout.children
+        if getattr(child, "children", None)
+        and isinstance(child.children, list)
+        and len(child.children) == 2
+        and all(
+            getattr(item, "children", None).__class__.__name__ == "Graph"
+            for item in child.children
+        )
+    )
+    assert sum(clock.children[0].children.figure.data[0].r) == pytest.approx(
+        (29999 + 30000 + 60000 + 120000) / 60000 / 365
+    )
+
+
+@pytest.mark.skipif(
+    os.environ.get("RUN_BROWSER_TESTS") != "1", reason="Browser test is opt-in"
+)
+@pytest.mark.parametrize("delay_on_period_change", [False, True])
+def test_delayed_detail_cannot_reappear_after_period_change(
+    pipeline_data, monkeypatch, delay_on_period_change
+):
+    from playwright.sync_api import expect, sync_playwright
+    from werkzeug.serving import make_server
+
+    def loopback_lookup(host, *args, **kwargs):
+        if host not in ("127.0.0.1", "localhost"):
+            raise RuntimeError("Network access is disabled during tests")
+        return _getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", loopback_lookup)
+
+    started = threading.Event()
+    release = threading.Event()
+    armed = threading.Event()
+    if not delay_on_period_change:
+        armed.set()
+    original = OverviewTab._build_song_detail
+
+    def delayed_detail(tab, key):
+        if armed.is_set() and json.loads(key) == ["Solo", "Mixer"]:
+            started.set()
+            assert release.wait(10)
+        return original(tab, key)
+
+    monkeypatch.setattr(OverviewTab, "_build_song_detail", delayed_detail)
+    dashboard = DashboardApp(pipeline_data)
+    server = make_server("127.0.0.1", 0, dashboard.server, threaded=True)
+    dashboard._authorities = {f"127.0.0.1:{server.server_port}"}
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with socket.socket() as proxy, sync_playwright() as playwright:
+            proxy.bind(("127.0.0.1", 0))
+            browser = playwright.chromium.launch(
+                headless=True,
+                args=[
+                    "--disable-background-networking",
+                    "--disable-quic",
+                    f"--proxy-server=http://127.0.0.1:{proxy.getsockname()[1]}",
+                    "--proxy-bypass-list=127.0.0.1",
+                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                ],
+            )
+            try:
+                page = browser.new_page(service_workers="block")
+                page.route(
+                    "**/*",
+                    lambda route: (
+                        route.continue_()
+                        if route.request.url.startswith(
+                            f"http://127.0.0.1:{server.server_port}/"
+                        )
+                        else route.abort()
+                    ),
+                )
+                page.goto(f"http://127.0.0.1:{server.server_port}/")
+                page.get_by_role("navigation", name="Main navigation").get_by_role(
+                    "button", name="Overview", exact=True
+                ).click()
+                content = page.locator("#overview-content")
+                content.get_by_text("Solo - Mixer", exact=True).click()
+                if delay_on_period_change:
+                    expect(page.locator("#overview-song-detail")).to_contain_text(
+                        "Solo by Mixer"
+                    )
+                    armed.set()
+                else:
+                    for _ in range(100):
+                        if started.is_set():
+                            break
+                        page.wait_for_timeout(100)
+                    assert started.is_set()
+                page.locator("#genres-period").click()
+                page.get_by_text("Year", exact=True).click()
+                if delay_on_period_change:
+                    for _ in range(100):
+                        if started.is_set():
+                            break
+                        page.wait_for_timeout(100)
+                    assert started.is_set()
+                page.locator("#genres-year").click()
+                page.get_by_text("2023", exact=True).click()
+                expect(content).to_contain_text("Selected period")
+                expect(content).not_to_contain_text("Solo")
+                with page.expect_response(
+                    lambda response: (
+                        response.request.method == "POST"
+                        and '"output":"overview-song-detail.children"'
+                        in (response.request.post_data or "")
+                        and "Solo" in (response.request.post_data or "")
+                    )
+                ):
+                    release.set()
+                expect(page.locator("#overview-song-detail")).to_be_empty()
+            finally:
+                release.set()
+                browser.close()
+    finally:
+        server.shutdown()
+        thread.join(timeout=10)
+        server.server_close()
+
+
+def test_sessions_and_detail_callbacks_use_their_own_period(pipeline_data):
+    dashboard = DashboardApp(pipeline_data)
+
+    def request(year):
+        with dashboard.server.test_client() as client:
+            selection = _selection("year", year=year)
+            content = _request(client, "overview-content", selection)
+            artist = _request(
+                client,
+                "overview-artist-detail",
+                [
+                    {
+                        "id": "overview-selected-artist",
+                        "property": "data",
+                        "value": "Mixer",
+                    }
+                ]
+                + selection,
+            )
+            album = _request(
+                client,
+                "overview-album-detail",
+                [
+                    {
+                        "id": "overview-selected-album",
+                        "property": "data",
+                        "value": json.dumps(["Other", "Mixer"]),
+                    }
+                ]
+                + selection,
+            )
+            return content, artist, album
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        older, newer = list(pool.map(request, [2023, 2024]))
+    assert "Solo" not in older[0]
+    assert "Solo" in newer[0]
+    assert "No data for Mixer" in older[1]
+    assert "Solo" in newer[1]
+    assert "No data for Other" in older[2]
+    assert "Solo" in newer[2]
+
+
+def test_utc_selection_retains_local_day_at_boundary(pipeline_data):
+    client = DashboardApp(pipeline_data).server.test_client()
+    result = _request(
+        client,
+        "overview-content",
+        _selection("custom", start="2024-07-01", end="2024-07-01"),
+    )
+    assert "Solo" in result
+    assert "Tuesday 2nd July 2024" in result
+    assert "Monday 1st July 2024" in result
+    assert "local dates" in result
+
+
+def test_rolling_period_uses_utc_today(pipeline_data, monkeypatch):
+    from datetime import date
+    import pandas as pd
+    from src.pipeline import period as period_module
+
+    class Clock:
+        @classmethod
+        def now(cls, tz):
+            return pd.Timestamp(date(2024, 12, 31), tz=tz)
+
+    monkeypatch.setattr(period_module, "datetime", Clock)
+    client = DashboardApp(pipeline_data).server.test_client()
+    result = _request(client, "overview-content", _selection("rolling"))
+    assert "Solo" in result
+    assert "Duet (feat. Guest)" not in result
+
+
+def test_song_details_keep_artist_identity_within_selected_period(history_dir):
+    from src.pipeline.runner import RunPipeline
+
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    records.append({**records[2], "master_metadata_track_name": "Solo"})
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(history_dir)
+    pipeline.run()
+    client = DashboardApp(pipeline.get_all_data()).server.test_client()
+    selection = _selection("year", year=2024)
+    for artist in ("Artist B", "Mixer"):
+        detail = _request(
+            client,
+            "overview-song-detail",
+            [
+                {
+                    "id": "overview-selected-song",
+                    "property": "data",
+                    "value": json.dumps(["Solo", artist]),
+                }
+            ]
+            + selection,
+        )
+        assert f"Solo by {artist}" in detail
+        assert "1 plays in selected period" in detail

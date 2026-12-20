@@ -100,6 +100,24 @@ def test_coverage_reports_observed_dates_and_existing_play_definitions(
     assert "not available" in text
 
 
+def test_multi_year_observed_span_does_not_claim_complete_years(
+    history_dir: Path,
+) -> None:
+    text = _coverage_text(
+        history_dir,
+        [
+            _record("2019-01-01T00:00:00Z", 30000),
+            _record("2023-12-31T23:59:59Z", 30000),
+        ],
+    )
+
+    assert "Observed end dates (UTC): 1 January 2019 to 31 December 2023." in text
+    assert (
+        "does not prove complete coverage, even for calendar years between its boundaries"
+        in text
+    )
+
+
 def test_coverage_parses_mixed_datetime_formats_and_utc_offsets() -> None:
     text = _text(
         history_coverage(

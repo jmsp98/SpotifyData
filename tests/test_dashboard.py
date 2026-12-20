@@ -218,20 +218,21 @@ def test_year_controls_preserve_layout_and_exclusive_selection(
             separators=(",", ":"),
         )
 
-    outputs = [
-        {"id": {"type": f"{name}-year-{kind}", "index": year}, "property": "style"}
-        for kind in ("panel", "btn")
-        for year in years
-    ]
-    output = (
-        ".."
-        + "...".join(
-            f"{id_string(kind, year)}.style"
-            for kind in ("panel", "btn")
-            for year in years
+    def pattern(kind: str) -> str:
+        return json.dumps(
+            {"index": ["ALL"], "type": f"{name}-year-{kind}"},
+            separators=(",", ":"),
+            sort_keys=True,
         )
-        + ".."
-    )
+
+    outputs = [
+        [
+            {"id": {"type": f"{name}-year-{kind}", "index": year}, "property": "style"}
+            for year in years
+        ]
+        for kind in ("panel", "btn")
+    ]
+    output = f"..{pattern('panel')}.style...{pattern('btn')}.style.."
     client = DashboardApp(same_title_data).server.test_client()
     for selected, counts in [(2023, [1, 0]), (2024, [1, 1]), (2024, [1, 2])]:
         response = client.post(
@@ -240,14 +241,19 @@ def test_year_controls_preserve_layout_and_exclusive_selection(
                 "output": output,
                 "outputs": outputs,
                 "inputs": [
-                    {
-                        "id": {"type": f"{name}-year-btn", "index": year},
-                        "property": "n_clicks",
-                        "value": count,
-                    }
-                    for year, count in zip(years, counts)
+                    {"id": pattern("btn"), "property": "n_clicks", "value": counts}
                 ],
-                "state": [],
+                "state": [
+                    {
+                        "id": pattern(kind),
+                        "property": "id",
+                        "value": [
+                            {"type": f"{name}-year-{kind}", "index": year}
+                            for year in years
+                        ],
+                    }
+                    for kind in ("panel", "btn")
+                ],
                 "changedPropIds": [f"{id_string('btn', selected)}.n_clicks"],
             },
         )
@@ -353,6 +359,8 @@ def test_album_selection_preserves_identity_in_details(
             inputs.append(
                 {"id": "music-in-full-current-year", "property": "data", "value": 2024}
             )
+        else:
+            inputs.extend(_overview_all_time_inputs())
         response = client.post(
             "/_dash-update-component",
             json={
@@ -399,6 +407,15 @@ def test_album_selection_preserves_identity_in_details(
                 c["props"].get("children") == f"No data for {album} - {artist} in 2023"
                 for c in _json_components(detail)
             )
+
+
+def _overview_all_time_inputs():
+    return [
+        {"id": "genres-period", "property": "value", "value": "all"},
+        {"id": "genres-year", "property": "value", "value": None},
+        {"id": "genres-dates", "property": "start_date", "value": None},
+        {"id": "genres-dates", "property": "end_date", "value": None},
+    ]
 
 
 def test_unique_album_cards_count_artist_title_pairs(same_title_data: dict) -> None:
@@ -567,6 +584,8 @@ def test_artist_detail_groups_threshold_inclusively(
         inputs.append(
             {"id": "music-in-full-current-year", "property": "data", "value": 2024}
         )
+    else:
+        inputs.extend(_overview_all_time_inputs())
     response = client.post(
         "/_dash-update-component",
         json={
@@ -616,6 +635,8 @@ def test_artist_other_threshold_uses_selected_period(
         inputs.append(
             {"id": "music-in-full-current-year", "property": "data", "value": 2024}
         )
+    else:
+        inputs.extend(_overview_all_time_inputs())
     response = (
         DashboardApp(pipeline.get_all_data())
         .server.test_client()

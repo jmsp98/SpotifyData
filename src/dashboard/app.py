@@ -40,6 +40,7 @@ from src.dashboard.tabs.day import DayTab
 from src.dashboard.components import rank_top_artists
 from src.dashboard.history_coverage import history_coverage
 from src.dashboard.import_warning import has_identical_files, import_warning
+from src.dashboard.period_cache import PeriodCache
 from src.artwork import ArtworkService
 
 logger = logging.getLogger(__name__)
@@ -145,12 +146,13 @@ class DashboardApp:
 
         # Instantiate tab objects (lightweight — no chart building yet)
         lookup = LookupTab(data)
+        self._period_cache = PeriodCache(data)
         self._tabs = {
-            "overview": OverviewTab(data),
+            "overview": OverviewTab(data, period_provider=self._period_cache.select),
             "music_in_full": YourMusicInFullTab(data),
-            "artists": ArtistsTab(data),
-            "songs": SongsTab(data),
-            "albums": AlbumsTab(data),
+            "artists": ArtistsTab(data, period_provider=self._period_cache.select),
+            "songs": SongsTab(data, period_provider=self._period_cache.select),
+            "albums": AlbumsTab(data, period_provider=self._period_cache.select),
             "genres": GenresTab(data),
             "lookup": lookup,
             "rediscover": RediscoverTab(data, lookup),
@@ -685,7 +687,12 @@ class DashboardApp:
         )
         def toggle_period(active_tab: str):
             return {
-                "display": "block" if active_tab in ("genres", "lookup") else "none",
+                "display": (
+                    "block"
+                    if active_tab
+                    in ("overview", "artists", "songs", "albums", "genres", "lookup")
+                    else "none"
+                ),
                 "marginBottom": "24px",
             }
 
@@ -693,7 +700,14 @@ class DashboardApp:
             Output("shared-period-title", "children"), Input("active-tab", "data")
         )
         def title_period(active_tab: str):
-            return {"genres": "Genres", "lookup": "Lookup"}.get(active_tab, "")
+            return {
+                "overview": "Overview",
+                "artists": "Artists",
+                "songs": "Songs",
+                "albums": "Albums",
+                "genres": "Genres",
+                "lookup": "Lookup",
+            }.get(active_tab, "")
 
     def _register_lazy_rendering(self) -> None:
         """Render tab content lazily on first visit.
@@ -726,7 +740,11 @@ class DashboardApp:
             if active_tab == "home":
                 outputs[idx] = self._build_landing_page()
             else:
-                outputs[idx] = self._tabs[active_tab].get_layout()
+                outputs[idx] = (
+                    self._tabs[active_tab].get_shell()
+                    if active_tab == "overview"
+                    else self._tabs[active_tab].get_layout()
+                )
             rendered.append(active_tab)
 
             return outputs + [rendered]

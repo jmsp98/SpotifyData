@@ -15,6 +15,7 @@ built from that validated ID using the fixed open.spotify.com/track/ prefix.
 
 import json
 import re
+from uuid import uuid4
 
 import pandas as pd
 from dash import ALL, Input, Output, State, dcc, html, ctx
@@ -332,13 +333,17 @@ class RediscoverTab:
         @app.callback(
             Output("rediscover-selected", "data"),
             Input({"type": "rediscover-song", "index": ALL}, "n_clicks"),
+            State("rediscover-selected", "data"),
             prevent_initial_call=True,
         )
-        def select_song(n_clicks):
+        def select_song(n_clicks, selected):
             if not any(clicks for clicks in n_clicks if clicks):
                 raise PreventUpdate
             triggered = ctx.triggered_id
             if not isinstance(triggered, dict):
+                raise PreventUpdate
+            # Rebuilding unchanged detail can reset an in-flight profile click.
+            if type(selected) is int and triggered["index"] == selected:
                 raise PreventUpdate
             return triggered["index"]
 
@@ -383,7 +388,12 @@ class RediscoverTab:
             row = self._songs.loc[position]
             if self._lookup.song_option(row["artist"], row["track"]) is None:
                 raise PreventUpdate
-            return {"artist": row["artist"], "track": row["track"]}
+            # A handoff is an event, even when the song has not changed.
+            return {
+                "artist": row["artist"],
+                "track": row["track"],
+                "event": uuid4().hex,
+            }
 
     # ── Builders ─────────────────────────────────────────────────────────
 

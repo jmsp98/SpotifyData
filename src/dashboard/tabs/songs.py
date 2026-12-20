@@ -1,33 +1,46 @@
-"""Songs tab — all-time and per-year top 10 tables.
+"""Songs rankings for the shared period and its constituent years.
 
 UI feedback round: year tables hidden behind clickable buttons. Only one
 year visible at a time. "Hours" column added to year tables.
 """
 
-import pandas as pd
-from dash import html
+from typing import Callable
 
-from src.dashboard.theme import WHITE
-from src.dashboard.year_controls import create_year_buttons, register_year_controls
+import pandas as pd
+from dash import ALL, Input, Output, State, ctx, html
+from dash.exceptions import PreventUpdate
+
+from src.dashboard.theme import TEXT_SECONDARY, WHITE
+from src.dashboard.year_controls import (
+    _ACTIVE_BUTTON_STYLE,
+    _BUTTON_STYLE,
+    create_year_buttons,
+)
 from src.dashboard.components import (
     create_ranked_table,
     create_section_header,
     format_number,
     rank_top_songs,
 )
+from src.pipeline.period import select_period
 
 _TOP_N = 10
 
 
 class SongsTab:
-    """Songs tab with all-time and per-year top-10 tables.
+    """Songs tab with period and per-year top-10 tables.
 
     Year tables are shown on button click, one at a time.
 
     :param data: Pipeline output dictionary
+    :param period_provider: Optional shared period data provider
     """
 
-    def __init__(self, data: dict) -> None:
+    def __init__(
+        self, data: dict, *, period_provider: Callable[..., dict] | None = None
+    ) -> None:
+        self._data = data
+        self._period_provider = period_provider
         self._plays_per_song = data["plays_per_song"]
         self._plays_per_year = data["plays_per_year"]
         self._valid_plays = data["valid_plays"]
@@ -38,6 +51,26 @@ class SongsTab:
         """Build the Songs tab layout.
 
         :return: Div containing all song tables
+        """
+        return html.Div(
+            [
+                html.H2(
+                    "Songs",
+                    style={
+                        "color": WHITE,
+                        "marginBottom": "20px",
+                        "fontWeight": "700",
+                    },
+                ),
+                html.Div(self._build_results(), id="songs-results"),
+            ]
+        )
+
+    def _build_results(self, period: str = "all") -> list:
+        """Build rankings and year controls for this instance's data.
+
+        :param period: Selection type used to label the overall ranking
+        :return: Tables and initially hidden year controls
         """
         year_buttons = create_year_buttons(self._years, "songs")
 
@@ -51,35 +84,94 @@ class SongsTab:
                 )
             )
 
-        return html.Div(
-            [
-                html.H2(
-                    "Songs",
-                    style={
-                        "color": WHITE,
-                        "marginBottom": "20px",
-                        "fontWeight": "700",
-                    },
-                ),
-                create_section_header("All-Time Top 10 Songs"),
-                self._build_all_time_table(),
-                create_section_header("Top 10 Songs by Year"),
-                year_buttons,
-                html.Div(year_panels, id="songs-year-container"),
-            ]
-        )
+        return [
+            create_section_header(
+                "All-Time Top 10 Songs"
+                if period == "all"
+                else "Top 10 Songs in Selected Period"
+            ),
+            self._build_all_time_table(),
+            create_section_header("Top 10 Songs by Year"),
+            year_buttons,
+            html.Div(year_panels, id="songs-year-container"),
+        ]
 
     def register_callbacks(self, app) -> None:
-        """Register year button toggle callback.
+        """Register period refresh and exclusive year controls.
 
         :param app: Dash app instance
         """
-        register_year_controls(app, self._years, "songs")
+
+        @app.callback(
+            Output("songs-results", "children"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
+        )
+        def update_songs(
+            period: str, year: int | None, start_date: str | None, end_date: str | None
+        ) -> list | html.Div:
+            try:
+                if self._period_provider is None:
+                    data = select_period(
+                        self._data,
+                        period,
+                        year=year,
+                        start_date=start_date,
+                        end_date=end_date,
+                    )
+                else:
+                    data = self._period_provider(
+                        period, year=year, start_date=start_date, end_date=end_date
+                    )
+            except ValueError:
+                return html.Div(
+                    "Choose a valid date range.", style={"color": TEXT_SECONDARY}
+                )
+            except KeyError:
+                return html.Div(
+                    "Dates are unavailable for this listening history.",
+                    style={"color": TEXT_SECONDARY},
+                )
+            tab = self if period == "all" else SongsTab(data)
+            if period != "all" and tab._valid_plays.empty:
+                return html.Div(
+                    "No included listening with qualifying plays in this period.",
+                    style={"color": TEXT_SECONDARY},
+                )
+            return tab._build_results(period)
+
+        @app.callback(
+            Output({"type": "songs-year-panel", "index": ALL}, "style"),
+            Output({"type": "songs-year-btn", "index": ALL}, "style"),
+            Input({"type": "songs-year-btn", "index": ALL}, "n_clicks"),
+            State({"type": "songs-year-panel", "index": ALL}, "id"),
+            State({"type": "songs-year-btn", "index": ALL}, "id"),
+            prevent_initial_call=True,
+        )
+        def select_year(
+            clicks: list[int], panels: list[dict], buttons: list[dict]
+        ) -> tuple[list[dict], list[dict]]:
+            selected = ctx.triggered_id
+            if not isinstance(selected, dict) or not any(clicks or []):
+                raise PreventUpdate
+            year = selected["index"]
+            return (
+                [
+                    {"display": "block" if panel["index"] == year else "none"}
+                    for panel in panels
+                ],
+                [
+                    _ACTIVE_BUTTON_STYLE if button["index"] == year else _BUTTON_STYLE
+                    for button in buttons
+                ],
+            )
 
     # ── Table builders ───────────────────────────────────────────────────
 
     def _build_all_time_table(self) -> html.Div:
-        """Build the all-time top 10 songs table.
+        """Build the selected period's top 10 songs table.
 
         Columns: Rank, Song, Artist, Plays, Most Played Year.
 
@@ -99,7 +191,7 @@ class SongsTab:
         best_year = best_year_df.set_index(["artistName", "trackName"])["year"]
         best_year_plays = best_year_df.set_index(["artistName", "trackName"])["plays"]
 
-        # Most played day per song (all-time)
+        # Most played day per song in the selected period
         vp = self._valid_plays.copy()
         vp["date"] = pd.to_datetime(vp["date"])
         vp_filtered = vp.merge(top_keys_df, on=["artistName", "trackName"], how="inner")
