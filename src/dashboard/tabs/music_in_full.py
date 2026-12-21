@@ -131,7 +131,7 @@ class YourMusicInFullTab:
 
     @cached_property
     def _year_comparison(self) -> YearComparison:
-        """Prepare comparison data when the panel is used.
+        """Create the comparison panel; it prepares its data on first use.
 
         :return: Independent year comparison panel
         """

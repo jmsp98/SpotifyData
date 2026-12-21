@@ -35,6 +35,14 @@ def comparison_history(monkeypatch):
                 )
             ]
         )
+        records.extend(
+            {
+                **template,
+                "ts": "2021-06-01T12:00:00Z",
+                "master_metadata_track_name": f"ZZZ Synthetic {number:03d}",
+            }
+            for number in range(60)
+        )
         path.write_text(json.dumps(records), encoding="utf-8")
         return run(pipeline)
 
@@ -92,10 +100,15 @@ def test_year_comparison_is_independent_of_legacy_compare(page):
     expect(result).to_contain_text(
         "First observation in imported history (UTC): 1 February 2023"
     )
-    expect(result).to_contain_text("Rank movement: Unavailable")
-    expect(result).to_contain_text("does not verify complete coverage of either year")
     expect(result).to_contain_text(
-        "observed span does not prove complete coverage or rule out gaps"
+        "Observed rank movement: Unchanged (#1 to #1) "
+        "(observed imported-history ranks; coverage not verified)."
+    )
+    expect(result).to_contain_text(
+        "Movement compares observed ranks, not verified complete years"
+    )
+    expect(result).to_contain_text(
+        "matching the boundary dates does not prove complete coverage or rule out gaps"
     )
 
     comparison_text = result.inner_text()
@@ -124,4 +137,12 @@ def test_year_comparison_is_independent_of_legacy_compare(page):
             "Not ranked in imported history",
         ]
     )
-    expect(result).to_contain_text("Rank movement: Unavailable")
+    expect(result).to_contain_text("Observed rank movement: Unavailable")
+    item.click()
+    page.get_by_role("dialog").get_by_role("searchbox").fill("059")
+    page.get_by_role(
+        "option", name="ZZZ Synthetic 059 - Synthetic Artist", exact=True
+    ).click()
+    expect(result).to_contain_text(
+        "First observation in imported history (UTC): 1 June 2021"
+    )
