@@ -8,12 +8,10 @@ the affected cases with synthetic regression tests before changing them.
   the corrected hourly pipeline allocates intervals by UTC date and hour. Country
   is not reliable evidence of the listener's historical timezone.
 - **Confirmed: dashboard clocks still use inconsistent calculations.** The
-  Overview all-time baseline uses corrected monthly UTC hourly averages, but its
-  recent comparison groups durations by UTC end hour. Your Music in Full also
-  groups durations by UTC end hour. Their existing averaging conventions differ;
-  the selected-period Overview clock remains unavailable. Overview discloses
-  that its two clocks are not directly comparable. Correcting these views and
-  agreeing their display timezone and denominators are follow-up work; see
+  Overview clocks allocate whole intervals in UTC and average over each inclusive
+  UTC contribution and record-end date span, including silent days inside it.
+  Your Music in Full still groups durations by UTC end hour with its own
+  averaging convention. Correcting that view remains follow-up work; see
   `docs/hourly-calculation.md`.
 - **Confirmed: song detail selection conflates names.** Overview and yearly
   song detail controls use the song title without the artist, so same-title

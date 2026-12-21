@@ -45,10 +45,19 @@ the old incorrect allocation; the cache schema is bumped so they are rebuilt.
 Monthly averages cannot themselves be summed to recover total duration unless
 weighted by each month's denominator; use `listening_ms` for conserved totals.
 
-The existing daily output still uses an inferred country timezone and assigns
-the whole record to its local end date. The dashboard clock implementations
-remain inconsistent; Overview discloses that its two clocks are not directly
-comparable and leaves the selected-period comparison unavailable. See
-`known-issues.md`. Before adapting the calculations, agree the display timezone,
-period boundary treatment and denominator for each comparison. Existing imports
-may be incomplete, so neither recorded nor silent dates establish complete coverage.
+The Overview clocks allocate selected whole intervals in UTC. Each comparison
+uses the inclusive calendar-day span covering all allocated UTC dates and all
+included UTC record-end dates, including zero-duration ends. An interval can
+extend the span before the selected dates. Silent days inside the span count;
+selected-window edges without observations do not. This is not a mean over a
+fixed calendar window. Each clock labels its own span and day count; empty
+record sets have no average. Records without a usable UTC end date cannot be
+placed on a clock and are excluded; the consumer does not suppress validation
+errors for dated records. In the current import pipeline, malformed or missing
+timestamps make durations unknown, so those rows do not enter `records`.
+The recent comparison uses the shared rolling 12-calendar-month UTC end-date
+selection. These replace the old fixed-365-day end-hour calculation and the
+unweighted mean of monthly recorded-day averages. The existing daily output
+still uses an inferred country timezone and assigns the whole record to its local
+end date; the Your Music in Full clock remains separate. Existing imports may be
+incomplete, so neither recorded nor silent dates establish complete coverage.

@@ -209,7 +209,19 @@ def test_overview_period_and_details_survive_navigation(page) -> None:
     expect(content).to_contain_text("Selected period")
     expect(content).to_contain_text("Synthetic Recent")
     expect(content).not_to_contain_text("Synthetic Sunrise")
-    expect(content).to_contain_text("Selected-period clock comparison unavailable")
+    expect(content).to_contain_text("average minutes per UTC hour per calendar day")
+    expect(content).to_contain_text("2024-06-30 to 2024-07-01 (2 days)")
+    expect(content).to_contain_text("2019-12-31 to 2024-07-01 (1645 days)")
+    page.wait_for_function(
+        """() => ['Selected period (UTC)', 'All Time (UTC)'].every(name =>
+        [...document.querySelectorAll('#overview-content .js-plotly-plot')]
+        .some(node => node.data?.[0]?.name === name))"""
+    )
+    clock_values = content.locator(".js-plotly-plot").evaluate_all(
+        """nodes => ['Selected period (UTC)', 'All Time (UTC)'].map(name =>
+        nodes.find(node => node.data?.[0]?.name === name).data[0].r[23])"""
+    )
+    assert clock_values == pytest.approx([0.5, 52 / 1645])
     page.wait_for_function(
         """() => [...document.querySelectorAll('#overview-content .js-plotly-plot')]
         .some(node => node.data?.[0]?.name === 'Selected period' && node.data?.[1]?.name === 'All time')"""
