@@ -51,6 +51,7 @@ from src.dashboard.components import (
 from src.pipeline.listening_analytics import calculate_listening_streak
 from src.pipeline.hourly import allocate_hourly_utc, average_hourly_utc
 from src.pipeline.period import select_period, select_period_records
+from src.dashboard.milestones import milestone_section
 
 _TOP_N = 20
 _MIN_ALBUM_TRACKS = 5
@@ -321,6 +322,10 @@ class OverviewTab:
                 ),
                 stat_cards,
                 highlight_row,
+                milestone_section(
+                    (self._all_time or self._data)["records"],
+                    self._data["records"] if self._all_time is not None else None,
+                ),
                 create_section_header("Listening Over Time"),
                 self._build_listening_over_time(daily),
                 create_section_header(
