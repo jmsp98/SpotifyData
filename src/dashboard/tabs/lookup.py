@@ -72,7 +72,7 @@ class LookupTab:
         """Build lookup tables for one period of listening history.
 
         :param data: Pipeline results for the selected period
-        :param all_time: All-time tab used to report the earliest imported play
+        :param all_time: All-time tab used to report earliest imported dates
             for a bounded period; None when this tab covers all imported history
         """
         self._data = data
@@ -435,7 +435,15 @@ class LookupTab:
                 create_stat_card("Top Year", f"{top_year}", f"{top_year_count} plays"),
                 self._build_first_play_card(
                     first_listen,
-                    self._imported_first_play("artist_summary", artistName=artist_name),
+                    self._imported_first(
+                        "artist_summary", "first_listen", artistName=artist_name
+                    ),
+                ),
+                self._build_first_observation_card(
+                    row["first_observation"],
+                    self._imported_first(
+                        "artist_summary", "first_observation", artistName=artist_name
+                    ),
                 ),
             ]
         )
@@ -458,6 +466,7 @@ class LookupTab:
             ),
             stat_cards,
             self._build_first_play_note(artist=True),
+            self._build_first_observation_note(),
             create_section_header("Monthly Plays"),
             self._build_monthly_area_chart(artist_monthly, artist_name, compare_with),
             create_section_header("Listening Heatmap (Hour x Day)"),
@@ -522,8 +531,20 @@ class LookupTab:
                 create_stat_card("Top Year", f"{top_year}"),
                 self._build_first_play_card(
                     first_listen,
-                    self._imported_first_play(
-                        "song_summary", artistName=artist_name, trackName=track_name
+                    self._imported_first(
+                        "song_summary",
+                        "first_listen",
+                        artistName=artist_name,
+                        trackName=track_name,
+                    ),
+                ),
+                self._build_first_observation_card(
+                    row["first_observation"],
+                    self._imported_first(
+                        "song_summary",
+                        "first_observation",
+                        artistName=artist_name,
+                        trackName=track_name,
                     ),
                 ),
             ]
@@ -560,6 +581,7 @@ class LookupTab:
             ),
             stat_cards,
             self._build_first_play_note(artist=False),
+            self._build_first_observation_note(),
             create_section_header("Monthly Plays"),
             self._build_monthly_area_chart_song(
                 song_monthly, artist_name, track_name, compare_with
@@ -576,12 +598,15 @@ class LookupTab:
 
     # ── First play ───────────────────────────────────────────────────────
 
-    def _imported_first_play(self, table: str, **keys: str) -> pd.Timestamp | None:
-        """Find the earliest play in all imported history for a profile.
+    def _imported_first(
+        self, table: str, field: str, **keys: str
+    ) -> pd.Timestamp | None:
+        """Find the earliest date in all imported history for a profile.
 
         :param table: Precomputed summary table name, either artist_summary or song_summary
+        :param field: First-play or first-observation column
         :param keys: Column values identifying the artist or song row
-        :return: Earliest all-time play timestamp, or None when this tab is all-time or the row is absent
+        :return: Earliest all-time timestamp, or None when unavailable or all-time
         """
         if self._all_time is None:
             return None
@@ -589,10 +614,48 @@ class LookupTab:
         mask = pd.Series(True, index=summary.index)
         for column, value in keys.items():
             mask &= summary[column] == value
-        matched = summary.loc[mask, "first_listen"]
-        if matched.empty:
+        matched = summary.loc[mask, field]
+        if matched.empty or pd.isna(matched.iloc[0]):
             return None
         return pd.to_datetime(matched.iloc[0])
+
+    def _build_first_observation_card(
+        self, first: pd.Timestamp, imported_first: pd.Timestamp | None
+    ) -> dbc.Card:
+        """Show the earliest included dated record in the selected scope.
+
+        :param first: First observation in selected records, possibly missing
+        :param imported_first: First observation across imported records, if available
+        :return: Scope-labelled observation card
+        """
+        if self._all_time is None:
+            subtitle = "Earliest observation in included imported history"
+        elif imported_first is not None and (pd.isna(first) or imported_first < first):
+            subtitle = (
+                "First observation in selected period. Earlier observation in imported history: "
+                f"{_full_date(imported_first)}"
+            )
+        else:
+            subtitle = "First observation in selected period"
+        return create_stat_card(
+            "First Observation",
+            "Unavailable" if pd.isna(first) else _full_date(first),
+            subtitle,
+        )
+
+    def _build_first_observation_note(self) -> html.P:
+        """Explain record-based observations and their limitations.
+
+        :return: Small explanatory paragraph
+        """
+        return html.P(
+            "First Observation is the earliest dated included record, including skips; "
+            "it is not necessarily a qualifying play. Records with unknown duration, "
+            "over one hour or no valid timestamp are excluded. Earlier listening outside "
+            "the imported history is not included. Artist credits include featured "
+            "and remix artists.",
+            style={"color": TEXT_SECONDARY, "fontSize": "12px"},
+        )
 
     def _build_first_play_card(
         self, first_play: pd.Timestamp, imported_first: pd.Timestamp | None

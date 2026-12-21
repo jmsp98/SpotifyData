@@ -9,7 +9,9 @@ def calculate_lookup_data(data: dict[str, pd.DataFrame]) -> dict:
     Input frames must cover the same selected period. Artist counts use expanded
     valid plays, falling back to valid plays if absent or None; song counts use
     unexpanded valid plays. Listening time includes skips from the corresponding
-    expanded or unexpanded records. Only items with plays appear in the results.
+    expanded or unexpanded records. First observations use dated included records,
+    including skips, not unknown-duration or overlong records. Only items with
+    plays appear in the results.
 
     :param data: Pipeline frames valid_plays, expanded_valid_plays, records and
         expanded_records, with their original columns and UTC-naive timestamps
@@ -63,6 +65,14 @@ def calculate_lookup_data(data: dict[str, pd.DataFrame]) -> dict:
                     "last_listen",
                 ]
             ]
+        observations = source.copy()
+        observations["timestamp"] = pd.to_datetime(
+            observations["timestamp"], utc=True, format="mixed", errors="coerce"
+        ).dt.tz_localize(None)
+        first_observations = (
+            observations.groupby(keys)["timestamp"].min().rename("first_observation")
+        )
+        summary = summary.merge(first_observations, on=keys, how="left")
         time_source = source.copy()
         time_source["month"] = pd.to_datetime(time_source["timestamp"]).dt.to_period(
             "M"

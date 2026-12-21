@@ -1,4 +1,4 @@
-"""Synthetic checks for First Play labels in Lookup profiles.
+"""Synthetic checks for observation and play dates in Lookup profiles.
 
 A play is an included record of at least 30 seconds. Records with an unknown
 duration, a duration over one hour, or no valid timestamp never count. Bounded
@@ -10,11 +10,13 @@ month stay distinct.
 import json
 from pathlib import Path
 
+import pandas as pd
 import pytest
 from dash.development.base_component import Component
 
 from src.dashboard.app import DashboardApp
 from src.dashboard.tabs.lookup import LookupTab
+from src.pipeline.lookup_analytics import calculate_lookup_data
 from src.pipeline.runner import RunPipeline
 
 ARTIST = "Artist Q"
@@ -46,7 +48,9 @@ def observation_data(history_dir: Path) -> dict:
         # Artist Q: a skip and an undated play come before the first qualifying play.
         _record("2023-03-01T10:00:00Z", 10_000, "Quick Skip"),
         _record("2023-05-10T10:00:00Z", 45_000, EARLY_TRACK),
+        _record("2023-04-02T10:00:00Z", 1_000, LATER_TRACK),
         _record("2024-02-01T10:00:00Z", 60_000, LATER_TRACK),
+        _record("2022-01-01T10:00:00Z", 1_000, LATER_TRACK, "Other Artist"),
         _record(None, 90_000, "Undated Track"),
         # Artist R: two plays in the same month; the period starts after the first.
         _record("2023-05-03T10:00:00Z", 45_000, "Opening Track", SAME_MONTH_ARTIST),
@@ -57,6 +61,12 @@ def observation_data(history_dir: Path) -> dict:
         _record("2023-01-07T10:00:00Z", 29_999, "Just Short", BOUNDARY_ARTIST),
         _record("2023-01-08T10:00:00Z", 30_000, "Exactly Thirty", BOUNDARY_ARTIST),
         # Featured and remix credits create extra artist credits for the same play.
+        _record(
+            "2023-06-03T10:00:00Z",
+            5_000,
+            "Duet (feat. Guest Artist)",
+            HOST_ARTIST,
+        ),
         _record(
             "2023-07-04T10:00:00Z",
             60_000,
@@ -118,14 +128,16 @@ def _period(data: dict, period: str, **kwargs: str | int) -> LookupTab:
     )
 
 
-def _lookup(client, artist: str, period, year=None, start=None, end=None) -> str:
+def _lookup(
+    client, artist: str, period, year=None, start=None, end=None, kind="artist"
+) -> str:
     response = client.post(
         "/_dash-update-component",
         json={
             "output": "lookup-content.children",
             "outputs": {"id": "lookup-content", "property": "children"},
             "inputs": [
-                {"id": "lookup-type", "property": "value", "value": "artist"},
+                {"id": "lookup-type", "property": "value", "value": kind},
                 {"id": "lookup-search", "property": "value", "value": artist},
                 {"id": "lookup-compare", "property": "value", "value": None},
                 {"id": "genres-period", "property": "value", "value": period},
@@ -149,7 +161,8 @@ def test_all_time_first_play_uses_qualifying_plays_only(observation_data: dict) 
     assert "10 May 2023" in text
     assert "Earliest play in imported history" in text
     assert "Earlier play in imported history" not in text
-    assert "1 March 2023" not in text
+    assert "First Observation\n1 March 2023" in text
+    assert "First Play\n10 May 2023" in text
     assert "Undated Track" not in text
     assert "First Listen" not in text
 
@@ -251,7 +264,8 @@ def test_thirty_second_boundary_and_exclusions(observation_data: dict) -> None:
     assert "8 January 2023" in text
     assert "5 January 2023" not in text
     assert "6 January 2023" not in text
-    assert "7 January 2023" not in text
+    assert "First Observation\n7 January 2023" in text
+    assert "First Play\n8 January 2023" in text
 
 
 def test_featured_credit_counts_for_guest_artist(observation_data: dict) -> None:
@@ -287,10 +301,11 @@ def test_period_with_only_skips_has_no_first_play(observation_data: dict) -> Non
 def test_empty_period_shows_no_included_listening(observation_data: dict) -> None:
     """A selection with no included records shows the empty message, not a profile."""
     client = DashboardApp(observation_data).server.test_client()
-    body = _lookup(client, ARTIST, "year", year=2022)
+    body = _lookup(client, ARTIST, "year", year=2021)
 
     assert "No included listening in this period." in body
     assert "First Play" not in body
+    assert "First Observation" not in body
 
 
 def test_callback_reports_bounded_scope(observation_data: dict) -> None:
@@ -300,3 +315,109 @@ def test_callback_reports_bounded_scope(observation_data: dict) -> None:
 
     assert "Earlier play in imported history: 10 May 2023" in body
     assert "First Play" in body
+
+
+def test_callback_distinguishes_observation_from_qualifying_play(
+    observation_data: dict,
+) -> None:
+    """An earlier included skip is an observation, but not a play."""
+    client = DashboardApp(observation_data).server.test_client()
+    body = _lookup(client, ARTIST, "year", year=2024)
+
+    assert "First Observation" in body
+    assert "First observation in selected period" in body
+    assert "Earlier observation in imported history: 1 March 2023" in body
+    assert "Earlier play in imported history: 10 May 2023" in body
+
+
+def test_custom_period_observation_can_precede_its_first_play(
+    observation_data: dict,
+) -> None:
+    client = DashboardApp(observation_data).server.test_client()
+    body = _lookup(client, ARTIST, "custom", start="2023-03-01", end="2023-05-31")
+
+    assert "1 March 2023" in body
+    assert "10 May 2023" in body
+    assert "First observation in selected period" in body
+    assert "Earlier observation in imported history" not in body
+
+
+def test_song_observation_uses_exact_artist_and_song_identity(
+    observation_data: dict,
+) -> None:
+    client = DashboardApp(observation_data).server.test_client()
+    body = _lookup(client, f"{ARTIST}|||{LATER_TRACK}", "year", year=2024, kind="song")
+
+    assert "Earlier observation in imported history: 2 April 2023" in body
+    assert "1 January 2022" not in body
+    assert "Earlier play in imported history" not in body
+
+
+def test_pipeline_records_do_not_attribute_unknown_durations(
+    observation_data: dict,
+) -> None:
+    assert set(observation_data["unknown_duration_timestamps"].columns) == {"timestamp"}
+    assert "Unknown Duration" not in observation_data["records"]["trackName"].tolist()
+    assert (
+        "Unknown Duration"
+        not in observation_data["expanded_records"]["trackName"].tolist()
+    )
+
+
+def test_callback_all_time_explains_observation_scope(observation_data: dict) -> None:
+    client = DashboardApp(observation_data).server.test_client()
+    body = _lookup(client, BOUNDARY_ARTIST, "all")
+
+    assert "First Observation" in body
+    assert "7 January 2023" in body
+    assert "8 January 2023" in body
+    assert "5 January 2023" not in body
+    assert "6 January 2023" not in body
+    assert "Earliest observation in included imported history" in body
+    assert "earliest dated included record, including skips" in body
+    assert "not necessarily a qualifying play" in body
+    assert "unknown duration" in body
+    assert "first-ever" not in body.lower()
+
+
+def test_missing_observation_is_not_formatted_as_a_date(observation_data: dict) -> None:
+    data = observation_data.copy()
+    data["expanded_records"] = (
+        data["expanded_records"]
+        .loc[data["expanded_records"]["artistName"] != ARTIST]
+        .copy()
+    )
+    client = DashboardApp(data).server.test_client()
+    body = _lookup(client, ARTIST, "all")
+
+    assert "First Observation" in body
+    assert "Unavailable" in body
+    assert "NaT" not in body
+
+
+def test_observation_includes_featured_credit_on_a_skip(observation_data: dict) -> None:
+    client = DashboardApp(observation_data).server.test_client()
+    body = _lookup(client, GUEST_ARTIST, "all")
+
+    assert "3 June 2023" in body
+    assert "4 July 2023" in body
+
+
+def test_pipeline_ignores_undated_records_for_observation(
+    observation_data: dict,
+) -> None:
+    data = observation_data.copy()
+    for key in ("records", "expanded_records"):
+        frame = data[key].copy()
+        frame.loc[frame["artistName"] == ARTIST, "timestamp"] = None
+        data[key] = frame
+    result = calculate_lookup_data(data)
+
+    artist = result["artist_summary"].set_index("artistName").loc[ARTIST]
+    song = (
+        result["song_summary"]
+        .set_index(["artistName", "trackName"])
+        .loc[(ARTIST, LATER_TRACK)]
+    )
+    assert pd.isna(artist["first_observation"])
+    assert pd.isna(song["first_observation"])
