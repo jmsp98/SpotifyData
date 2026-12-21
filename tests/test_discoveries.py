@@ -50,14 +50,18 @@ def test_discoveries_use_complete_history_before_selecting_period(history_dir):
         response = client.post(
             "/_dash-update-component",
             json={
-                "output": "artist-discoveries.children",
-                "outputs": {"id": "artist-discoveries", "property": "children"},
+                "output": "..artist-discoveries.children...artist-discovery-page.value..",
+                "outputs": [
+                    {"id": "artist-discoveries", "property": "children"},
+                    {"id": "artist-discovery-page", "property": "value"},
+                ],
                 "inputs": [
                     {"id": "genres-period", "property": "value", "value": period},
                     {"id": "genres-year", "property": "value", "value": year},
                     {"id": "genres-dates", "property": "start_date", "value": start},
                     {"id": "genres-dates", "property": "end_date", "value": end},
                     {"id": "artist-discovery-search", "property": "value", "value": ""},
+                    {"id": "artist-discovery-page", "property": "value", "value": 1},
                 ],
                 "state": [],
                 "changedPropIds": ["genres-period.value"],
@@ -133,14 +137,18 @@ def test_discoveries_disclose_exclusions_and_heuristic_credits(history_dir):
         .post(
             "/_dash-update-component",
             json={
-                "output": "artist-discoveries.children",
-                "outputs": {"id": "artist-discoveries", "property": "children"},
+                "output": "..artist-discoveries.children...artist-discovery-page.value..",
+                "outputs": [
+                    {"id": "artist-discoveries", "property": "children"},
+                    {"id": "artist-discovery-page", "property": "value"},
+                ],
                 "inputs": [
                     {"id": "genres-period", "property": "value", "value": "year"},
                     {"id": "genres-year", "property": "value", "value": 2024},
                     {"id": "genres-dates", "property": "start_date", "value": None},
                     {"id": "genres-dates", "property": "end_date", "value": None},
                     {"id": "artist-discovery-search", "property": "value", "value": ""},
+                    {"id": "artist-discovery-page", "property": "value", "value": 1},
                 ],
                 "state": [],
                 "changedPropIds": ["genres-year.value"],
@@ -203,14 +211,18 @@ def test_undated_expanded_records_do_not_create_artist_appearances(pipeline_data
         response = client.post(
             "/_dash-update-component",
             json={
-                "output": "artist-discoveries.children",
-                "outputs": {"id": "artist-discoveries", "property": "children"},
+                "output": "..artist-discoveries.children...artist-discovery-page.value..",
+                "outputs": [
+                    {"id": "artist-discoveries", "property": "children"},
+                    {"id": "artist-discovery-page", "property": "value"},
+                ],
                 "inputs": [
                     {"id": "genres-period", "property": "value", "value": period},
                     {"id": "genres-year", "property": "value", "value": year},
                     {"id": "genres-dates", "property": "start_date", "value": None},
                     {"id": "genres-dates", "property": "end_date", "value": None},
                     {"id": "artist-discovery-search", "property": "value", "value": ""},
+                    {"id": "artist-discovery-page", "property": "value", "value": 1},
                 ],
                 "state": [],
                 "changedPropIds": ["genres-period.value"],
