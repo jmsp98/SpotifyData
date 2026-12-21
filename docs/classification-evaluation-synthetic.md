@@ -27,10 +27,12 @@ provisional song key. This key can merge recordings or namesakes and split alias
 URIs are counted separately, not treated as verified recording identities.
 
 `Context` represents an album-artist lookup; its name must be consistent across
-records for the same artist and album. `context_states` counts distinct
+records for the same artist and album. `context_states` counts distinct known
 album-artist contexts, not songs or records: repeated records sharing an artist
-and album contribute once. Missing album contexts count once per artist under
-`missing_album` in this table, but per record in missing-album counts;
+and album contribute once. Records without an album are excluded from this table:
+`missing_album_records` counts eligible records, and
+`artists_with_missing_album_records` counts distinct artists with such records.
+Those measures have different units and must not be added to context counts.
 `not_eligible` counts known albums ineligible for lookup. The table is mutually
 exclusive for each label type. Retained results retain their match
 state while incomplete or stale results are separately flagged. A no-candidate
@@ -101,5 +103,11 @@ before using real history; the research plan also requires frozen inputs and a
 review protocol. Integration needs an adapter that provides unexpanded eligible
 records and evidence-preserving album-artist lookup states; no shared production
 identity type or production matching behaviour has been changed here.
+
+An isolated adapter and local aggregate command for explicitly supplied
+pipeline-shaped rows and lookup snapshots are described in
+[`classification-baseline-workflow.md`](classification-baseline-workflow.md).
+The original evaluator's review and sampling functions remain synthetic-only;
+the adapter does not validate real-history ingestion or authorise a private run.
 
 To run only the synthetic unit tests: `uv run pytest -q tests/test_classification_evaluation_synthetic.py`.

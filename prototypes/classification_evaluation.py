@@ -164,9 +164,10 @@ def calculate_coverage(records: list[Record], kind: LabelType) -> dict:
     labelled = [record for record in eligible if _labels(record.context, kind)]
     labelled_plays = [record for record in plays if _labels(record.context, kind)]
     contexts = {
-        (key[0], record.context.name if record.context else None): record.context
+        (key[0], record.context.name): record.context
         for key, group in songs.items()
         for record in group
+        if record.context is not None
     }
     states: Counter[str] = Counter(
         _state(context, kind) for context in contexts.values()
@@ -205,6 +206,9 @@ def calculate_coverage(records: list[Record], kind: LabelType) -> dict:
         "partly_classified_songs": partial,
         "conflicting_label_songs": conflicting,
         "missing_album_records": sum(record.context is None for record in eligible),
+        "artists_with_missing_album_records": len(
+            {record.artist for record in eligible if record.context is None}
+        ),
         "missing_uri_records": sum(not record.uri for record in eligible),
         "distinct_available_uris": len(
             {record.uri for record in eligible if record.uri}

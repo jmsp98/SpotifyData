@@ -55,8 +55,8 @@ def test_coverage_counts_records_songs_and_contexts_separately() -> None:
     assert result["context_states"] == {
         "matched_with_labels": 2,
         "matched_without_labels": 1,
-        "missing_album": 1,
     }
+    assert result["artists_with_missing_album_records"] == 1
     assert calculate_coverage(records, "style")["songs"]["numerator"] == 0
 
 
@@ -279,11 +279,14 @@ def test_missing_album_and_lookup_ineligible_are_distinct_context_states() -> No
     records = [
         Record("A", "First", 1),
         Record("A", "Second", 1),
+        Record("B", "Fourth", 1),
+        Record("B", "Excluded", None),
         Record("A", "Third", 1, Context("known", eligible=False)),
     ]
     result = calculate_coverage(records, "genre")
-    assert result["missing_album_records"] == 2
-    assert result["context_states"] == {"missing_album": 1, "not_eligible": 1}
+    assert result["missing_album_records"] == 3
+    assert result["artists_with_missing_album_records"] == 2
+    assert result["context_states"] == {"not_eligible": 1}
 
 
 def test_paired_error_counts_describe_count_increases_not_changed_labels() -> None:
@@ -411,6 +414,52 @@ def test_uniform_non_census_bound_and_unresolved_identity() -> None:
         ]
         is None
     )
+
+
+def test_paired_non_census_bound_and_unresolved_review() -> None:
+    before = [
+        Record(
+            "A",
+            str(i),
+            30_000,
+            Context(str(i), match="matched", genres=frozenset({"x"})),
+        )
+        for i in range(10)
+    ]
+    after = [
+        Record(
+            "A",
+            str(i),
+            30_000,
+            Context(str(i), match="matched", genres=frozenset({"y"})),
+        )
+        for i in range(10)
+    ]
+    selected = sample_songs(before, 3, draws=5)["uniform_draws"]
+    reviews = {
+        key: SongReview(
+            {key[1]: Reference("confirmed", frozenset({"x"}), frozenset())}, True
+        )
+        for key in selected
+    }
+    old = evaluate_uniform_sample(before, reviews, "genre", 3, draws=5)
+    new = evaluate_uniform_sample(after, reviews, "genre", 3, draws=5)
+    comparison = compare_uniform_samples(old, new)
+    assert comparison["paired_songs"] == 5
+    assert comparison["exact_label_set_accuracy_change"]["value"] == -1
+    assert comparison["exact_label_set_accuracy_change"][
+        "interval_95"
+    ] == pytest.approx([-1, -0.05908], abs=0.0001)
+
+    reviews[selected[0]] = SongReview(reviews[selected[0]].contexts, False)
+    old = evaluate_uniform_sample(before, reviews, "genre", 3, draws=5)
+    new = evaluate_uniform_sample(after, reviews, "genre", 3, draws=5)
+    comparison = compare_uniform_samples(old, new)
+    assert comparison["paired_songs"] == 4
+    assert comparison["exact_label_set_accuracy_change"] == {
+        "value": -1,
+        "interval_95": None,
+    }
 
 
 def test_synthetic_report_is_executable_and_aggregate_only() -> None:

@@ -1,0 +1,5 @@
+[
+  {"artistName": "Fictional Artist", "albumName": "One", "matched": true, "ambiguous": false, "genres": ["Example Genre"], "styles": []},
+  {"artistName": "Fictional Artist", "albumName": "Two", "matched": true, "ambiguous": true, "genres": [], "styles": ["Example Style"]},
+  {"artistName": "Fictional Artist", "albumName": "Three", "matched": false, "ambiguous": false, "genres": [], "styles": []}
+]
