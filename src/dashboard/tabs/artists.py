@@ -3,14 +3,13 @@
 from typing import Callable
 
 import pandas as pd
-from dash import ALL, Input, Output, State, ctx, html
-from dash.exceptions import PreventUpdate
+from dash import Input, Output, html
 
 from src.dashboard.theme import TEXT_SECONDARY
 from src.dashboard.year_controls import (
-    _ACTIVE_BUTTON_STYLE,
-    _BUTTON_STYLE,
     create_year_buttons,
+    create_year_panels,
+    register_year_controls,
 )
 from src.dashboard.components import (
     create_ranked_table,
@@ -56,19 +55,6 @@ class ArtistsTab:
         :param period: Selection type, used to label the overall ranking
         :return: Tables and initially hidden year controls
         """
-        year_buttons = create_year_buttons(self._years, "artists")
-
-        # Pre-build year tables (hidden by default)
-        year_panels = []
-        for year in self._years:
-            year_panels.append(
-                html.Div(
-                    self._build_year_table(year),
-                    id={"type": "artists-year-panel", "index": year},
-                    style={"display": "none"},
-                )
-            )
-
         return [
             create_section_header(
                 "All-Time Top 10 Artists"
@@ -77,8 +63,8 @@ class ArtistsTab:
             ),
             self._build_period_table(),
             create_section_header("Top 10 Artists by Year"),
-            year_buttons,
-            html.Div(year_panels, id="artists-year-container"),
+            create_year_buttons(self._years, "artists"),
+            create_year_panels(self._years, "artists", self._build_year_table),
         ]
 
     def register_callbacks(self, app) -> None:
@@ -127,31 +113,7 @@ class ArtistsTab:
                 )
             return tab._build_results(period)
 
-        @app.callback(
-            Output({"type": "artists-year-panel", "index": ALL}, "style"),
-            Output({"type": "artists-year-btn", "index": ALL}, "style"),
-            Input({"type": "artists-year-btn", "index": ALL}, "n_clicks"),
-            State({"type": "artists-year-panel", "index": ALL}, "id"),
-            State({"type": "artists-year-btn", "index": ALL}, "id"),
-            prevent_initial_call=True,
-        )
-        def select_year(
-            clicks: list[int], panels: list[dict], buttons: list[dict]
-        ) -> tuple[list[dict], list[dict]]:
-            selected = ctx.triggered_id
-            if not isinstance(selected, dict) or not any(clicks or []):
-                raise PreventUpdate
-            year = selected["index"]
-            return (
-                [
-                    {"display": "block" if panel["index"] == year else "none"}
-                    for panel in panels
-                ],
-                [
-                    _ACTIVE_BUTTON_STYLE if button["index"] == year else _BUTTON_STYLE
-                    for button in buttons
-                ],
-            )
+        register_year_controls(app, "artists")
 
     # ── Table builders ───────────────────────────────────────────────────
 

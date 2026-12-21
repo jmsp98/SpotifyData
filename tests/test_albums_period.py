@@ -128,6 +128,44 @@ def test_selected_rankings_and_years_use_only_selected_plays_and_all_record_time
     assert _albums(client, "all") == all_time
 
 
+def test_same_title_year_rows_keep_each_artists_details(history_dir):
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+
+    def record(day, artist, track, duration=60000):
+        return {
+            **template,
+            "ts": f"2024-01-{day:02d}T12:00:00Z",
+            "master_metadata_album_album_name": "Shared",
+            "master_metadata_album_artist_name": artist,
+            "master_metadata_track_name": track,
+            "ms_played": duration,
+        }
+
+    records = [record(1, "Alpha", f"A{i}") for i in range(5)]
+    records += [record(2, "Alpha", "A0")] * 6
+    records += [record(3, "Beta", f"B{i}") for i in range(5)]
+    records += [record(4, "Beta", "B0")] * 2
+    records += [record(4, "Beta", "B0", 29999)] * 60
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    app = Dash(__name__)
+    tab = AlbumsTab(pipeline.get_all_data())
+    app.layout = tab.get_layout()
+    tab.register_callbacks(app)
+    results = _albums(app.server.test_client(), "all")
+    panel = next(
+        component
+        for component in _components(results)
+        if component["props"].get("id") == {"type": "albums-year-panel", "index": 2024}
+    )
+    assert _rows(panel) == [
+        ["1", "Shared", "Alpha", "11", "0.2h", "5", "A0", "January 02"],
+        ["2", "Shared", "Beta", "7", "0.6h", "5", "B0", "January 03"],
+    ]
+
+
 @pytest.mark.parametrize(
     ("period", "year", "start", "end"),
     [
