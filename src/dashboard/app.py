@@ -37,6 +37,7 @@ from src.dashboard.tabs.genres import GenresTab
 from src.dashboard.tabs.lookup import LookupTab
 from src.dashboard.tabs.rediscover import RediscoverTab
 from src.dashboard.tabs.day import DayTab
+from src.dashboard.tabs.platform import PlatformTab
 from src.dashboard.components import rank_top_artists
 from src.dashboard.history_coverage import history_coverage
 from src.dashboard.import_warning import has_identical_files, import_warning
@@ -80,6 +81,12 @@ NAV_ITEMS = [
     {"id": "artists", "label": "Artists", "icon": "bi bi-person-fill", "short": "Ar"},
     {"id": "songs", "label": "Songs", "icon": "bi bi-music-note-beamed", "short": "S"},
     {"id": "day", "label": "Day timeline", "icon": "bi bi-calendar-day", "short": "D"},
+    {
+        "id": "platform",
+        "label": "Platform and shuffle",
+        "icon": "bi bi-speaker",
+        "short": "P",
+    },
     {
         "id": "rediscover",
         "label": "Rediscover",
@@ -157,6 +164,7 @@ class DashboardApp:
             "lookup": lookup,
             "rediscover": RediscoverTab(data, lookup),
             "day": DayTab(data),
+            "platform": PlatformTab(data),
         }
 
         self._setup_layout()
@@ -690,7 +698,15 @@ class DashboardApp:
                 "display": (
                     "block"
                     if active_tab
-                    in ("overview", "artists", "songs", "albums", "genres", "lookup")
+                    in (
+                        "overview",
+                        "artists",
+                        "songs",
+                        "albums",
+                        "genres",
+                        "lookup",
+                        "platform",
+                    )
                     else "none"
                 ),
                 "marginBottom": "24px",
@@ -707,6 +723,7 @@ class DashboardApp:
                 "albums": "Albums",
                 "genres": "Genres",
                 "lookup": "Lookup",
+                "platform": "Platform and shuffle",
             }.get(active_tab, "")
 
     def _register_lazy_rendering(self) -> None:
