@@ -109,12 +109,9 @@ From this directory, without installing packages:
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_catalogue
 ```
 
-Before the subsequent cleanup, path and lookup changes, a focused run on 21 December
-2026 passed 7 tests in 0.217 seconds. That result does not verify the current code.
-Regression tests have since been added for ordinary failure cleanup, preserved
-crash stages, unexpected contents, symlinks, lock contention and check frequency;
-they have not been run. No current performance measurements are claimed. No full
-test suite or benchmark was run for these changes.
+See [the synthetic comparison](../../docs/catalogue-synthetic-feasibility-56.md)
+for the subsequent focused tests and bounded benchmark. It is not representative
+evidence for a real dump.
 
 The existing research identifies non-comparable partial dump windows, not a
 full-dump measurement. The next decision requires representative, predeclared
