@@ -154,6 +154,86 @@ def test_search_has_accessible_name_and_keyboard_filtering(page):
     indirect=True,
     ids=["desktop", "mobile"],
 )
+def test_keyboard_selects_focused_same_title_artist(page):
+    from playwright.sync_api import expect
+
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "button", name="Albums", exact=True
+    ).click()
+    search = page.get_by_role("button", name="Search observed albums", exact=False)
+    expect(search).to_be_visible()
+    search.focus()
+    page.keyboard.press("Enter")
+    field = page.get_by_role("searchbox", name="Search observed albums", exact=True)
+    expect(field).to_be_focused()
+    page.keyboard.type("Shared Album")
+    expect(page.get_by_role("option")).to_have_count(2)
+    page.keyboard.press("ArrowDown")
+    expect(page.get_by_role("radio", name="Shared Album - Artist One")).to_be_focused()
+    page.keyboard.press("ArrowDown")
+    selected = page.get_by_role("radio", name="Shared Album - Artist Two")
+    expect(selected).to_be_focused(timeout=3000)
+    page.keyboard.press("ArrowUp")
+    expect(page.get_by_role("radio", name="Shared Album - Artist One")).to_be_focused()
+    page.keyboard.press("ArrowDown")
+    expect(selected).to_be_focused()
+    expect(
+        page.get_by_role("radio", name="Shared Album - Artist One")
+    ).not_to_be_checked()
+    expect(selected).not_to_be_checked()
+    expect(page.locator("#album-profile-heading")).to_have_count(0)
+    page.keyboard.press("Enter")
+    expect(page.locator("#album-profile-heading")).to_have_text(
+        "Shared Album - Artist Two"
+    )
+    expect(search).to_be_focused()
+    expect(search).to_have_accessible_name(
+        "Search observed albums Shared Album - Artist Two"
+    )
+
+
+@pytest.mark.usefixtures("album_history")
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_keyboard_filter_no_results_escape_and_other_dropdowns(page):
+    from playwright.sync_api import expect
+
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "button", name="Albums", exact=True
+    ).click()
+    search = page.get_by_role("button", name="Search observed albums", exact=False)
+    expect(search).to_be_visible()
+    search.focus()
+    page.keyboard.press("Enter")
+    field = page.get_by_role("searchbox", name="Search observed albums", exact=True)
+    expect(field).to_be_focused()
+    page.keyboard.type("No matching album")
+    expect(page.get_by_role("option")).to_have_count(0)
+    page.keyboard.press("ArrowDown")
+    expect(field).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(search).to_be_focused()
+    period = page.locator("#genres-period")
+    period.click()
+    page.get_by_text("Year", exact=True).click()
+    expect(page.locator("#genres-year")).to_contain_text("2024")
+
+
+@pytest.mark.usefixtures("album_history")
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
 def test_stale_album_payloads_do_not_replace_current_results(page):
     from playwright.sync_api import expect
 

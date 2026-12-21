@@ -168,11 +168,34 @@ class AlbumsTab:
         :param app: Dash app instance
         """
 
-        # Dropdown does not expose aria-labelledby; retain its value label too.
+        # Dash does not expose aria-labelledby, and its filtered search can leave
+        # focus on the input when arrow keys are pressed; scope both fixes here.
         app.clientside_callback(
             """
             function(value) {
                 return new Promise(resolve => requestAnimationFrame(() => {
+                    if (!window.albumSearchKeyboardInstalled) {
+                        window.albumSearchKeyboardInstalled = true;
+                        document.addEventListener('keydown', event => {
+                            const control = document.getElementById('album-search');
+                            const popup = control && document.getElementById(control.getAttribute('aria-controls'));
+                            if (!popup || control.getAttribute('aria-expanded') !== 'true' || !popup.contains(event.target)) return;
+                            const radios = Array.from(popup.querySelectorAll('[role="option"] input[type="radio"]:not(:disabled)'));
+                            const index = radios.indexOf(event.target);
+                            if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && (index !== -1 || event.target.matches('input[type="search"]'))) {
+                                if (!radios.length) return;
+                                const next = index === -1 ? (event.key === 'ArrowDown' ? 0 : radios.length - 1) :
+                                    (index + (event.key === 'ArrowDown' ? 1 : -1) + radios.length) % radios.length;
+                                event.preventDefault();
+                                event.stopPropagation();
+                                radios[next].focus();
+                            } else if (index !== -1 && (event.key === 'Enter' || event.key === ' ')) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                radios[index].click();
+                            }
+                        }, true);
+                    }
                     const control = document.getElementById('album-search');
                     if (control) {
                         const ids = (control.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean);
