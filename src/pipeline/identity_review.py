@@ -153,18 +153,27 @@ class IdentityReviewer:
         )
         decisions = {}
         if query.key is not None and eligible:
+            scoped_candidates = tuple(_scoped(kind, key) for key in eligible)
             inspection = self._corrections.inspect(
-                _scoped(kind, query.key), tuple(_scoped(kind, key) for key in eligible)
+                _scoped(kind, query.key), scoped_candidates
             )
-            decisions = dict(
-                zip(eligible, (value for _, value in inspection.decisions))
-            )
+            decisions = dict(inspection.decisions)
+            if len(inspection.decisions) != len(decisions) or set(decisions) != set(
+                scoped_candidates
+            ):
+                raise ValueError(
+                    "identity decision inspection returned mismatched keys"
+                )
         reviewed = tuple(
             ReviewedCandidate(
                 candidate.key,
                 evidence,
-                decisions.get(candidate.key),
-                candidate.key in decisions and candidate.key is not None,
+                (
+                    decisions.get(_scoped(kind, candidate.key))
+                    if candidate.key is not None
+                    else None
+                ),
+                candidate.key is not None and _scoped(kind, candidate.key) in decisions,
             )
             for candidate, evidence in zip(candidates, report.candidates)
         )

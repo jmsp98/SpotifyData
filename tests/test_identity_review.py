@@ -2,7 +2,11 @@
 
 import pytest
 
-from src.pipeline.identity_corrections import DecisionConflict, IdentityCorrections
+from src.pipeline.identity_corrections import (
+    DecisionConflict,
+    IdentityCorrections,
+    Inspection,
+)
 from src.pipeline.identity_evidence import (
     ArtistCandidate,
     Identifier,
@@ -338,3 +342,46 @@ def test_shared_and_duplicate_provider_identifiers_do_not_create_identity(tmp_pa
     ).candidates[0]
     assert result.decision_status == "needs_reconfirmation"
     assert not hasattr(result, "decision")
+
+
+@pytest.mark.parametrize("mode", ["reverse", "missing", "unexpected", "duplicate"])
+def test_inspection_maps_returned_keys_or_rejects_mismatches(tmp_path, mode):
+    class AlteredInspectionStore(IdentityCorrections):
+        def inspect(self, query, candidates):
+            result = super().inspect(query, candidates)
+            decisions = result.decisions
+            if mode == "reverse":
+                decisions = tuple(reversed(decisions))
+            elif mode == "missing":
+                decisions = decisions[:1]
+            elif mode == "unexpected":
+                decisions = (
+                    decisions[0],
+                    (Identifier("unexpected", "key"), "rejected"),
+                )
+            else:
+                decisions = (decisions[0], decisions[0])
+            return Inspection(decisions, result.ambiguous)
+
+    reviewer = IdentityReviewer(AlteredInspectionStore(tmp_path / "private.sqlite"))
+    query = Observation(Identifier("source", "q"), ArtistCandidate("query", ("Echo",)))
+    first = Observation(Identifier("source", "1"), ArtistCandidate("first", ("Echo",)))
+    second = Observation(
+        Identifier("source", "2"), ArtistCandidate("second", ("Echo",))
+    )
+    reviewer.decide("artist", query.key, first.key, "confirmed")
+    reviewer.decide("artist", query.key, second.key, "rejected")
+    if mode != "reverse":
+        with pytest.raises(ValueError, match="mismatched keys"):
+            reviewer.inspect("artist", query, (first, second), search_scope="fixture")
+        return
+    result = reviewer.inspect("artist", query, (first, second), search_scope="fixture")
+    assert [item.historical_decision for item in result.candidates] == [
+        "confirmed",
+        "rejected",
+    ]
+    assert [item.decision_status for item in result.candidates] == [
+        "needs_reconfirmation",
+        "needs_reconfirmation",
+    ]
+    assert result.ambiguous
