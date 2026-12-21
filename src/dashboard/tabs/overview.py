@@ -342,11 +342,12 @@ class OverviewTab:
                 day_highlight_row,
                 html.P(
                     "Clocks show average minutes per UTC hour per calendar day, including skips. "
-                    "Each average uses its own observed span: from the earliest UTC date touched by an interval or record end "
-                    "to the latest record-end date, inclusive, including silent days. "
+                    "Each average divides by the inclusive calendar days from its first to last included UTC record-end date, "
+                    "including silent days and zero-duration records. "
                     "Dates are not evidence of complete history or your historical timezone. "
                     "Filters select UTC record-end dates and include whole intervals, even before the first selected date; "
-                    "records ending outside the filter are excluded even if they overlap it. "
+                    "intervals outside the record-end span do not extend the denominator. "
+                    "Records ending outside the filter are excluded even if they overlap it. "
                     "Last 12 Months selects the 12 calendar months ending today in UTC. "
                     "These corrected clocks replace the previous inconsistent hourly and averaging calculations.",
                     style={"color": TEXT_SECONDARY},
@@ -1095,7 +1096,7 @@ class OverviewTab:
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
     def _build_listening_clock(self) -> html.Div:
-        """Compare UTC hourly averages using each record set's observed span.
+        """Compare UTC hourly averages over inclusive record-end date spans.
 
         :return: Two polar charts, or a message for an empty record set
         """
@@ -1118,12 +1119,7 @@ class OverviewTab:
             dates = pd.to_datetime(
                 records["timestamp"], utc=True, format="mixed"
             ).dt.date
-            first = (
-                min(dates.min(), allocated["date"].min())
-                if not allocated.empty
-                else dates.min()
-            )
-            days = (dates.max() - first).days + 1
+            days = (dates.max() - dates.min()).days + 1
             averages.append(average_hourly_utc(allocated, denominator_days=days))
 
         hours_labels = [f"{h:02d}:00 UTC" for h in range(24)]
