@@ -148,7 +148,11 @@ class ArtistsTab:
                             create_ranked_table(
                                 headers=["#", "Artist", "First appearance (UTC)"],
                                 rows_data=rows,
-                                title="First appearances in selected period",
+                                title=(
+                                    "First appearances across all imported history"
+                                    if period == "all"
+                                    else "First appearances in selected period"
+                                ),
                             ),
                             style={
                                 "overflowX": "auto",
@@ -161,7 +165,11 @@ class ArtistsTab:
                         )
                         if rows
                         else html.P(
-                            "No artist first appearances in this period.",
+                            (
+                                "No artist first appearances in imported history."
+                                if period == "all"
+                                else "No artist first appearances in this period."
+                            ),
                             style={"color": TEXT_SECONDARY},
                         )
                     ),

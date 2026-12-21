@@ -57,10 +57,12 @@ def test_period_discoveries_and_year_comparison(page):
     if page.viewport_size["width"] == 390:
         page.get_by_role("button", name="Collapse sidebar").click()
     discoveries = page.locator("#artist-discoveries")
+    expect(discoveries).to_contain_text("First appearances across all imported history")
     expect(discoveries).to_contain_text("Synthetic Artist")
     expect(discoveries).to_contain_text("Synthetic Short")
     page.locator("#genres-period").click()
     page.get_by_text("Year", exact=True).click()
+    expect(discoveries).to_contain_text("First appearances in selected period")
     expect(discoveries).to_contain_text("Synthetic Short")
     expect(discoveries).to_contain_text("Synthetic Later")
     expect(discoveries).not_to_contain_text("Synthetic Artist")
