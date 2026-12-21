@@ -65,6 +65,7 @@ def build_song_loyalty(records: pd.DataFrame) -> html.Section:
                 "identified, all are included."
             ),
         ]
+    measures.extend(_build_song_returns(records, plays, identifiers, counts))
     return html.Section(
         [
             html.H2("Repeat listening and concentration"),
@@ -75,3 +76,141 @@ def build_song_loyalty(records: pd.DataFrame) -> html.Section:
         id="song-loyalty",
         style={"color": WHITE, "overflowWrap": "anywhere"},
     )
+
+
+def _build_song_returns(
+    records: pd.DataFrame,
+    plays: pd.DataFrame,
+    identifiers: pd.Series,
+    counts: pd.Series,
+) -> list:
+    """Compare dated qualifying plays for the most played identified songs.
+
+    :param records: Included records in the selected period
+    :param plays: Qualifying plays in the same period
+    :param identifiers: Cleaned song IDs aligned to qualifying plays
+    :param counts: Qualifying play counts per identified song
+    :return: Observation span, definitions and comparison table
+    """
+    dates = pd.to_datetime(
+        records.get("timestamp", pd.Series(pd.NaT, index=records.index)),
+        utc=True,
+        format="mixed",
+        errors="coerce",
+    )
+    dated = dates.dropna()
+    if dated.empty:
+        span = (
+            "Observation span of all included records: no dated records in this period."
+        )
+    else:
+        span = (
+            f"Observation span of all included records: {dated.min():%d %B %Y} "
+            f"to {dated.max():%d %B %Y} "
+            "(first and last UTC record-end dates in the selected period, "
+            "including records for other songs and below the qualifying-play threshold)."
+        )
+
+    if counts.empty:
+        return [html.H3("Returning and peak listening"), html.P(span)]
+
+    selected = plays.copy()
+    selected["_song_id"] = identifiers
+    selected["_date"] = pd.to_datetime(
+        selected.get("timestamp", pd.Series(pd.NaT, index=selected.index)),
+        utc=True,
+        format="mixed",
+        errors="coerce",
+    )
+    # Break play-count ties by ID, without displaying the ID in the dashboard.
+    leading_ids = sorted(counts.index, key=lambda song_id: (-counts[song_id], song_id))[
+        :10
+    ]
+    rows = []
+    for song_id in leading_ids:
+        song = selected.loc[selected["_song_id"] == song_id]
+        track = next(
+            (
+                value
+                for value in song.get("trackName", [])
+                if isinstance(value, str) and value.strip()
+            ),
+            "Unknown song",
+        )
+        artist = next(
+            (
+                value
+                for value in song.get("artistName", [])
+                if isinstance(value, str) and value.strip()
+            ),
+            "Unknown artist",
+        )
+        song_dates = song["_date"].dropna()
+        if song_dates.empty:
+            active_days = active_months = peak = "Unavailable"
+        else:
+            months = song_dates.dt.strftime("%Y-%m")
+            month_counts = months.value_counts().sort_index()
+            peak_month = month_counts.idxmax()
+            active_days = f"{song_dates.dt.date.nunique():,}"
+            active_months = f"{months.nunique():,}"
+            peak_count = month_counts[peak_month]
+            peak = f"{pd.Timestamp(peak_month):%B %Y}: {peak_count:,} "
+            peak += "play" if peak_count == 1 else "plays"
+        rows.append(
+            html.Tr(
+                [
+                    html.Td(value)
+                    for value in (
+                        track,
+                        artist,
+                        f"{len(song):,}",
+                        active_days,
+                        active_months,
+                        peak,
+                    )
+                ]
+            )
+        )
+
+    return [
+        html.H3("Returning and peak listening"),
+        html.P(span),
+        html.P(
+            "Active days and months count distinct UTC calendar days and months "
+            "with a qualifying play. Peak month is the calendar month with the most "
+            "qualifying plays within the selected period, including partial months; "
+            "the earliest month is shown when tied. Undated plays "
+            "are included in totals but excluded from date measures. "
+            "The observation span is not a guarantee of complete history."
+        ),
+        html.P(
+            "Showing up to 10 identified songs with the most qualifying plays; "
+            "ties at the limit are ordered by song ID. Names and artists are the "
+            "first nonblank values in qualifying records for each ID, possibly from "
+            "different records. Different IDs may have the same name."
+        ),
+        html.Div(
+            html.Table(
+                [
+                    html.Thead(
+                        html.Tr(
+                            [
+                                html.Th(label, scope="col")
+                                for label in (
+                                    "Song",
+                                    "Artist",
+                                    "Qualifying plays",
+                                    "Active days",
+                                    "Active months",
+                                    "Peak month",
+                                )
+                            ]
+                        )
+                    ),
+                    html.Tbody(rows),
+                ]
+            ),
+            style={"overflowX": "auto"},
+        ),
+    ]
