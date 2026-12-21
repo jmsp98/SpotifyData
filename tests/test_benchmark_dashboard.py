@@ -123,12 +123,19 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
         "socket.socket.connect = socket.socket.connect_ex = no_network\n"
         "socket.create_connection = socket.getaddrinfo = no_network\n"
         "if '--worker' in sys.argv:\n"
-        "    with open(os.environ['BENCHMARK_CWD_LOG'], 'a') as log: log.write(os.getcwd() + '\\n')\n"
-        "probe = os.environ.get('BENCHMARK_PROBE_REAL')\n"
-        "if probe:\n"
-        "    try: open(probe, 'rb')\n"
-        "    except PermissionError: pass\n"
-        "    else: raise RuntimeError('probe was not blocked')\n",
+        "    with open(os.environ['BENCHMARK_CWD_LOG'], 'a') as log: log.write(os.getcwd() + '\\n')\n",
+        encoding="utf-8",
+    )
+    (audit_dir / "guard_preflight.py").write_text(
+        "import os\n"
+        "def check():\n"
+        "    try:\n"
+        "        with open(os.environ['BENCHMARK_SYNTHETIC_PROBE'], 'rb'):\n"
+        "            pass\n"
+        "    except PermissionError as error:\n"
+        "        if str(error) != 'benchmark data access blocked': raise\n"
+        "    else:\n"
+        "        raise RuntimeError('synthetic audit preflight failed')\n",
         encoding="utf-8",
     )
     monkeypatch.setenv(
@@ -139,27 +146,53 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
     monkeypatch.setenv("BENCHMARK_AUDIT_LOG", str(audit_log))
     cwd_log = tmp_path / "worker-cwd.log"
     monkeypatch.setenv("BENCHMARK_CWD_LOG", str(cwd_log))
+    monkeypatch.setenv("BENCHMARK_SYNTHETIC_PROBE", str(fake_raw))
+    for variable in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.setenv(variable, str(tmp_path))
     monkeypatch.setenv(
         "PYTHONPATH",
-        os.pathsep.join(
-            (str(audit_dir), str(benchmark.REPO_ROOT), os.environ.get("PYTHONPATH", ""))
-        ),
+        os.pathsep.join((str(audit_dir), str(benchmark.REPO_ROOT))),
     )
     probe = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys; open(sys.argv[1], 'rb')",
-            str(benchmark.REPO_ROOT / "data" / "cache" / "pipeline_cache.pkl"),
-        ],
+        [sys.executable, "-c", "from guard_preflight import check; check()"],
         capture_output=True,
         text=True,
-        check=False,
+        check=True,
     )
-    assert probe.returncode != 0
-    assert "benchmark data access blocked" in probe.stderr
+    assert probe.returncode == 0
     assert audit_log.read_text(encoding="utf-8") == "blocked\n"
     audit_log.unlink()
+    shadow = tmp_path / "shadow"
+    shadow.mkdir()
+    (shadow / "sitecustomize.py").write_text("# no audit hook\n", encoding="utf-8")
+    sentinel = tmp_path / "benchmark-started"
+    command = (
+        "from guard_preflight import check; check(); "
+        "from pathlib import Path; import sys; Path(sys.argv[1]).touch()"
+    )
+    for options, env in (
+        (["-S"], os.environ.copy()),
+        (
+            [],
+            {
+                **os.environ,
+                "PYTHONPATH": os.pathsep.join(
+                    (str(shadow), str(audit_dir), str(benchmark.REPO_ROOT))
+                ),
+            },
+        ),
+    ):
+        disabled = subprocess.run(
+            [sys.executable, *options, "-c", command, str(sentinel)],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+        assert disabled.returncode != 0
+        assert "synthetic audit preflight failed" in disabled.stderr
+        assert not sentinel.exists()
+        assert not audit_log.exists()
 
     work_dir = tmp_path / "work"
     work_dir.mkdir()
@@ -167,20 +200,20 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
         [
             sys.executable,
             "-c",
-            "import json, sys\n"
+            "from guard_preflight import check\n"
+            "check()\n"
+            "import json, subprocess, sys\n"
             "from pathlib import Path\n"
             "from scripts import benchmark_dashboard as b\n"
-            "import os\n"
             "work = Path(sys.argv[1])\n"
+            "original_run = subprocess.run\n"
+            "def guarded_run(command, *args, **kwargs):\n"
+            "    if '--worker' in command:\n"
+            "        entry = 'from guard_preflight import check; check(); import runpy, sys; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name=\"__main__\")'\n"
+            "        command = [sys.executable, '-c', entry, *command[1:]]\n"
+            "    return original_run(command, *args, **kwargs)\n"
+            "subprocess.run = guarded_run\n"
             "run_worker = b._run_worker\n"
-            "probe_root = work / 'probe'\n"
-            "probe_root.mkdir()\n"
-            "b.generate_history(probe_root, 300)\n"
-            "os.environ['BENCHMARK_PROBE_REAL'] = str(b.REPO_ROOT / 'data/cache/pipeline_cache.pkl')\n"
-            "try:\n"
-            "    assert run_worker('cold', probe_root, 300)['cache_hit'] is False\n"
-            "finally:\n"
-            "    del os.environ['BENCHMARK_PROBE_REAL']\n"
             "def checked_worker(kind, root, timeout):\n"
             "    assert root == work / 'records-300'\n"
             "    cache = root / b.CACHE_DIR / b.CACHE_FILE\n"
@@ -214,10 +247,9 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
         timeout=300,
     )
     results = json.loads(completed.stdout)
-    # One attempted read came from the injected worker probe, before file open.
-    assert audit_log.read_text(encoding="utf-8") == "blocked\n"
+    # The orchestrator and all four worker processes ran the synthetic preflight.
+    assert audit_log.read_text(encoding="utf-8") == "blocked\n" * 5
     assert cwd_log.read_text(encoding="utf-8").splitlines() == [
-        str((work_dir / "probe").resolve()),
         *[str((work_dir / "records-300").resolve())] * 4,
     ]
 

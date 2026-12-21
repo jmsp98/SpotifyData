@@ -144,19 +144,22 @@ regression test separately runs the orchestrator and workers from injected
 temporary directories with generated history. It seeds an invalid synthetic
 cache in the actual worker cwd, verifies that cold processing replaces it, then
 corrupts the resulting cache and verifies that warm processing rejects it before
-restoring it. A Python audit hook in the test records and rejects `open`,
-`os.listdir` and `os.scandir` events whose lexical absolute path is under the
-repository `data/` or the synthetic caller's `data/`. An injected worker read of
-the repository cache path confirms `open` is rejected before the filesystem
-operation; no real user data is inspected.
+restoring it. A Python audit hook in the test is configured to record and reject
+`open`, `os.listdir` and `os.scandir` events whose lexical absolute path is under
+the repository `data/` or the synthetic caller's `data/`. Before benchmark code
+starts, the orchestrator and each worker check that a read of a **synthetic**
+caller file is blocked. Tests also simulate disabled and shadowed
+`sitecustomize`: the synthetic preflight fails before the simulated benchmark
+starts. The test never probes the real repository data path.
 
 This is not a filesystem sandbox or proof of zero access: Python audit hooks do
 not report `stat`/`exists`, the lexical check does not resolve symlinks, and
-native or uninstrumented processes may bypass the hook. The test's paths and
-cwd isolate the normal relative input and cache paths by construction; the hook
-checks only the listed Python audit events, not every possible access. The
-benchmark itself uses its generated temporary tree and does not install this
-test-only hook.
+native or uninstrumented processes may bypass the hook. The synthetic preflight
+shows that the hook rejects that synthetic `open` at startup, not that every
+real-data access route is blocked. The test's paths and cwd isolate the normal
+relative input and cache paths by construction; the hook checks only the listed
+Python audit events, not every possible access. The benchmark itself uses its
+generated temporary tree and does not install this test-only hook.
 
 The following are non-identifying raw aggregate observations in execution order,
 rounded to 3 decimal places. They contain no personal records, paths, hostnames,
