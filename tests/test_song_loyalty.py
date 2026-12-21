@@ -2,7 +2,11 @@
 
 import json
 
+import pandas as pd
+from dash import html
+
 from src.dashboard.app import DashboardApp
+from src.dashboard.song_loyalty import build_song_loyalty
 from src.pipeline.runner import RunPipeline
 
 
@@ -134,3 +138,135 @@ def test_duration_boundaries_and_blank_ids(history_dir):
     assert "2 of 4 qualifying plays have a song ID" in result
     assert "1 of 1 songs were played at least twice (100.0%)" in result
     assert "2 of 2 identified qualifying plays (100.0%)" in result
+
+
+def test_returning_and_peak_listening_follow_selected_period(history_dir):
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+
+    def record(song, timestamp, duration=30000):
+        return {
+            **template,
+            "ts": timestamp,
+            "master_metadata_track_name": song,
+            "spotify_track_uri": song,
+            "ms_played": duration,
+        }
+
+    records = [
+        record("Sustained", "2024-01-31T23:30:00Z"),
+        record("Sustained", "2024-02-01T01:00:00+01:00"),
+        record("Sustained", "2024-03-01T00:00:00Z"),
+        record("Sustained", "2024-04-01T00:00:00Z"),
+        record("Burst", "2024-02-10T00:00:00Z"),
+        record("Burst", "2024-02-10T01:00:00Z"),
+        record("Burst", "2024-02-10T02:00:00Z"),
+        record("Burst", "2024-02-11T00:00:00Z"),
+        record("Sustained", "2024-05-01T00:00:00Z", 29999),
+        record("Burst", "2024-06-01T00:00:00Z", 3600001),
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(history_dir)
+    pipeline.run()
+    client = DashboardApp(pipeline.get_all_data()).server.test_client()
+    result = json.loads(request_songs(client, "all"))
+    section = result[0]["props"]["children"]
+    text = json.dumps(section)
+    assert "31 January 2024 to 01 May 2024" in text
+    assert "Observation span of all included records" in text
+    assert (
+        "including records for other songs and below the qualifying-play threshold"
+        in text
+    )
+    assert "earliest month is shown when tied" in text
+    table = next(item for item in section if item.get("type") == "Div")
+    rows = table["props"]["children"]["props"]["children"][1]["props"]["children"]
+    values = [
+        [cell["props"]["children"] for cell in row["props"]["children"]] for row in rows
+    ]
+    assert values == [
+        ["Burst", "Artist A", "4", "2", "1", "February 2024: 4 plays"],
+        ["Sustained", "Artist A", "4", "4", "4", "January 2024: 1 play"],
+    ]
+
+    february = request_songs(client, "custom", start="2024-02-01", end="2024-02-29")
+    assert "01 February 2024 to 11 February 2024" in february
+    assert "February 2024: 4 plays" in february
+    assert "January 2024: 1 play" not in february
+
+
+def test_returning_measures_handle_missing_dates_and_song_names():
+    records = pd.DataFrame(
+        {
+            "msPlayed": [30000, 3600000, 30000],
+            "spotifyTrackURI": ["song-a", "song-a", "song-b"],
+            "timestamp": ["2024-01-01T00:00:00Z", None, None],
+            "trackName": ["A", "A", None],
+            "artistName": ["Artist", "Artist", None],
+        }
+    )
+    result = json.dumps(
+        build_song_loyalty(records), default=lambda value: value.to_plotly_json()
+    )
+    assert "01 January 2024 to 01 January 2024" in result
+    assert "Undated plays are included in totals" in result
+    assert "Unknown song" in result
+    assert "Unknown artist" in result
+    assert "Unavailable" in result
+
+    records["timestamp"] = None
+    result = json.dumps(
+        build_song_loyalty(records), default=lambda value: value.to_plotly_json()
+    )
+    assert "no dated records in this period" in result
+    assert "Unavailable" in result
+
+
+def test_returning_table_uses_first_nonblank_name_and_artist_per_id():
+    records = pd.DataFrame(
+        {
+            "msPlayed": [30000, 30000, 30000, 30000, 29999, 30000],
+            "spotifyTrackURI": ["song-a"] * 5 + ["song-b"],
+            "timestamp": ["2024-01-01T00:00:00Z"] * 6,
+            "trackName": [" ", "First title", "Later title", None, "Skip", None],
+            "artistName": [None, " ", "First artist", "Later artist", "Skip", " "],
+        }
+    )
+    section = build_song_loyalty(records)
+    table = next(child for child in section.children if isinstance(child, html.Div))
+    rows = table.children.children[1].children
+    values = [[cell.children for cell in row.children] for row in rows]
+    assert values[0] == [
+        "First title",
+        "First artist",
+        "4",
+        "1",
+        "1",
+        "January 2024: 4 plays",
+    ]
+    assert values[1] == [
+        "Unknown song",
+        "Unknown artist",
+        "1",
+        "1",
+        "1",
+        "January 2024: 1 play",
+    ]
+
+
+def test_returning_table_breaks_ties_at_ten_by_song_id():
+    records = pd.DataFrame(
+        {
+            "msPlayed": [30000] * 11,
+            "spotifyTrackURI": [f"song-{number:02}" for number in range(10, -1, -1)],
+            "timestamp": ["2024-01-01T00:00:00Z"] * 11,
+            "trackName": [f"Track {number:02}" for number in range(10, -1, -1)],
+            "artistName": ["Artist"] * 11,
+        }
+    )
+    result = json.dumps(
+        build_song_loyalty(records), default=lambda value: value.to_plotly_json()
+    )
+    assert "11 songs including ties" in result
+    assert "Track 00" in result and "Track 09" in result
+    assert "Track 10" not in result
