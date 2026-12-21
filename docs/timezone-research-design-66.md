@@ -9,9 +9,11 @@ baseline unless they are external sources.
 
 ## Evidence and current behaviour
 
-The provider describes an extended-history timestamp as the **end** of the
-stream in UTC, and also describes a country code and IP address for the stream
-([data description][provider]). Neither the country nor a chosen display zone
+The provider's first-party [extended streaming history description][provider]
+states that the timestamp is when the stream **ended** in UTC and lists the
+country code and IP address used for the stream. It points to the export's own
+readme for technical field details; this investigation did not read an export.
+Neither the country nor a chosen display zone
 establishes the historical local clock: a country can contain multiple zones,
 and the export description does not specify a per-record IANA zone. The
 [IANA theory document][iana] explains that zones reflect location-specific clock
@@ -26,8 +28,8 @@ The issue's description of UTC dates is broadly right but not the whole story:
 | --- | --- |
 | Ingest | [`preprocessor.py`](../src/pipeline/preprocessor.py) parses mixed timestamps as UTC, converts to UTC-naive instants, then derives UTC `date`, `month` and `year`. Offset input is normalised, not interpreted in the host zone. [`test_pipeline.py`](../tests/test_pipeline.py) checks a previous-year boundary. Raw exports are not modified. |
 | Global period | [`period.py`](../src/pipeline/period.py) selects inclusive **UTC record-end dates** for all, rolling, year and custom; rolling uses UTC today and starts the day after the corresponding date 12 calendar months earlier. Invalid/undated timestamps appear only in all-time selection. Included, expanded, unknown-duration and overlong records are selected separately; rankings and aggregates are recomputed. |
-| Daily and streak | [`time_aggregation.py`](../src/pipeline/time_aggregation.py) maps each country to the first `pytz.country_timezones` entry, applies that zone's rules, and falls back to UTC for unknown/invalid codes or conversion errors. It assigns the entire duration to that estimated local end date, fills intervening dates with zero, and [`listening_analytics.py`](../src/pipeline/listening_analytics.py) counts consecutive positive days. This is not a single user-selected zone. [`test_pipeline.py`](../tests/test_pipeline.py) and [`test_overview_period.py`](../tests/test_overview_period.py) demonstrate that a UTC 1 July selection can show a 2 July local daily result. |
-| Hourly | The same time aggregator converts to estimated country zones, but its single-hour fast path converts those timestamps **back to UTC** before deriving month/date/hour; its multi-hour path uses the estimated local timestamp. It treats the record end as a start and allocates duration forwards, retaining the original date/month across hour wrap. Its complete grid uses estimated local months and averages over recorded listening days. These paths can disagree, especially at midnight, month boundaries and DST. [`overview.py`](../src/dashboard/tabs/overview.py) explicitly warns that its original all-time clock can assign the wrong hour; its last-12-month clock instead groups skips by UTC end hour and divides by 365. |
+| Daily and streak | [`time_aggregation.py`](../src/pipeline/time_aggregation.py) maps each country to the first `pytz.country_timezones` entry, applies that zone's rules, and falls back to UTC for unknown/invalid codes or conversion errors. It assigns the entire duration to that estimated local end date, fills intervening dates with zero, and [`listening_analytics.py`](../src/pipeline/listening_analytics.py) counts consecutive positive days. This is not a single user-selected zone. The synthetic [`test_daily_listening_uses_country_timezone`](../tests/test_pipeline.py#L881-L886) asserts the daily value on 2 July; [`test_utc_selection_retains_local_day_at_boundary`](../tests/test_overview_period.py#L358-L368) separately asserts that a UTC 1 July selection renders both date strings and the local-date disclosure, not the daily numeric value. |
+| Hourly | The same time aggregator converts to estimated country zones, but its single-hour fast path converts those timestamps **back to UTC** before deriving month/date/hour; its multi-hour path uses the estimated local timestamp. It treats the record end as a start and allocates duration forwards, retaining the original date/month across hour wrap. Its complete grid uses estimated local months and averages over recorded listening days. These paths can disagree, especially at midnight, month boundaries and DST. [`overview.py`](../src/dashboard/tabs/overview.py) explicitly warns that its original all-time clock can assign the wrong hour; its last-12-month clock instead groups skips by UTC end hour and normally divides by 365. |
 | Play and year views | [`aggregations.py`](../src/pipeline/aggregations.py) uses precomputed UTC date/year for song, artist and album day/year tables. [`music_in_full.py`](../src/dashboard/tabs/music_in_full.py) uses UTC year, date, month and hour in several rankings, calendars, clocks, detail views and discovery calculations; its year and comparison controls are independent of #21's global selector. [`listening_analytics.py`](../src/pipeline/listening_analytics.py) computes monthly comparisons from UTC timestamps but streaks from country-estimated daily data. Changing just the filter would leave the view internally inconsistent. |
 | Lookup and other views | [`lookup_analytics.py`](../src/pipeline/lookup_analytics.py) groups UTC end month, hour and weekday and uses precomputed UTC year; first/last timestamps are UTC instants. Artists, Songs, Albums and Genres use shared period selection; Lookup has its own date-sensitive calculations. [`day.py`](../src/dashboard/tabs/day.py) selects and orders by UTC end date and shows explicit UTC times. [`rediscover.py`](../src/dashboard/tabs/rediscover.py) uses UTC references, cutoffs and last-observed displays. Audit these independently, not only the Overview tab. |
 | Disclosures | The [Overview](../src/dashboard/tabs/overview.py) explains UTC selection versus local daily dates and UTC play highlights, but does not explain that the local date is a country estimate. [Genres](../src/dashboard/tabs/genres.py) describes inclusive UTC end dates and UTC rolling today. [Day timeline](../src/dashboard/tabs/day.py), [history coverage](../src/dashboard/history_coverage.py), [import overlap warning](../src/dashboard/import_warning.py), [Rediscover](../src/dashboard/tabs/rediscover.py) and the [overlong review table](../src/dashboard/app.py) explicitly label UTC. Preserve or update each label with the behaviour; do not relabel an unchanged UTC calculation as local. |
@@ -36,6 +38,28 @@ Import overlap compares instants and reports UTC intersections
 ([`import_overlap.py`](../src/pipeline/import_overlap.py)); it is a diagnostic,
 not evidence of a user's zone. Historical import coverage remains partial even
 when a displayed date range changes.
+
+**Overview cutoff caveat.** In the all-time Overview,
+[`_build_listening_clock`](../src/dashboard/tabs/overview.py#L1105-L1135)
+computes `datetime.now() - timedelta(days=365)` in naive host-local wall time,
+then compares it directly with UTC-naive record-end timestamps. Python documents
+that `datetime.now()` without a zone returns local time
+([Python datetime][datetime-now]). On a host outside UTC, records near the
+cutoff can therefore be included or excluded at the wrong instant. The test is
+lower-bound only, so future-dated records are also included. Its denominator is
+`max((datetime.now() - cutoff).days, 1)`: normally 365, even for incomplete
+history, not an observed-day count or the #21 calendar-month window; a clock
+jump or unusually delayed second call can change it.
+[`_build_day_of_week`](../src/dashboard/tabs/overview.py#L1241-L1275) separately
+uses the same host-local 365-day cutoff against country-estimated **date** values
+converted to naive midnight timestamps, not against the UTC record instants. A
+non-midnight cutoff normally excludes its boundary date; the chart averages the
+remaining daily values per weekday, rather than dividing by 365. Both use a
+lower bound without an upper bound and can disagree with #21's inclusive UTC
+calendar dates. The existing all-time clock disclosure mentions UTC end-hour
+grouping and 365 days, but not the host-local cutoff mismatch or the weekday
+boundary caveat. Selected-period Overview uses different chart paths
+([rendering](../src/dashboard/tabs/overview.py#L350-L369)).
 
 ## Proposed model and migration
 
@@ -67,7 +91,14 @@ when a displayed date range changes.
    invalid/unavailable saved zone, retain legacy and show a visible warning,
    rather than silently selecting a different zone. If the user chooses UTC,
    persist that choice. A local config file instead would share across browsers
-   and ports but needs explicit file-permission and concurrent-write handling.
+   and ports but needs explicit file-permission and concurrent-write handling;
+   consider an application-owned file under the already ignored
+   [`data/config/`](../.gitignore#L15-L17), never committed or mixed with token
+   files. A zone preference is location-adjacent personal data even when it does
+   not prove location: minimise it, keep it local, avoid logs and history/cache
+   exports, restrict file access where applicable, and offer clear/reset/delete
+   controls with visible errors. Browser storage and backups have their own
+   retention and access limits; do not promise secure erasure.
 4. Preserve the canonical UTC instant and sort by it, including ties in stable
    import order. Treat existing UTC-naive cache timestamps explicitly as UTC,
    not host-local. Convert an aware UTC instant to the selected zone **before**
@@ -147,6 +178,14 @@ separate date-sensitive work ([`lookup.py`](../src/dashboard/tabs/lookup.py)).
 - `zoneinfo` uses system tzdb first and the `tzdata` package as fallback;
   Python recommends the package for cross-platform availability. Neither a
   named zone nor a pickled `ZoneInfo` freezes the rule data ([Python][zoneinfo]).
+  [`pyproject.toml`](../pyproject.toml#L6-L16) already directly declares
+  `pytz`, which the legacy country-estimate code uses, but does not directly
+  declare `tzdata`. The current [`uv.lock`](../uv.lock) can include `tzdata`
+  transitively; that is not an explicit application guarantee. Adding it as a
+  direct dependency is a new implementation and packaging decision, not a
+  change made by this note. Retain `pytz` and its country mapping while legacy
+  mode exists; migrating or removing it requires separate compatibility tests
+  and a decision about potentially different tzdb versions across modes.
   Choose a controlled tzdb source/version or reliably fingerprint the actual
   rules used, and invalidate derived caches when it changes. System updates can
   change historical results; disclose that possibility. Provide a visible
@@ -166,7 +205,10 @@ synthetic history and the network-blocking fixture in
 
 - Characterise legacy default and explicit legacy after restart, including GB
   July boundary, `ZZ`/missing/invalid country fallback, multi-zone country,
-  fast versus slow hourly path, UTC disclosure and existing warning. Retain
+  fast versus slow hourly path, UTC disclosure and existing warning. Freeze the
+  clock in UTC and non-UTC host zones to cover the hourly cutoff mismatch,
+  weekday midnight exclusion, future records and the usual 365 denominator;
+  test the second clock call separately if preserving the legacy algorithm. Retain
   tests such as [`test_overview_period.py`](../tests/test_overview_period.py)
   until the product explicitly changes the legacy contract.
 - Test UTC, a DST zone, a non-DST zone and a fractional-offset zone. Cover both
@@ -211,11 +253,13 @@ synthetic history and the network-blocking fixture in
 - [Provider: Understanding your data, extended streaming history][provider].
 - [IANA: Theory and pragmatics of the time zone database][iana].
 - [Python: `zoneinfo`, IANA support, folds, data sources and pickling][zoneinfo].
+- [Python: `datetime.now` and local wall time][datetime-now].
 - [pandas: `Series.dt.tz_convert`][pandas-convert].
 - [Plotly Dash: `dcc.Store` persistence][dash-store].
 
 [provider]: https://support.spotify.com/us/article/understanding-my-data/
 [iana]: https://data.iana.org/time-zones/tzdb/theory.html
 [zoneinfo]: https://docs.python.org/3/library/zoneinfo.html
+[datetime-now]: https://docs.python.org/3/library/datetime.html#datetime.datetime.now
 [pandas-convert]: https://pandas.pydata.org/docs/reference/api/pandas.Series.dt.tz_convert.html
 [dash-store]: https://dash.plotly.com/dash-core-components/store
