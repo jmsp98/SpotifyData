@@ -41,6 +41,7 @@ from src.dashboard.tabs.returns import ReturnsTab
 from src.dashboard.tabs.day import DayTab
 from src.dashboard.tabs.sessions import SessionsTab
 from src.dashboard.tabs.platform import PlatformTab
+from src.dashboard.tabs.skips import SkipsTab
 from src.dashboard.components import rank_top_artists
 from src.dashboard.history_coverage import history_coverage
 from src.dashboard.import_warning import has_identical_files, import_warning
@@ -85,6 +86,7 @@ NAV_ITEMS = [
     {"id": "songs", "label": "Songs", "icon": "bi bi-music-note-beamed", "short": "S"},
     {"id": "day", "label": "Day timeline", "icon": "bi bi-calendar-day", "short": "D"},
     {"id": "sessions", "label": "Sessions", "icon": "bi bi-clock", "short": "Se"},
+    {"id": "skips", "label": "Skips", "icon": "bi bi-skip-end", "short": "Sk"},
     {
         "id": "platform",
         "label": "Platform and shuffle",
@@ -177,6 +179,7 @@ class DashboardApp:
             "day": DayTab(data),
             "sessions": SessionsTab(data),
             "platform": PlatformTab(data),
+            "skips": SkipsTab(data),
         }
 
         self._setup_layout()
@@ -724,6 +727,7 @@ class DashboardApp:
                         "lookup",
                         "sessions",
                         "platform",
+                        "skips",
                     )
                     else "none"
                 ),
@@ -743,6 +747,7 @@ class DashboardApp:
                 "lookup": "Lookup",
                 "sessions": "Sessions",
                 "platform": "Platform and shuffle",
+                "skips": "Skips",
             }.get(active_tab, "")
 
     def _register_lazy_rendering(self) -> None:
