@@ -140,11 +140,23 @@ open acceptance coverage, not zero-cost results.
 Reran the same command after the worker invocation guard, on the same software
 and machine class described above. No application optimisation was made. The
 guard is an accidental-invocation check, not an operating-system sandbox. The
-regression test separately runs the orchestrator and workers with Python audit
-hooks blocking opens and directory scans under the repository `data/` and a
-synthetic repository `data/`; it checks both absent and existing synthetic cache
-canaries. The hooks do not prove that native code or uninstrumented processes
-cannot access files. The benchmark itself uses its generated temporary tree.
+regression test separately runs the orchestrator and workers from injected
+temporary directories with generated history. It seeds an invalid synthetic
+cache in the actual worker cwd, verifies that cold processing replaces it, then
+corrupts the resulting cache and verifies that warm processing rejects it before
+restoring it. A Python audit hook in the test records and rejects `open`,
+`os.listdir` and `os.scandir` events whose lexical absolute path is under the
+repository `data/` or the synthetic caller's `data/`. An injected worker read of
+the repository cache path confirms `open` is rejected before the filesystem
+operation; no real user data is inspected.
+
+This is not a filesystem sandbox or proof of zero access: Python audit hooks do
+not report `stat`/`exists`, the lexical check does not resolve symlinks, and
+native or uninstrumented processes may bypass the hook. The test's paths and
+cwd isolate the normal relative input and cache paths by construction; the hook
+checks only the listed Python audit events, not every possible access. The
+benchmark itself uses its generated temporary tree and does not install this
+test-only hook.
 
 The following are non-identifying raw aggregate observations in execution order,
 rounded to 3 decimal places. They contain no personal records, paths, hostnames,

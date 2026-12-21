@@ -93,16 +93,12 @@ def test_existing_json_output_is_never_overwritten(tmp_path: Path) -> None:
     assert target.read_text(encoding="utf-8") == "{}"
 
 
-@pytest.mark.parametrize("cache_present", [False, True])
 def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache_present: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Workers cannot open repository data or alter a synthetic repository cache."""
+    """Workers use a synthetic cwd and reject a deliberately corrupted cache."""
     fake_repo = tmp_path / "repository"
-    fake_cache = fake_repo / benchmark.CACHE_DIR / benchmark.CACHE_FILE
-    fake_cache.parent.mkdir(parents=True)
-    if cache_present:
-        fake_cache.write_bytes(b"synthetic repository cache canary")
+    fake_repo.mkdir()
     fake_raw = fake_repo / benchmark.RAW_DIR / "Streaming_History_Audio_canary.json"
     fake_raw.parent.mkdir(parents=True)
     fake_raw.write_text("not a synthetic benchmark export", encoding="utf-8")
@@ -112,7 +108,7 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
     audit_dir = tmp_path / "audit"
     audit_dir.mkdir()
     (audit_dir / "sitecustomize.py").write_text(
-        "import os, sys\n"
+        "import os, socket, sys\n"
         "blocked = tuple(os.path.abspath(p) for p in os.environ['BENCHMARK_BLOCKED_PATHS'].split(os.pathsep))\n"
         "def audit(event, args):\n"
         "    if event not in ('open', 'os.listdir', 'os.scandir'): return\n"
@@ -122,7 +118,17 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
         "    if any(os.path.commonpath((path, root)) == root for root in blocked):\n"
         "        with open(os.environ['BENCHMARK_AUDIT_LOG'], 'a') as log: log.write('blocked\\n')\n"
         "        raise PermissionError('benchmark data access blocked')\n"
-        "sys.addaudithook(audit)\n",
+        "sys.addaudithook(audit)\n"
+        "def no_network(*args, **kwargs): raise RuntimeError('network disabled')\n"
+        "socket.socket.connect = socket.socket.connect_ex = no_network\n"
+        "socket.create_connection = socket.getaddrinfo = no_network\n"
+        "if '--worker' in sys.argv:\n"
+        "    with open(os.environ['BENCHMARK_CWD_LOG'], 'a') as log: log.write(os.getcwd() + '\\n')\n"
+        "probe = os.environ.get('BENCHMARK_PROBE_REAL')\n"
+        "if probe:\n"
+        "    try: open(probe, 'rb')\n"
+        "    except PermissionError: pass\n"
+        "    else: raise RuntimeError('probe was not blocked')\n",
         encoding="utf-8",
     )
     monkeypatch.setenv(
@@ -131,6 +137,8 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
     )
     audit_log = tmp_path / "blocked-access.log"
     monkeypatch.setenv("BENCHMARK_AUDIT_LOG", str(audit_log))
+    cwd_log = tmp_path / "worker-cwd.log"
+    monkeypatch.setenv("BENCHMARK_CWD_LOG", str(cwd_log))
     monkeypatch.setenv(
         "PYTHONPATH",
         os.pathsep.join(
@@ -138,7 +146,12 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
         ),
     )
     probe = subprocess.run(
-        [sys.executable, "-c", "open('data/cache/pipeline_cache.pkl', 'rb')"],
+        [
+            sys.executable,
+            "-c",
+            "import sys; open(sys.argv[1], 'rb')",
+            str(benchmark.REPO_ROOT / "data" / "cache" / "pipeline_cache.pkl"),
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -154,9 +167,45 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
         [
             sys.executable,
             "-c",
-            "import json, sys; from pathlib import Path; "
-            "from scripts import benchmark_dashboard as b; "
-            "print(json.dumps(b.run_benchmark((300,), 1, 300, Path(sys.argv[1]))))",
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "from scripts import benchmark_dashboard as b\n"
+            "import os\n"
+            "work = Path(sys.argv[1])\n"
+            "run_worker = b._run_worker\n"
+            "probe_root = work / 'probe'\n"
+            "probe_root.mkdir()\n"
+            "b.generate_history(probe_root, 300)\n"
+            "os.environ['BENCHMARK_PROBE_REAL'] = str(b.REPO_ROOT / 'data/cache/pipeline_cache.pkl')\n"
+            "try:\n"
+            "    assert run_worker('cold', probe_root, 300)['cache_hit'] is False\n"
+            "finally:\n"
+            "    del os.environ['BENCHMARK_PROBE_REAL']\n"
+            "def checked_worker(kind, root, timeout):\n"
+            "    assert root == work / 'records-300'\n"
+            "    cache = root / b.CACHE_DIR / b.CACHE_FILE\n"
+            "    if kind == 'cold':\n"
+            "        cache.parent.mkdir(parents=True)\n"
+            "        cache.write_bytes(b'synthetic cache canary')\n"
+            "    if kind == 'warm':\n"
+            "        saved = cache.read_bytes()\n"
+            "        cache.write_bytes(b'corrupted synthetic cache')\n"
+            "        try:\n"
+            "            run_worker(kind, root, timeout)\n"
+            "        except RuntimeError as error:\n"
+            "            assert 'Warm run found no valid cache' in str(error)\n"
+            "        else:\n"
+            "            raise AssertionError('warm worker accepted corrupted cache')\n"
+            "        finally:\n"
+            "            cache.write_bytes(saved)\n"
+            "    result = run_worker(kind, root, timeout)\n"
+            "    if kind == 'cold':\n"
+            "        assert cache.read_bytes() != b'synthetic cache canary'\n"
+            "    if kind == 'warm':\n"
+            "        assert cache.read_bytes() == saved\n"
+            "    return result\n"
+            "b._run_worker = checked_worker\n"
+            "print(json.dumps(b.run_benchmark((300,), 1, 300, work)))\n",
             str(work_dir),
         ],
         capture_output=True,
@@ -165,7 +214,12 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
         timeout=300,
     )
     results = json.loads(completed.stdout)
-    assert not audit_log.exists()
+    # One attempted read came from the injected worker probe, before file open.
+    assert audit_log.read_text(encoding="utf-8") == "blocked\n"
+    assert cwd_log.read_text(encoding="utf-8").splitlines() == [
+        str((work_dir / "probe").resolve()),
+        *[str((work_dir / "records-300").resolve())] * 4,
+    ]
 
     entry = results["sizes"]["300"]
     assert entry["cold"][0]["cache_hit"] is False
@@ -180,9 +234,6 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
     # the existing 56-byte headroom for the visibility response.
     assert interactions["tab:overview:revisit"]["response_bytes"] <= 749
     assert "lookup:artist:custom:first" in interactions
-    assert fake_cache.exists() == cache_present
-    if cache_present:
-        assert fake_cache.read_bytes() == b"synthetic repository cache canary"
     assert fake_raw.read_text(encoding="utf-8") == "not a synthetic benchmark export"
 
 
