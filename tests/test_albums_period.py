@@ -93,7 +93,11 @@ def _components(node):
 
 def _rows(result):
     return [
-        [cell["props"]["children"] for cell in component["props"]["children"]]
+        [
+            value["props"]["children"] if isinstance(value, dict) else value
+            for cell in component["props"]["children"]
+            for value in [cell["props"]["children"]]
+        ]
         for component in _components(result)
         if component["type"] == "Tr"
         and isinstance(component["props"].get("children"), list)

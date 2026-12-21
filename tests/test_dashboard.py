@@ -86,7 +86,14 @@ def test_album_layout_shows_qualifying_albums_by_artist(history_dir: Path) -> No
     pipeline.run()
     layout = AlbumsTab(pipeline.get_all_data()).get_layout()
     rows = [
-        [cell.children for cell in row.children]
+        [
+            (
+                cell.children.children
+                if isinstance(cell.children, html.Button)
+                else cell.children
+            )
+            for cell in row.children
+        ]
         for row in _components(layout)
         if isinstance(row, html.Tr)
         and isinstance(row.children, list)
