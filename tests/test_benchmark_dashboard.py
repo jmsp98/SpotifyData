@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -42,6 +43,261 @@ def test_generated_history_is_deterministic_and_synthetic(tmp_path: Path) -> Non
         "master_metadata_album_album_name",
     }
     assert all(record["conn_country"] == "GB" for record in records)
+
+
+def test_catalogue_profile_has_shared_titles_and_consistent_albums(
+    tmp_path: Path,
+) -> None:
+    """The wider catalogue remains deterministic and preserves album identities."""
+    first = benchmark.generate_history(tmp_path / "a", 1000, profile="catalogue")
+    second = benchmark.generate_history(tmp_path / "b", 1000, profile="catalogue")
+    assert first == second
+    assert first["profile"] == "catalogue"
+    files = sorted((tmp_path / "a" / benchmark.RAW_DIR).glob("*.json"))
+    assert all(
+        path.read_bytes()
+        == (tmp_path / "b" / benchmark.RAW_DIR / path.name).read_bytes()
+        for path in files
+    )
+    rows = [row for path in files for row in json.loads(path.read_text())]
+    artists = {row["master_metadata_album_artist_name"] for row in rows}
+    assert len(artists) > 20
+    assert len({row["master_metadata_album_album_name"] for row in rows}) == 2
+    albums_by_track = {}
+    for row in rows:
+        key = (
+            row["master_metadata_album_artist_name"],
+            row["master_metadata_track_name"],
+        )
+        albums_by_track.setdefault(key, set()).add(
+            row["master_metadata_album_album_name"]
+        )
+    assert all(len(albums) == 1 for albums in albums_by_track.values())
+    with pytest.raises(ValueError, match="Unknown dataset profile"):
+        benchmark.generate_history(tmp_path / "invalid", 10, profile="invalid")
+
+
+def test_library_scenarios_cover_all_kinds_and_validate_page_states() -> None:
+    """Each kind exercises search, orders, period and a forward/backward page."""
+
+    class Client:
+        def __init__(self) -> None:
+            self.calls = []
+
+        def post(self, *fragments, **kwargs):
+            self.calls.append((fragments, kwargs))
+            return 0.1, 100
+
+    client = Client()
+    results, errors = benchmark._interactions(
+        client, [], "Artist 0", {"artists": 8, "songs": 8, "albums": 8}, 7
+    )
+    assert errors == {}
+    for kind in ("artists", "songs", "albums"):
+        for label in (
+            "first",
+            "repeat",
+            "search",
+            "empty-search",
+            "order-time",
+            "order-name",
+            "custom-period",
+            "next-page",
+            "previous-page",
+        ):
+            assert f"library:{kind}:{label}" in results
+        calls = [
+            kwargs
+            for fragments, kwargs in client.calls
+            if fragments == ("library-results.children",)
+            and kwargs["values"][("library-kind", "value")] == kind
+        ]
+        next_call = next(call for call in calls if call["changed_id"] == "library-next")
+        previous = next(
+            call for call in calls if call["changed_id"] == "library-previous"
+        )
+        assert next_call["expected_page"] == 1
+        assert next_call["expected_status"] == "Showing 8-"
+        assert next_call["values"][("library-previous", "n_clicks")] == 0
+        assert next_call["values"][("library-page", "data")] == 0
+        assert previous["values"][("library-page", "data")] == 1
+        assert previous["values"][("library-next", "n_clicks")] == 1
+        assert previous["values"][("library-previous", "n_clicks")] == 1
+        assert previous["expected_page"] == 0
+        assert calls.index(previous) == calls.index(next_call) + 1
+
+
+def test_library_page_scenarios_are_skipped_when_no_second_page() -> None:
+    """A clamped first page is not misreported as a successful next page."""
+
+    class Client:
+        def post(self, *args, **kwargs):
+            return 0.1, 100
+
+    results, errors = benchmark._interactions(
+        Client(), [], "Artist 0", {"artists": 7, "songs": 8, "albums": 0}, 7
+    )
+    assert not errors
+    assert "library:artists:next-page" not in results
+    assert "library:albums:next-page" not in results
+    assert "library:songs:next-page" in results
+
+
+def test_failed_next_page_does_not_report_previous_page() -> None:
+    """The previous request depends on a successfully validated next page."""
+
+    class Client:
+        def post(self, *args, **kwargs):
+            if kwargs.get("changed_id") == "library-next":
+                raise RuntimeError("next failed")
+            return 0.1, 100
+
+    results, errors = benchmark._interactions(
+        Client(), [], "Artist 0", {"artists": 8, "songs": 8, "albums": 8}, 7
+    )
+    assert "library:songs:next-page" in errors
+    assert "library:songs:previous-page" not in results
+
+
+@pytest.mark.parametrize("status", [None, 42, ["Showing 1-20"], {"text": "Showing"}])
+def test_callback_client_rejects_non_string_status(status) -> None:
+    """Unexpected component values are failures, never substring matches."""
+
+    class Response:
+        status_code = 200
+        data = b"response"
+
+        def __init__(self, value):
+            self.value = value
+
+        def get_json(self):
+            return self.value
+
+    class ServerClient:
+        def get(self, path):
+            return Response(
+                [{"output": "library-results.children", "inputs": [], "state": []}]
+            )
+
+        def post(self, path, json):
+            return Response({"response": {"library-status": {"children": status}}})
+
+    dashboard = SimpleNamespace(
+        _app=SimpleNamespace(server=SimpleNamespace(test_client=ServerClient))
+    )
+    with pytest.raises(RuntimeError, match="unexpected status"):
+        benchmark._CallbackClient(dashboard).post(
+            "library-results.children", values={}, expected_status="Showing"
+        )
+
+
+def test_callback_client_rejects_wrong_library_page_or_status() -> None:
+    """HTTP 200 alone does not establish that pagination did useful work."""
+
+    class Response:
+        status_code = 200
+        data = b"response"
+
+        def __init__(self, value):
+            self.value = value
+
+        def get_json(self):
+            return self.value
+
+    class ServerClient:
+        def get(self, path):
+            return Response(
+                [{"output": "library-results.children", "inputs": [], "state": []}]
+            )
+
+        def post(self, path, json):
+            return Response(
+                {
+                    "response": {
+                        "library-page": {"data": 0},
+                        "library-status": {"children": "Showing 1-20"},
+                    }
+                }
+            )
+
+    dashboard = SimpleNamespace(
+        _app=SimpleNamespace(server=SimpleNamespace(test_client=ServerClient))
+    )
+    client = benchmark._CallbackClient(dashboard)
+    assert client.post(
+        "library-results.children",
+        values={},
+        expected_page=0,
+        expected_status="Showing 1-",
+    )[1] == len(b"response")
+    with pytest.raises(RuntimeError, match="unexpected page"):
+        client.post("library-results.children", values={}, expected_page=1)
+    with pytest.raises(RuntimeError, match="unexpected status"):
+        client.post(
+            "library-results.children", values={}, expected_status="No matching"
+        )
+
+
+def test_library_requests_against_real_dash_callback() -> None:
+    """Drive actual library callbacks in memory without starting workers."""
+    import pandas as pd
+    from dash import Dash, html
+
+    from src.dashboard.tabs.library import PAGE_SIZE, LibraryTab
+
+    records = pd.DataFrame(
+        [
+            {
+                "artistName": f"Artist {i:02}",
+                "trackName": f"Track {i:02}",
+                "albumName": "Shared Album",
+                "msPlayed": 60000,
+                "timestamp": pd.Timestamp("2022-01-01", tz="UTC"),
+            }
+            for i in range(PAGE_SIZE + 5)
+        ]
+    )
+    app = Dash(__name__)
+    app.layout = html.Div()
+    LibraryTab({"records": records, "expanded_records": records}).register_callbacks(
+        app
+    )
+    client = benchmark._CallbackClient(SimpleNamespace(_app=app))
+    values = {
+        ("library-kind", "value"): "albums",
+        ("library-search", "value"): "",
+        ("library-order", "value"): "name",
+        ("library-previous", "n_clicks"): 0,
+        ("library-next", "n_clicks"): 1,
+        ("library-page", "data"): 0,
+        ("genres-period", "value"): "all",
+        ("active-tab", "data"): "library",
+    }
+    client.post(
+        "library-results.children",
+        values=values,
+        changed_id="library-next",
+        expected_page=1,
+        expected_status=f"Showing {PAGE_SIZE + 1:,}-",
+    )
+    client.post(
+        "library-results.children",
+        values={
+            **values,
+            ("library-page", "data"): 1,
+            ("library-previous", "n_clicks"): 1,
+        },
+        changed_id="library-previous",
+        expected_page=0,
+        expected_status="Showing 1-",
+    )
+    client.post(
+        "library-results.children",
+        values={**values, ("library-search", "value"): "no-synthetic-match-xyz"},
+        changed_id="library-search",
+        expected_page=0,
+        expected_status="No matching observed items",
+    )
 
 
 def test_record_counts_are_validated() -> None:

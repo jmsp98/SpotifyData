@@ -1,0 +1,256 @@
+# Synthetic dashboard and library campaign (#68 and #72)
+
+## Status
+
+The saved baseline described below measures the synthetic baseline profile
+before the pagination review fixes. The saved catalogue run has mixed interaction
+implementations and is not a clean performance baseline; see its provenance
+assessment below. Browser performance has not been measured here. Existing
+earlier server results and their limitations are in
+`docs/dashboard-benchmark-68.md`. Do not select targets or claim a root cause
+until further observations and profiles support them.
+
+## Saved Baseline
+
+The supplied `/tmp/dashboard-baseline-batch3.json` records five repeats each
+for 10,000 and 100,000 generated records, baseline profile, seed 68, and the
+custom period 1 January 2021 to 31 December 2022 inclusive. It records no
+revision, exact command, execution time, power mode, storage, machine load or
+background activity; the results cannot establish those conditions. The file's
+modification timestamp was 21 December 2026 15:35:31 +0000, not proof of the run
+time. It predates the status and pagination fixes in this worktree, and no new
+benchmark was run to validate those fixes. The configuration is consistent with
+the first command below, but that command is not independently verified.
+
+Recorded environment: Apple M4, 10 logical CPUs, 16 GiB RAM, macOS 15.5 arm64,
+Python 3.12.14, Dash 4.5.2, dash-bootstrap-components 2.0.4, Flask 3.1.3,
+NumPy 2.5.5, pandas 3.1.2 and Plotly 7.2.0. The output says no browser was used
+and worker socket connections were refused. No personal records are included in
+this summary.
+
+| Generated records | Included records | Valid plays | Skips | Overlong excluded | Library artists / songs / albums | Raw bytes | Cache bytes |
+| ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+| 10,000 | 9,799 | 8,783 | 1,016 | 201 | 20 / 160 / 60 | 2,165,641 | 3,710,181 |
+| 100,000 | 98,011 | 87,935 | 10,076 | 1,989 | 200 / 1,600 / 600 | 21,892,520 | 36,338,257 |
+
+Both sizes have six generated annual files, 2019-2024. The following selected
+statistics are median (min-max), n=5 per cell; the JSON holds the individual
+samples. Seconds are wall-clock seconds and MiB are per-worker peak RSS.
+
+| Measure | 10,000 | 100,000 |
+| --- | ---: | ---: |
+| Cold selected startup phases, s | 0.512 (0.496-0.543) | 3.611 (3.579-3.785) |
+| Warm selected startup phases, s | 0.152 (0.126-0.161) | 0.571 (0.543-0.664) |
+| Cold pipeline phase, s | 0.386 (0.369-0.407) | 2.802 (2.770-2.932) |
+| Warm dashboard construction, s | 0.138 (0.115-0.149) | 0.474 (0.448-0.569) |
+| Peak RSS cold, MiB | 138.7 (133.2-169.7) | 412.9 (406.5-420.5) |
+| Peak RSS warm, MiB | 126.2 (124.5-130.0) | 300.7 (292.3-320.2) |
+| Peak RSS interaction worker, MiB | 161.0 (160.6-163.8) | 416.1 (401.0-433.6) |
+| Artists tab first, s | 0.063 (0.057-0.068) | 0.110 (0.106-0.112) |
+| Genres tab first, s | 0.037 (0.037-0.038) | 0.438 (0.426-0.451) |
+| Lookup custom first, s | 0.185 (0.170-0.198) | 0.745 (0.722-0.763) |
+| Lookup custom repeat, s | 0.027 (0.024-0.029) | 0.024 (0.023-0.025) |
+| Genres custom first, s | 0.013 (0.013-0.014) | 0.143 (0.140-0.146) |
+| Styles by plays first, s | 0.036 (0.036-0.037) | 0.418 (0.409-0.433) |
+| Library songs first, s | 0.0036 (0.0034-0.0058) | 0.0145 (0.0130-0.0145) |
+| Library songs search, s | 0.0014 (0.0013-0.0016) | 0.0016 (0.0016-0.0016) |
+| Library songs time order, s | 0.0016 (0.0015-0.0019) | 0.0026 (0.0026-0.0029) |
+| Library songs next page, s | 0.0017 (0.0016-0.0024) | 0.0027 (0.0026-0.0033) |
+
+There were no recorded interaction errors. The 10k artist set had exactly one
+page, so artist page changes were not measured. The saved previous-page calls
+used constructed state after a different prior scenario, rather than a
+validated consecutive navigation sequence; their timings are not reported as
+real navigation. The review fix now checks a preceding next-page callback and
+uses separate click triggers. The saved data cannot measure the fixed sequence.
+
+Cold means no application cache, not a cold OS cache; warm is a fresh worker
+using the cache from its preceding cold worker. Startup phase sums exclude
+imports, process launch, final source recheck, server binding and browser work.
+Notably, the first 10k cold import was 7.529 seconds and is excluded from that
+startup sum. Interactions are Flask test-client server calls, not browser
+journeys: tab samples may be shells and exclude cascades and rendering. The
+first explicit library request may have warmed state; no browser, profile
+handoff, real network, populated catalogue classifications or browser memory
+were measured. Five samples cannot support tail-latency targets, and the compact
+synthetic catalogue limits generalisation. The measured cold pipeline and first
+custom Lookup are candidates for profiling, not demonstrated root causes.
+
+## Catalogue Run Provenance
+
+The supplied `/tmp/dashboard-catalogue-batch3.json` records the catalogue
+profile, seed 68, 10,000 and 100,000 generated records, five repeats per size,
+and the same custom UTC date range as the baseline. Its reported machine and
+package versions match the saved baseline above; it says workers refused socket
+connections and no browser was used. The result file was modified on 21
+December 2026 at 15:38:42 +0000; that is not proof of when any particular
+sample ran. The file does not record an exact command, execution timestamps,
+revision, source hashes, dirty state, machine load or per-worker implementation.
+
+The recorded dataset descriptions and first interaction-worker identity counts
+are reproducible observations from the file, not latency measurements:
+
+| Generated records | Annual files | Artist pool | Library artists / songs / albums | Raw bytes |
+| ---: | ---: | ---: | --- | ---: |
+| 10,000 | 6 | 100 | 100 / 800 / 200 | 2,220,932 |
+| 100,000 | 6 | 1,000 | 1,000 / 7,996 / 2,000 | 22,388,720 |
+
+The parent ran this concurrently with edits to the benchmark. Each measurement
+uses a newly started worker that reads the script from disk; therefore workers
+can load different code. The recorded interaction keys confirm a boundary:
+all five 10k repeats and 100k repeats 1-2 lack `library:*:page-setup`, while
+100k repeats 3-5 include that key for all three entity types. This is consistent
+with the pagination review change, which added the setup callback and moved the
+custom-period request after pagination. The file reports no interaction errors,
+but that does not establish a uniform implementation or validate omitted work.
+
+In particular, the 100k `next-page`, `previous-page`, and `custom-period`
+five-sample aggregates combine different request sequences; `page-setup` has
+only three samples. Do not treat those aggregates as results for either single
+implementation, or as browser navigation. The final three samples' setup keys
+identify a scenario signature, not a source hash or proof of the complete code
+executed. Startup, memory and other interaction samples also lack per-worker
+source provenance: even where the reviewed edit did not intentionally alter a
+phase, the JSON alone cannot prove its full implementation or environment was
+unchanged. Retain the file for diagnosis, but do not publish its timing or RSS
+aggregates as a reproducible catalogue baseline or compare them as a controlled
+change. No catalogue timing or RSS values are promoted into this report.
+
+For a defensible rerun, coordinate a frozen source snapshot before launching
+any workers: record the base revision, complete dirty diff and untracked
+benchmark files, and hashes of the benchmark and application source; do not
+edit the snapshot until all processes exit. Record the exact command, date,
+machine conditions and environment, use a new output path, and retain the raw
+JSON and source manifest together. Verify all five interaction samples per size
+have the expected scenario keys and no errors; check that each sample is from
+the frozen source rather than relying on matching names. The current harness
+does not record per-worker source hashes, so that assurance requires an
+externally frozen snapshot or additional instrumentation. Rerun both sizes and
+all repeats before reporting a catalogue baseline. Browser measurements remain
+separate and require the browser protocol below.
+
+## Reproducible server campaign
+
+From this worktree, with dependencies already installed, run sequentially on an
+otherwise idle machine. Use unique, non-existing output paths:
+
+```sh
+uv run python scripts/benchmark_dashboard.py --profile baseline --sizes 10000,100000 --repeats 5 --json-out /tmp/dashboard-baseline-batch3.json
+uv run python scripts/benchmark_dashboard.py --profile catalogue --sizes 10000,100000 --repeats 5 --json-out /tmp/dashboard-catalogue-batch3.json
+```
+
+Five fresh-process repeats per size/profile are exploratory, not enough for a
+tail percentile. If feasible, repeat the complete campaign on a second day and
+record ordering and background activity. Record the exact revision, command,
+date, power mode, machine load, storage and whether running natively; JSON
+contains OS, CPU, RAM, Python and package versions. Retain the raw JSON and
+report each sample, median and range, failures and sample counts. Review output
+before sharing; it includes machine characteristics and synthetic names.
+
+Both profiles use seed 68, 2019-2024 timestamps, a skew towards lower-numbered
+artists and generated short and overlong records. The baseline intentionally
+preserves the historical distribution: at least 20 artists, eight songs and
+three random album assignments per artist. The catalogue profile uses at least
+40 artists or `records // 100`, eight songs per artist, two shared album titles,
+and a fixed four-song album assignment. It exercises artist-plus-album identity
+and more library rows but deliberately has no five-track eligible albums;
+library browsing includes them whereas album rankings may exclude them. Neither
+profile is representative of every real history or a substitute for large
+distinct-catalogue and populated-classification tests. Record actual analytical
+and library identity counts in output, not just intended pool sizes. For a
+larger stress case, only with coordinator approval, repeat at `--sizes 500000`
+and account for generation time, storage and memory before starting.
+
+The harness writes only generated exports and cache under an automatically
+created temporary directory, deletes it by default and refuses worker network
+connections. Do not supply private exports or use real listening data. The
+worker guard is not a filesystem sandbox; the normal script does not install
+the audit hook described in the older report. Do not use `--keep-work` unless
+the generated files are needed for an approved synthetic-only investigation.
+
+Each repeat deletes the synthetic application cache, runs a cold worker to
+rebuild it, then separate warm and interaction workers. Cold means no valid
+application cache, not a cold OS page cache. Warm loads the just-created cache;
+filesystem cache is uncontrolled. Startup is a sum of selected phases after
+imports, not time-to-ready. JSON records imports separately, phase timings,
+cache size, current RSS at checkpoints and worker high-water RSS. Peak RSS is
+whole-process memory, not allocation by an individual callback; no browser
+memory is included. Dataset generation is outside timed phases and can itself
+consume substantial memory.
+
+The Flask test client measures a server request and response serialization,
+not browser rendering, transport, full callback cascades or user-perceived
+latency. Tabs are visited in navigation order, first and revisit; Lookup artist
+and Genres custom/ranking callbacks are timed first and repeat. Library timings
+run after those visits: artists, songs and albums each use first/repeat,
+synthetic top-artist search, no-match search, time/name ordering, custom UTC
+2021-01-01 to 2022-12-31 selection, and, if there are more identities than the
+library page size, next and previous page. Pagination resets to the plays order,
+validates the next response before issuing a separate previous click, and omits
+the dependent step after a failure. First refers to the first explicit request in this
+sequence, not necessarily a cold index: tab rendering or earlier requests may
+already have warmed shared state. Search is literal and may match several
+identities; report result counts separately if needed. Requests verify returned
+page and basic status where applicable, but do not validate complete ordering or
+identity correctness; correctness tests are separate. Page actions are omitted
+when a second page cannot exist. Callback failures are recorded in JSON and
+Markdown; absence of a measurement is not a zero. Response byte counts are in
+individual JSON samples, not the Markdown summary. Library profile handoffs
+are not simulated by the server harness.
+
+## Browser follow-up (coordinator)
+
+Existing `tests/browser/test_library_journey.py` exercises synthetic desktop and
+mobile functionality, not performance or these dataset sizes. Its commands and
+network restrictions are in `tests/browser/README.md`. Do not interpret pytest
+duration as a performance result. A browser campaign still needs an instrumented
+runner using `generate_history` with the same profile, seed and sizes, temporary
+isolated working directory, no personal configuration, the real pipeline and
+app, and loopback-only server/browser network restrictions. Existing browser
+fixtures use a different tiny dataset and bypass launcher/cache, so their times
+are not comparable to the server startup numbers.
+
+Before running, agree on the browser runner and capture Chromium/Playwright
+versions, viewport, headless mode, server revision, machine, generated counts,
+external resource policy and fresh/warm application, browser and OS cache
+states. Use at least five independent processes/contexts per size and scenario;
+report all samples, median/range, errors and timeouts. Avoid treating a reused
+context as cold. Measure with a monotonic clock from the explicit action until
+the correct, visible, updated result is present and two animation frames have
+completed; distinguish this from network-idle and from server callback time.
+Ensure a new result is actually observed, not stale text from a prior action.
+
+Use identical documented controls and synthetic identities in each run:
+
+- Startup: process launch to server ready and separately navigation to visible,
+  populated initial content; cold and warm application cache, new context.
+- Navigation: first tab visit and revisit, including callback cascades and plots;
+  report desktop 1440x900 and mobile 390x844 independently.
+- Lookup: select an observed artist, all-time then custom period and repeat;
+  time through the visible profile, not merely the tab shell.
+- Selection/ranking: change the shared date range and a ranking measure, wait
+  for the selected period and actual updated results.
+- Library: for each kind, first display, literal search and no matches, plays,
+  time and name ordering, next and previous pages, period change, and profile
+  handoff to Lookup or album profile and back. Verify the expected identity,
+  page, period and row contents, including same-title albums by two artists.
+
+Record browser and server process RSS separately and state whether samples are
+current or high-water marks; Chromium comprises multiple processes, so document
+which are included and avoid calling one renderer's RSS total browser memory.
+Browser APIs, platform tools and profiling overhead can change measurements.
+The available opt-in correctness fixtures intentionally block external
+Bootstrap stylesheets; report this visual limitation, and do not weaken network
+isolation to approximate production. This protocol is not yet an automated
+browser benchmark or a measured browser baseline.
+
+## Interpretation
+
+Compare identical revisions, seeds, scenarios and cache states, with raw sample
+counts and server/browser scope kept separate. Profile the largest repeatable
+phase or interaction, then rerun the same campaign after any focused change.
+The old #68 results suggest profiling cold pipeline and first custom Lookup as
+initial candidates, not proven current bottlenecks. Coordinate catalogue
+refresh measurements with #62 separately; this offline campaign has no dump,
+artwork or refresh. Do not assume prebuilt panels are expensive or impose firm
+targets from these small, potentially noisy samples.

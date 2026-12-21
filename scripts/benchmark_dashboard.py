@@ -52,6 +52,7 @@ DEFAULT_REPEATS = 3
 DEFAULT_TIMEOUT_S = 900
 MAX_RECORDS = 1_000_000
 SEED = 68
+DATASET_PROFILES = ("baseline", "catalogue")
 RAW_DIR = Path("data/raw/SpotifyExtendedStreamingHistory")
 CACHE_DIR = Path("data/cache")
 CACHE_FILE = "pipeline_cache.pkl"
@@ -70,7 +71,9 @@ T = TypeVar("T")
 # ── Synthetic data ───────────────────────────────────────────────────────────
 
 
-def generate_history(root: Path, records: int, seed: int = SEED) -> dict[str, Any]:
+def generate_history(
+    root: Path, records: int, seed: int = SEED, profile: str = "baseline"
+) -> dict[str, Any]:
     """Write a deterministic synthetic export under *root* and describe it.
 
     Records use the raw export field names the loader reads. Roughly 10% are
@@ -79,12 +82,17 @@ def generate_history(root: Path, records: int, seed: int = SEED) -> dict[str, An
     :param root: Directory that will receive the ``data/raw`` tree
     :param records: Number of synthetic plays to generate
     :param seed: Seed for the pseudo-random generator
+    :param profile: Baseline distribution or higher-cardinality catalogue
     :return: Description of the generated export (sizes, years, seed)
     """
+    if profile not in DATASET_PROFILES:
+        raise ValueError(f"Unknown dataset profile: {profile}")
     rng = random.Random(seed)
     raw_dir = root / RAW_DIR
     raw_dir.mkdir(parents=True, exist_ok=True)
-    artist_pool = max(20, records // 500)
+    artist_pool = (
+        max(40, records // 100) if profile == "catalogue" else max(20, records // 500)
+    )
     start = datetime(2019, 1, 1, tzinfo=timezone.utc)
     span_s = int((datetime(2025, 1, 1, tzinfo=timezone.utc) - start).total_seconds())
     by_year: dict[int, list[dict[str, Any]]] = {}
@@ -93,6 +101,9 @@ def generate_history(root: Path, records: int, seed: int = SEED) -> dict[str, An
         artist = int(artist_pool * rng.random() ** 2)
         track = rng.randrange(8)
         album = rng.randrange(3)
+        if profile == "catalogue":
+            # Consistent album membership and titles shared across artists.
+            album = track // 4
         when = start + timedelta(seconds=rng.randrange(span_s))
         roll = rng.random()
         if roll < 0.02:
@@ -108,7 +119,11 @@ def generate_history(root: Path, records: int, seed: int = SEED) -> dict[str, An
                 "conn_country": "GB",
                 "master_metadata_track_name": f"Track {artist}-{track}",
                 "master_metadata_album_artist_name": f"Artist {artist}",
-                "master_metadata_album_album_name": f"Album {artist}-{album}",
+                "master_metadata_album_album_name": (
+                    f"Shared Album {album}"
+                    if profile == "catalogue"
+                    else f"Album {artist}-{album}"
+                ),
             }
         )
     for year, rows in sorted(by_year.items()):
@@ -123,6 +138,7 @@ def generate_history(root: Path, records: int, seed: int = SEED) -> dict[str, An
         "years": sorted(by_year),
         "artist_pool": artist_pool,
         "seed": seed,
+        "profile": profile,
     }
 
 
@@ -208,6 +224,7 @@ def _import_stack() -> tuple[SimpleNamespace, float]:
             save_cache,
         )
         from src.dashboard.components import rank_top_artists
+        from src.dashboard.tabs.library import PAGE_SIZE
         from src.pipeline.discogs_enrichment import DiscogsEnrichment
         from src.pipeline.runner import RunPipeline
 
@@ -219,6 +236,7 @@ def _import_stack() -> tuple[SimpleNamespace, float]:
             load_cache=load_cache,
             save_cache=save_cache,
             rank_top_artists=rank_top_artists,
+            library_page_size=PAGE_SIZE,
             DiscogsEnrichment=DiscogsEnrichment,
             RunPipeline=RunPipeline,
         )
@@ -412,6 +430,8 @@ class _CallbackClient:
         values: dict[tuple[str, str], Any],
         input_id: str | None = None,
         changed_id: str | None = None,
+        expected_page: int | None = None,
+        expected_status: str | None = None,
     ) -> tuple[float, int]:
         """POST one callback and time the server round trip.
 
@@ -419,6 +439,8 @@ class _CallbackClient:
         :param values: Map of ``(component id, property)`` to the value to send
         :param input_id: Optional component id the callback must take as an input
         :param changed_id: Optional input component whose change triggered the callback
+        :param expected_page: If set, verify the returned library page
+        :param expected_status: If set, require this text in the library status
         :return: Elapsed seconds and response size in bytes
         :raises RuntimeError: On a non-200 response or an unexpected payload
         """
@@ -448,6 +470,19 @@ class _CallbackClient:
         payload = response.get_json()
         if not isinstance(payload, dict) or "response" not in payload:
             raise RuntimeError(f"Callback {fragments} returned no response")
+        if expected_page is not None or expected_status is not None:
+            response_data = payload["response"]
+            if (
+                expected_page is not None
+                and response_data.get("library-page", {}).get("data") != expected_page
+            ):
+                raise RuntimeError(f"Callback {fragments} returned an unexpected page")
+            if expected_status is not None:
+                status = response_data.get("library-status", {}).get("children")
+                if not isinstance(status, str) or expected_status not in status:
+                    raise RuntimeError(
+                        f"Callback {fragments} returned an unexpected status"
+                    )
         return elapsed, len(response.data)
 
 
@@ -509,25 +544,32 @@ def _tab_change(
 
 
 def _interactions(
-    client: _CallbackClient, nav_tabs: list[str], top_artist: str
+    client: _CallbackClient,
+    nav_tabs: list[str],
+    top_artist: str,
+    library_counts: dict[str, int],
+    library_page_size: int,
 ) -> tuple[dict[str, dict[str, float]], dict[str, str]]:
     """Time the representative server callbacks, recording failures explicitly.
 
     :param client: Callback client for the running dashboard
     :param nav_tabs: Tab identifiers, excluding home, in navigation order
     :param top_artist: An artist present in the synthetic history
+    :param library_counts: Observed identity counts for pagination checks
+    :param library_page_size: Page size used by the library callback
     :return: Measurements keyed by name, and error messages keyed by name
     """
     results: dict[str, dict[str, float]] = {}
     errors: dict[str, str] = {}
 
-    def attempt(name: str, action: Callable[[], tuple[float, int]]) -> None:
+    def attempt(name: str, action: Callable[[], tuple[float, int]]) -> bool:
         try:
             elapsed, size = action()
         except Exception as exc:  # recorded and reported, never invented
             errors[name] = f"{type(exc).__name__}: {exc}"
-            return
+            return False
         results[name] = {"elapsed_s": elapsed, "response_bytes": size}
+        return True
 
     rendered = ["home"]
     for tab in nav_tabs:
@@ -605,31 +647,106 @@ def _interactions(
         ("genres-period", "value"): "all",
         ("active-tab", "data"): "library",
     }
-    for label, values, changed in (
-        ("first", library, "library-kind"),
-        ("repeat", library, "library-kind"),
-        (
-            "search",
-            {**library, ("library-search", "value"): "Track 1"},
-            "library-search",
-        ),
-        ("sort", {**library, ("library-order", "value"): "time"}, "library-order"),
-        ("next-page", {**library, ("library-next", "n_clicks"): 1}, "library-next"),
-        (
-            "custom-period",
-            {
-                **library,
-                ("genres-period", "value"): "custom",
-                ("genres-dates", "start_date"): CUSTOM_START,
-                ("genres-dates", "end_date"): CUSTOM_END,
-            },
-            "genres-period",
-        ),
-    ):
+    for kind in ("artists", "songs", "albums"):
+        base = {**library, ("library-kind", "value"): kind}
+        scenarios = [
+            ("first", base, "library-kind", 0, "Showing "),
+            ("repeat", base, "library-kind", 0, "Showing "),
+            (
+                "search",
+                {**base, ("library-search", "value"): top_artist},
+                "library-search",
+                0,
+                "Showing ",
+            ),
+            (
+                "empty-search",
+                {**base, ("library-search", "value"): "no-synthetic-match-xyz"},
+                "library-search",
+                0,
+                "No matching observed items",
+            ),
+            (
+                "order-time",
+                {**base, ("library-order", "value"): "time"},
+                "library-order",
+                0,
+                "Showing ",
+            ),
+            (
+                "order-name",
+                {**base, ("library-order", "value"): "name"},
+                "library-order",
+                0,
+                "Showing ",
+            ),
+        ]
+        for label, values, changed, page, status in scenarios:
+            attempt(
+                f"library:{kind}:{label}",
+                lambda values=values, changed=changed, page=page, status=status: (
+                    client.post(
+                        "library-results.children",
+                        values=values,
+                        changed_id=changed,
+                        expected_page=page,
+                        expected_status=status,
+                    )
+                ),
+            )
+        # Reset ordering before pagination, then issue distinct next and previous
+        # clicks, carrying the validated page and click counts between requests.
+        if library_counts[kind] > library_page_size:
+            ready = attempt(
+                f"library:{kind}:page-setup",
+                lambda: client.post(
+                    "library-results.children",
+                    values=base,
+                    changed_id="library-order",
+                    expected_page=0,
+                    expected_status="Showing 1-",
+                ),
+            )
+            if ready:
+                next_values = {**base, ("library-next", "n_clicks"): 1}
+                ready = attempt(
+                    f"library:{kind}:next-page",
+                    lambda: client.post(
+                        "library-results.children",
+                        values=next_values,
+                        changed_id="library-next",
+                        expected_page=1,
+                        expected_status=f"Showing {library_page_size + 1:,}-",
+                    ),
+                )
+                if ready:
+                    previous_values = {
+                        **next_values,
+                        ("library-previous", "n_clicks"): 1,
+                        ("library-page", "data"): 1,
+                    }
+                    attempt(
+                        f"library:{kind}:previous-page",
+                        lambda: client.post(
+                            "library-results.children",
+                            values=previous_values,
+                            changed_id="library-previous",
+                            expected_page=0,
+                            expected_status="Showing 1-",
+                        ),
+                    )
         attempt(
-            f"library:songs:{label}",
-            lambda values=values, changed=changed: client.post(
-                "library-results.children", values=values, changed_id=changed
+            f"library:{kind}:custom-period",
+            lambda: client.post(
+                "library-results.children",
+                values={
+                    **base,
+                    ("genres-period", "value"): "custom",
+                    ("genres-dates", "start_date"): CUSTOM_START,
+                    ("genres-dates", "end_date"): CUSTOM_END,
+                },
+                changed_id="genres-period",
+                expected_page=0,
             ),
         )
     return results, errors
@@ -650,7 +767,23 @@ def _worker_interactions() -> dict[str, Any]:
         "artistName"
     ].iloc[0]
     client = _CallbackClient(dashboard)
-    interactions, errors = _interactions(client, nav_tabs, str(top_artist))
+    library_counts = {
+        "artists": data["expanded_records"][["artistName"]]
+        .fillna("")
+        .drop_duplicates()
+        .shape[0],
+        "songs": data["records"][["artistName", "trackName"]]
+        .fillna("")
+        .drop_duplicates()
+        .shape[0],
+        "albums": data["records"][["artistName", "albumName"]]
+        .fillna("")
+        .drop_duplicates()
+        .shape[0],
+    }
+    interactions, errors = _interactions(
+        client, nav_tabs, str(top_artist), library_counts, mods.library_page_size
+    )
     return {
         "kind": "interactions",
         "cache_hit": True,
@@ -659,6 +792,7 @@ def _worker_interactions() -> dict[str, Any]:
         "interactions": interactions,
         "errors": errors,
         "sample": _sample_sizes(data),
+        "library_identity_counts": library_counts,
         "rss_after_startup_mib": rss_after_startup,
         "rss_after_interactions_mib": _current_rss_mib(),
         "peak_rss_mib": _peak_rss_mib(),
@@ -872,6 +1006,7 @@ def run_benchmark(
     repeats: int,
     timeout: float,
     work_dir: Path,
+    profile: str = "baseline",
 ) -> dict[str, Any]:
     """Generate each dataset and run the cold, warm and interaction measurements.
 
@@ -882,6 +1017,7 @@ def run_benchmark(
     :param repeats: Number of fresh-process repeats per measurement
     :param timeout: Seconds allowed for each worker process
     :param work_dir: Empty temporary directory that will receive the datasets
+    :param profile: Synthetic distribution to generate
     :return: Machine details, configuration and results per size
     """
     results: dict[str, Any] = {
@@ -890,6 +1026,7 @@ def run_benchmark(
             "sizes": list(sizes),
             "repeats": repeats,
             "seed": SEED,
+            "profile": profile,
             "custom_range": [CUSTOM_START, CUSTOM_END],
         },
         "sizes": {},
@@ -897,7 +1034,7 @@ def run_benchmark(
     for size in sizes:
         size_root = work_dir / f"records-{size}"
         size_root.mkdir()
-        dataset = generate_history(size_root, size)
+        dataset = generate_history(size_root, size, profile=profile)
         cold: list[dict[str, Any]] = []
         warm: list[dict[str, Any]] = []
         interactions: list[dict[str, Any]] = []
@@ -952,6 +1089,7 @@ def render_markdown(results: dict[str, Any]) -> str:
         f"{machine['memory_gib']} GiB RAM), {machine['platform']}, Python {machine['python']}.",
         f"Packages: " + ", ".join(f"{k} {v}" for k, v in machine["packages"].items()),
         f"Repeats per measurement: {results['config']['repeats']} (fresh process each).",
+        f"Dataset profile: {results['config']['profile']}; seed: {results['config']['seed']}.",
         "Startup phase sums exclude imports, final source recheck, server binding and browser work; "
         "they are not end-to-end startup times.",
         "Cold means no application cache, not a cold operating-system cache.",
@@ -965,11 +1103,13 @@ def render_markdown(results: dict[str, Any]) -> str:
             f"Raw export: {entry['dataset']['raw_files']} files, "
             f"{entry['dataset']['raw_bytes']:,} bytes. "
             f"Sample: {entry['cold'][0]['sample']}",
+            f"Library identity counts: {entry['interactions'][0]['library_identity_counts']}",
             "",
             f"- Cold startup (no cache): {_format_s(summary['cold_startup_s'])}",
             f"- Warm startup (cache loaded): {_format_s(summary['warm_startup_s'])}",
             f"- Peak RSS, cold: {_format_mib(summary['peak_rss_mib']['cold'])}; "
-            f"warm: {_format_mib(summary['peak_rss_mib']['warm'])}",
+            f"warm: {_format_mib(summary['peak_rss_mib']['warm'])}; "
+            f"interaction worker: {_format_mib(summary['peak_rss_mib']['interactions'])}",
             "",
             "| Interaction (server callback, test client) | Median elapsed |",
             "| --- | --- |",
@@ -1020,6 +1160,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Fresh-process repeats per measurement (default: 3)",
     )
     parser.add_argument(
+        "--profile",
+        choices=DATASET_PROFILES,
+        default="baseline",
+        help="Synthetic distribution (default: baseline; catalogue has more identities)",
+    )
+    parser.add_argument(
         "--timeout",
         type=float,
         default=DEFAULT_TIMEOUT_S,
@@ -1059,7 +1205,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     work_dir = Path(tempfile.mkdtemp(prefix="dashboard-baseline-"))
     try:
-        results = run_benchmark(args.sizes, args.repeats, args.timeout, work_dir)
+        results = run_benchmark(
+            args.sizes, args.repeats, args.timeout, work_dir, args.profile
+        )
     finally:
         if args.keep_work:
             print(f"Synthetic datasets kept at {work_dir}", file=sys.stderr)
