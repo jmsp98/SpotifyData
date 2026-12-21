@@ -1,0 +1,308 @@
+"""Synthetic cases only; no history, catalogue or network access."""
+
+import pytest
+
+from prototypes.classification_evaluation import (
+    Context,
+    Record,
+    Reference,
+    SongReview,
+    calculate_coverage,
+    compare_paired,
+    evaluate_reviews,
+    sample_songs,
+)
+
+
+def test_coverage_counts_records_songs_and_contexts_separately() -> None:
+    labelled = Context("one", match="matched", genres=frozenset({"a", "b"}))
+    blank = Context("two", match="matched")
+    records = [
+        Record("Artist", "Song", 30_000, labelled, "uri1"),
+        Record("Artist", "Song", 29_999, blank, "uri1"),
+        Record("Artist", "Short", 1, None),
+        Record("Other", "Long", 3_600_000, labelled, "uri2"),
+        Record("Other", "Long", 3_600_001, labelled),
+        Record(None, "Missing", 1),
+        Record("Artist", None, 1),
+        Record("Artist", "Invalid", -1),
+        Record("Artist", "Unknown", None),
+        Record("Artist", "Boolean", True),
+        Record("Artist", "Podcast", 1, music=False),
+    ]
+    result = calculate_coverage(records, "genre")
+    assert result["raw_records"] == 11
+    assert result["eligible_records"] == 4
+    assert result["excluded_by_first_reason"] == {
+        "over_one_hour": 1,
+        "missing_artist": 1,
+        "missing_track": 1,
+        "invalid_duration": 3,
+        "non_music": 1,
+    }
+    assert result["songs"] == {"numerator": 2, "denominator": 3, "value": 2 / 3}
+    assert result["records"]["numerator"] == 2
+    assert result["plays"] == {"numerator": 2, "denominator": 2, "value": 1.0}
+    assert result["milliseconds"]["numerator"] == 3_630_000
+    assert result["milliseconds"]["denominator"] == 3_660_000
+    assert result["short_only_songs"] == 1
+    assert result["partly_classified_songs"] == 1
+    assert result["missing_album_records"] == 1
+    assert result["missing_uri_records"] == 1
+    assert result["distinct_available_uris"] == 2
+    assert result["context_states"] == {
+        "matched_with_labels": 2,
+        "matched_without_labels": 1,
+        "missing_album": 1,
+    }
+    assert calculate_coverage(records, "style")["songs"]["numerator"] == 0
+
+
+def test_states_and_abstention_are_distinct() -> None:
+    contexts = [
+        Context("ineligible", eligible=False),
+        Context("unavailable", available=False),
+        Context("none"),
+        Context("unresolved", match="unresolved", ambiguous=True),
+        Context("blank", match="matched", artist_estimate=True),
+        Context(
+            "retained",
+            available=False,
+            retained=True,
+            match="matched",
+            styles=frozenset({"x"}),
+            stale=True,
+        ),
+    ]
+    records = [Record("A", "T", 0, context) for context in contexts]
+    result = calculate_coverage(records, "style")
+    assert result["context_states"] == {
+        "not_eligible": 1,
+        "unavailable_or_incomplete": 1,
+        "no_candidate_in_searched_scope": 1,
+        "candidates_unresolved": 1,
+        "matched_without_labels": 1,
+        "matched_with_labels": 1,
+    }
+    assert result["context_flags_by_state"] == {
+        "candidates_unresolved:ambiguous": 1,
+        "matched_without_labels:artist_estimate": 1,
+        "matched_with_labels:stale": 1,
+        "matched_with_labels:retained_incomplete": 1,
+    }
+    assert result["plays"]["value"] is None
+    assert result["milliseconds"]["value"] is None
+    with pytest.raises(ValueError):
+        Context("not a match", match="unresolved", genres=frozenset({"x"}))
+
+
+def test_sampling_is_reproducible_preserves_multiplicity_and_zero_time() -> None:
+    records = [
+        Record("A", "First", 100),
+        Record("A", "First", 200),
+        Record("B", "Second", 100),
+        Record("C", "Zero", 0),
+    ]
+    result = sample_songs(records, 42, draws=100)
+    assert result == sample_songs(list(reversed(records)), 42, draws=100)
+    assert result["frame_size"] == 3
+    assert len(result["uniform_draws"]) == 3
+    assert len(set(result["uniform_draws"])) == 3
+    assert result["uniform_inclusion_probability"] == 1
+    assert len(result["weighted_draws"]) == 100
+    assert result["weighted_distinct_songs"] == 2
+    assert result["zero_time_songs"] == 1
+    assert result["weighted_draw_probabilities"][("A", "First")] == 0.75
+    assert ("C", "Zero") not in result["weighted_draws"]
+    assert sample_songs([], 42)["uniform_inclusion_probability"] is None
+    assert sample_songs([Record("C", "Zero", 0)], 42)["weighted_draws"] == []
+    subset = sample_songs(records, 42, draws=2)
+    assert len(set(subset["uniform_draws"])) == 2
+    assert subset["uniform_inclusion_probability"] == 2 / 3
+
+
+def test_review_union_and_context_uncertainty_do_not_manufacture_truth() -> None:
+    first = Context("first", match="matched", genres=frozenset({"a", "wrong"}))
+    second = Context("second", match="unresolved", ambiguous=True)
+    other = Context("other", match="matched", genres=frozenset({"z"}))
+    records = [
+        Record("A", "Song", 30_000, first),
+        Record("A", "Song", 5_000, second),
+        Record("B", "Song", 30_000, other),
+        Record("C", "Unreviewed", 100),
+    ]
+    reviews = {
+        ("A", "Song"): SongReview(
+            {
+                "first": Reference(
+                    "confirmed", frozenset({"a"}), frozenset(), True, True
+                ),
+                "second": Reference(
+                    "rejected", frozenset({"b"}), frozenset(), True, False
+                ),
+            },
+            True,
+        ),
+        ("B", "Song"): SongReview(
+            {"other": Reference("unresolved", None, None, True, None)}, False
+        ),
+    }
+    result = evaluate_reviews(records, reviews, "genre")
+    assert result["counts"]["resolved_reference_songs"] == 1
+    assert result["counts"]["unresolved_reference_songs"] == 1
+    assert result["counts"]["unreviewed_songs"] == 1
+    assert result["micro_precision"]["value"] == 0.5
+    assert result["micro_recall"]["value"] == 0.5
+    assert result["context_match_precision"]["denominator"] == 1
+    assert result["counts"]["identity_unresolved_asserted_context_matches"] == 1
+    assert result["candidate_recall_in_reviewed_scope"]["value"] == 0.5
+    assert result["counts"]["identity_unresolved_relevant_candidates"] == 1
+    missing_context = {
+        ("A", "Song"): SongReview(
+            {"first": reviews[("A", "Song")].contexts["first"]}, True
+        )
+    }
+    assert (
+        evaluate_reviews(records, missing_context, "genre")["counts"][
+            "unresolved_reference_songs"
+        ]
+        == 1
+    )
+
+
+def test_pairing_requires_identical_inputs_and_retains_regressions() -> None:
+    review = {
+        ("A", "T"): SongReview(
+            {"c": Reference("confirmed", frozenset({"x"}), frozenset())}, True
+        )
+    }
+    before_records = [
+        Record("A", "T", 30_000, Context("c", match="matched", genres=frozenset({"x"})))
+    ]
+    after_records = [
+        Record("A", "T", 30_000, Context("c", match="matched", genres=frozenset({"y"})))
+    ]
+    before = evaluate_reviews(before_records, review, "genre")
+    after = evaluate_reviews(after_records, review, "genre")
+    result = compare_paired(before, after)
+    assert result["paired_songs"] == 1
+    assert result["net_changes"] == {
+        "true_positive": -1,
+        "false_positive": 1,
+        "false_negative": 1,
+    }
+    assert result["songs_with_increased_false_positive_count"] == 1
+    assert result["songs_with_increased_false_negative_count"] == 1
+    different_frame = evaluate_reviews(
+        [Record("A", "T", 1, after_records[0].context)], review, "genre"
+    )
+    with pytest.raises(ValueError):
+        compare_paired(before, different_frame)
+
+
+def test_conflicting_contexts_and_unresolved_song_identity() -> None:
+    records = [
+        Record("A", "T", 5, Context("c1", match="matched", genres=frozenset({"x"}))),
+        Record("A", "T", 5, Context("c2", match="matched", genres=frozenset({"y"}))),
+    ]
+    assert calculate_coverage(records, "genre")["conflicting_label_songs"] == 1
+    review = SongReview(
+        {
+            name: Reference("confirmed", frozenset({label}), frozenset())
+            for name, label in [("c1", "x"), ("c2", "y")]
+        },
+        False,
+    )
+    result = evaluate_reviews(records, {("A", "T"): review}, "genre")
+    assert result["counts"]["unresolved_reference_songs"] == 1
+    assert result["micro_precision"]["value"] is None
+
+
+def test_unresolved_reviewer_match_abstains_even_with_reference_labels() -> None:
+    records = [
+        Record(
+            "A", "T", 30_000, Context("one", match="matched", genres=frozenset({"x"}))
+        ),
+        Record(
+            "A", "T", 30_000, Context("two", match="matched", genres=frozenset({"y"}))
+        ),
+    ]
+    references = {
+        "one": Reference("confirmed", frozenset({"x"}), frozenset()),
+        "two": Reference("unresolved", frozenset({"y"}), frozenset(), True, None),
+    }
+    unresolved = evaluate_reviews(
+        records, {("A", "T"): SongReview(references, True)}, "genre"
+    )
+    assert unresolved["counts"]["unresolved_reference_songs"] == 1
+    assert unresolved["per_song"] == {}
+    assert unresolved["micro_precision"]["denominator"] == 0
+    assert unresolved["micro_recall"]["denominator"] == 0
+    assert unresolved["counts"]["unresolved_asserted_context_matches"] == 1
+    assert unresolved["counts"]["candidate_search_unresolved"] == 1
+    assert unresolved["context_match_precision"]["denominator"] == 1
+
+    references["two"] = Reference("rejected", frozenset({"y"}), frozenset())
+    resolved = evaluate_reviews(
+        records, {("A", "T"): SongReview(references, True)}, "genre"
+    )
+    assert resolved["counts"]["resolved_reference_songs"] == 1
+    assert resolved["micro_recall"]["value"] == 1
+    assert resolved["context_match_precision"]["value"] == 0.5
+
+
+def test_unresolved_song_identity_excludes_context_metrics() -> None:
+    records = [
+        Record("A", "T", 30_000, Context("one", match="matched")),
+        Record("A", "T", 30_000, Context("two", match="matched")),
+    ]
+    reviews = {
+        ("A", "T"): SongReview(
+            {
+                "one": Reference("confirmed", frozenset(), frozenset(), True, True),
+                "two": Reference("rejected", frozenset(), frozenset(), True, False),
+            },
+            False,
+        )
+    }
+    result = evaluate_reviews(records, reviews, "genre")
+    assert result["counts"]["identity_unresolved_asserted_context_matches"] == 2
+    assert result["counts"]["identity_unresolved_relevant_candidates"] == 2
+    assert result["context_match_precision"]["denominator"] == 0
+    assert result["candidate_recall_in_reviewed_scope"]["denominator"] == 0
+    assert result["counts"]["unresolved_reference_songs"] == 1
+
+
+def test_missing_album_and_lookup_ineligible_are_distinct_context_states() -> None:
+    records = [
+        Record("A", "First", 1),
+        Record("A", "Second", 1),
+        Record("A", "Third", 1, Context("known", eligible=False)),
+    ]
+    result = calculate_coverage(records, "genre")
+    assert result["missing_album_records"] == 2
+    assert result["context_states"] == {"missing_album": 1, "not_eligible": 1}
+
+
+def test_paired_error_counts_describe_count_increases_not_changed_labels() -> None:
+    records = [
+        Record(
+            "A", "T", 30_000, Context("c", match="matched", genres=frozenset({"old"}))
+        )
+    ]
+    changed = [
+        Record(
+            "A", "T", 30_000, Context("c", match="matched", genres=frozenset({"new"}))
+        )
+    ]
+    reviews = {
+        ("A", "T"): SongReview(
+            {"c": Reference("confirmed", frozenset(), frozenset())}, True
+        )
+    }
+    result = compare_paired(
+        evaluate_reviews(records, reviews, "genre"),
+        evaluate_reviews(changed, reviews, "genre"),
+    )
+    assert result["net_changes"]["false_positive"] == 0
+    assert result["songs_with_increased_false_positive_count"] == 0
