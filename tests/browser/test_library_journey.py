@@ -415,6 +415,9 @@ def test_library_album_contract_with_preselected_period(page):
         page.keyboard.press("Enter")
         expect(heading).to_have_text(f'Shared "Album" ||| - {artist}')
         expect(heading).to_be_focused()
+        assert page.evaluate(
+            "document.activeElement === document.getElementById('album-profile-heading')"
+        )
         expect(profile).to_contain_text(track)
         expect(profile).not_to_contain_text(other)
         expect(profile).not_to_contain_text("Outside selected year")
@@ -513,16 +516,27 @@ def test_library_album_handoff_and_short_only_unavailable_profiles(page):
     ).click()
     expect(heading).to_have_text('Shared "Album" ||| - Artist One')
     expect(heading).to_be_focused()
+    assert page.evaluate(
+        "document.activeElement === document.getElementById('album-profile-heading')"
+    )
     expect(profile).to_contain_text("Track One")
     expect(profile).not_to_contain_text("Track Two")
     assert heading.bounding_box()["x"] >= 0
 
 
 @pytest.mark.usefixtures("short_album_history")
-@pytest.mark.parametrize("page", [{"width": 1440, "height": 900}], indirect=True)
-def test_album_handoff_does_not_steal_focus_after_user_moves(page):
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+@pytest.mark.parametrize("activation", ["keyboard", "pointer"])
+def test_album_handoff_does_not_steal_focus_after_user_moves(page, activation):
     from playwright.sync_api import expect
 
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
     nav = page.get_by_role("navigation", name="Main navigation")
     nav.get_by_role("button", name="Library", exact=True).click()
     page.get_by_role("radio", name="Albums").check()
@@ -541,11 +555,18 @@ def test_album_handoff_does_not_steal_focus_after_user_moves(page):
             else route.continue_()
         ),
     )
-    button.click()
+    if activation == "keyboard":
+        button.focus()
+        page.keyboard.press("Enter")
+    else:
+        button.click()
     nav.get_by_role("button", name="Library", exact=True).focus()
     heading = page.locator("#album-profile-heading")
     expect(heading).to_be_visible()
     expect(nav.get_by_role("button", name="Library", exact=True)).to_be_focused()
+    assert page.evaluate(
+        "document.activeElement === document.getElementById('nav-library')"
+    )
 
 
 @pytest.mark.usefixtures("short_album_history")
@@ -555,7 +576,8 @@ def test_album_handoff_does_not_steal_focus_after_user_moves(page):
     indirect=True,
     ids=["desktop", "mobile"],
 )
-def test_library_handoff_uses_period_at_delivery(page):
+@pytest.mark.parametrize("activation", ["keyboard", "pointer"])
+def test_library_handoff_uses_period_at_delivery(page, activation):
     from playwright.sync_api import expect
 
     if page.viewport_size["width"] == 390:
@@ -586,11 +608,19 @@ def test_library_handoff_uses_period_at_delivery(page):
         route.continue_()
 
     page.route("**/_dash-update-component**", change_period_before_delivery)
-    page.get_by_role(
+    button = page.get_by_role(
         "button", name='View album profile for Shared "Album" ||| by Artist Two'
-    ).click()
-    expect(page.locator("#album-profile-heading")).to_have_text(
-        'Shared "Album" ||| - Artist Two'
+    )
+    if activation == "keyboard":
+        button.focus()
+        page.keyboard.press("Enter")
+    else:
+        button.click()
+    heading = page.locator("#album-profile-heading")
+    expect(heading).to_have_text('Shared "Album" ||| - Artist Two')
+    expect(heading).to_be_focused()
+    assert page.evaluate(
+        "document.activeElement === document.getElementById('album-profile-heading')"
     )
     expect(page.locator("#album-profile")).to_contain_text(
         "No included records for this album in the selected period."

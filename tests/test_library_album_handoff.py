@@ -1,6 +1,7 @@
 """Synthetic Library-to-Album handoff requests."""
 
 import json
+from uuid import UUID
 
 from src.dashboard.app import DashboardApp
 from src.pipeline.runner import RunPipeline
@@ -111,6 +112,24 @@ def test_exact_album_handoff_validates_observed_identity(pipeline_data):
     text = json.dumps(body["tab-panel-albums"])
     assert json.dumps(json.dumps(["Shared", "Artist B"])) in text
     assert "album-profile-focus-request" in text
+    children = body["tab-panel-albums"]["children"]["props"]["children"]
+    focus = next(
+        child["props"]["data"]
+        for child in children
+        if child.get("props", {}).get("id") == "album-profile-focus-request"
+    )
+    assert focus["value"] == json.dumps(["Shared", "Artist B"])
+    assert UUID(focus["event"]).hex == focus["event"]
+    repeated = _handoff(dashboard, "Shared", "Artist B").get_json()["response"]
+    repeated_children = repeated["tab-panel-albums"]["children"]["props"]["children"]
+    repeated_focus = next(
+        child["props"]["data"]
+        for child in repeated_children
+        if child.get("props", {}).get("id") == "album-profile-focus-request"
+    )
+    assert repeated_focus["value"] == focus["value"]
+    assert UUID(repeated_focus["event"]).hex == repeated_focus["event"]
+    assert repeated_focus["event"] != focus["event"]
     # Artist A has no 2024 records, but the newer contract permits navigation
     # regardless of period and lets the profile show its selected-period state.
     assert _handoff(dashboard, "Shared", "Artist A").status_code == 200
