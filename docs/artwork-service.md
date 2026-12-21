@@ -1,60 +1,13 @@
 # Artwork service
 
-`src.artwork.ArtworkService` powers optional artist artwork in the dashboard.
-Double-click `predownload-artwork.command` to pre-download
+`src.artwork.ArtworkService` powers optional artwork for the dashboard's all-time
+top 10 artists only. Double-click `predownload-artwork.command` to pre-download
 artwork for those artists, or to turn permission off and delete the cache. It
 explains the data sent to TheAudioDB and asks for permission before reading
 history or making requests. The command
 reuses cached results, reports progress without printing artist names and uses the
 same pacing as the dashboard. It does not pre-download yearly or rolling rankings,
 albums or custom ranges.
-
-In Overview, expanding Optional artist artwork also offers a separate preview of
-the top 10 artists for a selected year or custom date range. The preview is local
-and lists exactly the names that may be sent. Existing all-time permission is
-required, but does not itself authorise these extra requests: the user must select
-"Send these artist names and load artwork" for each preview. Permission for a
-preview is held only in memory and is not remembered across dashboard restarts.
-Previews expire after at most five minutes, or sooner if a cached lookup expires;
-the dashboard drops its preview and future references even without browser polling,
-and cancels its own unresolved submission placeholders. Service lookup futures can
-be shared with other previews or the all-time gallery, so invalidating one preview
-does not cancel those futures, even when their work has not started.
-Refreshing an expired preview requires a new preview and confirmation. A request
-already authorised may continue in the service after the preview expires, subject
-to the existing queue, revocation and cache rules. An image already delivered to
-a browser can remain visible until its next update or the page closes.
-Previews are bound to a signed browser-session cookie; tabs and windows sharing that
-cookie share a session and can invalidate one another's previews. This is not
-authentication against local programs or
-untrusted clients on an explicitly exposed dashboard. A dashboard restart
-invalidates existing session cookies; reload the page to establish a new session.
-Changing period, closing
-the section or leaving Overview normally requires another preview and confirmation;
-turning artwork off invalidates previews even if permission is later re-enabled.
-Only one confirmation may submit each preview. Once the server observes a period
-change, closure, expiry or revocation, it stops submitting further names from that
-preview. A submission already past its check can still be queued afterwards, and
-callbacks can arrive out of order: a confirmation can reach the server before a
-change made in the browser. Check the period and names shown before confirming.
-Previously authorised queued work may continue after changing period, leaving
-Overview, closing the section or preview expiry. Turning artwork off invalidates
-queued and in-flight work, subject to the request race described below. An in-flight
-network request cannot be recalled.
-The preview uses the same UTC end-date selection and ranking as Overview and
-never downloads albums. The launcher remains limited to the all-time top 10.
-Each browser page retains a compact render signature, so unchanged polls do not
-resend the gallery; changing images or consent still produces an update. The
-all-time gallery continues to check the cache on each poll so expired or changed
-results can be noticed. The Overview callback reserves confirmation under its
-preview lock but does not hold that lock during cache checks or consent persistence.
-The service still serialises its consent, cache and pacing-marker filesystem
-operations with its own lock, so slow storage can delay consent checks, request
-submission and revocation. A callback can also finish rendering after invalidation;
-an image already delivered to the browser may remain until the next update.
-Requests already queued before revocation remain subject to the revocation and
-network race described below.
-
 Close the dashboard before running it: the cache cannot be shared concurrently.
 A nonblocking, advisory operating-system lock permits
 only one service instance per cache directory, across processes. A second instance

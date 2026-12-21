@@ -7,22 +7,16 @@ is called at init time so Dash can resolve callback IDs upfront (required when
 """
 
 import base64
-import hashlib
 import ipaddress
 import logging
-import secrets
-import time
-from collections import OrderedDict
-from concurrent.futures import Future
 from decimal import Decimal
-from threading import RLock, Timer
 from typing import Optional
 from uuid import uuid4
 
 import dash
 import dash_bootstrap_components as dbc
 from dash import ALL, html, dcc, Input, Output, State
-from flask import abort, request, session
+from flask import abort, request
 
 from src.dashboard.theme import (
     BLACK,
@@ -54,7 +48,6 @@ from src.dashboard.history_coverage import history_coverage
 from src.dashboard.import_warning import has_identical_files, import_warning
 from src.dashboard.period_cache import PeriodCache
 from src.artwork import ArtworkService
-from src.pipeline.period import select_period_records
 
 logger = logging.getLogger(__name__)
 
@@ -79,12 +72,6 @@ def _format_review_duration(milliseconds: float) -> str:
 
 # Only this machine can reach the dashboard unless a caller opts out explicitly.
 LOOPBACK_HOST = "127.0.0.1"
-_ARTWORK_PREVIEW_TTL = 300
-
-
-class _ArtworkPlaceholder(Future):
-    """Dashboard-owned placeholder, distinct from shared service futures."""
-
 
 # ── Navigation items ─────────────────────────────────────────────────────────
 NAV_ITEMS = [
@@ -142,12 +129,6 @@ class DashboardApp:
     ) -> None:
         self._data = data
         self._artwork = artwork_service
-        self._artwork_previews = OrderedDict()
-        self._artwork_preview_timers = {}
-        self._artwork_browser_revisions = OrderedDict()
-        self._artwork_preview_lock = RLock()
-        self._artwork_preview_generation = 0
-        self._artwork_revocations = 0
         # Flask's default test client uses portless localhost before run().
         self._authorities = {"localhost", "localhost:8050", f"{LOOPBACK_HOST}:8050"}
         self._app = dash.Dash(
@@ -163,10 +144,6 @@ class DashboardApp:
             suppress_callback_exceptions=True,
         )
         self._app.title = "Listening History Dashboard"
-        self._app.server.secret_key = secrets.token_bytes(32)
-        self._app.server.config.update(
-            SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict"
-        )
 
         @self._app.server.before_request
         def validate_authority():
@@ -181,8 +158,6 @@ class DashboardApp:
                 "none",
             }:
                 abort(403)
-            if request.method == "GET" and request.path == "/_dash-layout":
-                session.setdefault("artwork_browser", uuid4().hex)
 
         @self._app.server.after_request
         def prevent_embedding(response):
@@ -434,14 +409,10 @@ class DashboardApp:
                             "Permission is remembered; images and lookup results are stored "
                             "locally for a limited time. Turning artwork off deletes the cache. "
                             "A request already authorised may still start or finish after "
-                            "you turn it off; an in-flight request cannot be recalled.",
-                            id="artwork-consent-description",
+                            "you turn it off."
                         ),
                         html.Button(
-                            "Allow artist artwork",
-                            id="artwork-enable",
-                            n_clicks=0,
-                            **{"aria-describedby": "artwork-consent-description"},
+                            "Allow artist artwork", id="artwork-enable", n_clicks=0
                         ),
                         html.Button(
                             "Turn off and delete artwork",
@@ -449,54 +420,6 @@ class DashboardApp:
                             n_clicks=0,
                         ),
                         html.Div(id="artwork-gallery"),
-                        dcc.Store(
-                            id="artwork-gallery-signature", storage_type="memory"
-                        ),
-                        html.H4("Artwork for the selected Overview period"),
-                        html.P(
-                            "For a year or custom date range, open Overview and preview "
-                            "its top 10 artists. Only after you choose to load the displayed "
-                            "artists will their names be sent to TheAudioDB, which can "
-                            "also see your IP address. This permission applies only to "
-                            "that preview, not other periods. Requests run in the background; "
-                            "a request already authorised may still start or finish after "
-                            "you turn artwork off. Requests already queued can continue "
-                            "after changing periods, leaving Overview or closing this section. "
-                            "A change may reach the server after a confirmation; a request "
-                            "already being submitted may still start. "
-                            "Check the period and names shown below before confirming.",
-                            id="artwork-period-description",
-                        ),
-                        html.Button(
-                            "Preview selected period", id="artwork-preview", n_clicks=0
-                        ),
-                        dcc.Store(id="artwork-preview-token", storage_type="memory"),
-                        dcc.Store(id="artwork-period-signature", storage_type="memory"),
-                        html.P(
-                            id="artwork-period-status",
-                            role="status",
-                            style={
-                                "position": "absolute",
-                                "width": "1px",
-                                "height": "1px",
-                                "padding": "0",
-                                "margin": "-1px",
-                                "overflow": "hidden",
-                                "clip": "rect(0, 0, 0, 0)",
-                                "whiteSpace": "nowrap",
-                                "border": "0",
-                            },
-                        ),
-                        html.Div(id="artwork-period-gallery"),
-                        html.Button(
-                            "Send these artist names and load artwork",
-                            id="artwork-load-preview",
-                            n_clicks=0,
-                            disabled=True,
-                            **{
-                                "aria-describedby": "artwork-period-description artwork-period-gallery"
-                            },
-                        ),
                     ],
                     id="artwork-controls",
                     style={"display": "none"},
@@ -519,465 +442,16 @@ class DashboardApp:
             is_open = bool((clicks or 0) % 2)
             return {"display": "block" if is_open else "none"}, str(is_open).lower()
 
-        def remove_preview(key):
-            entry = self._artwork_previews.pop(key, None)
-            if entry is not None and entry[5] is not None:
-                for future in entry[5]:
-                    if isinstance(future, _ArtworkPlaceholder):
-                        future.cancel()
-            timer = self._artwork_preview_timers.pop(key, None)
-            if timer is not None:
-                timer.cancel()
-
-        def expire_preview(key):
-            with self._artwork_preview_lock:
-                entry = self._artwork_previews.get(key)
-                if entry is not None:
-                    if time.monotonic() >= entry[6]:
-                        remove_preview(key)
-                    else:
-                        schedule_expiry(key, entry[6])
-
-        def schedule_expiry(key, deadline):
-            old = self._artwork_preview_timers.pop(key, None)
-            if old is not None:
-                old.cancel()
-            timer = Timer(
-                max(0, deadline - time.monotonic()), expire_preview, args=(key,)
-            )
-            timer.daemon = True
-            self._artwork_preview_timers[key] = timer
-            timer.start()
-
-        def invalidate_browser_previews(browser):
-            """Invalidate previews and in-progress computations for this session."""
-            with self._artwork_preview_lock:
-                revision = uuid4().hex
-                self._artwork_browser_revisions[browser] = revision
-                self._artwork_browser_revisions.move_to_end(browser)
-                while len(self._artwork_browser_revisions) > 32:
-                    self._artwork_browser_revisions.popitem(last=False)
-                for key in list(self._artwork_previews):
-                    if key[0] == browser:
-                        remove_preview(key)
-                return revision
-
-        def clear_revoked_previews():
-            with self._artwork_preview_lock:
-                self._artwork_preview_generation += 1
-                for key in list(self._artwork_previews):
-                    remove_preview(key)
-
-        if self._artwork is not None and hasattr(
-            self._artwork, "add_revocation_listener"
-        ):
-            self._artwork.add_revocation_listener(clear_revoked_previews)
-
-        def period_artwork_result(
-            _preview,
-            _load,
-            _poll,
-            active,
-            toggle,
-            _disable,
-            period,
-            year,
-            start,
-            end,
-            token,
-            last_signature,
-        ):
-            if (
-                request.headers.get("Origin", "").lower()
-                != f"http://{request.headers.get('Host', '').lower()}"
-                or request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
-            ):
-                abort(403)
-            browser = session.get("artwork_browser")
-            if not isinstance(browser, str):
-                abort(403)
-            triggered = dash.ctx.triggered_id
-            if set(dash.ctx.triggered_prop_ids) == {"artwork-poll.n_intervals"} and (
-                active != "overview" or not (toggle or 0) % 2
-            ):
-                return dash.no_update, dash.no_update, dash.no_update, dash.no_update
-            if any(
-                prop.split(".", 1)[0]
-                in {
-                    "artwork-disable",
-                    "genres-period",
-                    "genres-year",
-                    "genres-dates",
-                }
-                for prop in dash.ctx.triggered_prop_ids
-            ):
-                invalidate_browser_previews(browser)
-                return (
-                    "Preview the selected period to choose artwork.",
-                    None,
-                    True,
-                    None,
-                )
-            if active != "overview" or not (toggle or 0) % 2:
-                invalidate_browser_previews(browser)
-                return (
-                    "Open Overview and expand this section to preview a period.",
-                    None,
-                    True,
-                    None,
-                )
-            service = self._artwork
-            if (
-                service is None
-                or service.consent_recovery_required
-                or not service.consent
-            ):
-                with self._artwork_preview_lock:
-                    if isinstance(token, str):
-                        remove_preview((browser, token))
-                return (
-                    "Artwork is off or needs recovery. Retry turning it off if necessary, then allow artist artwork above.",
-                    None,
-                    True,
-                    None,
-                )
-            if service.cache_failed:
-                return (
-                    "Artwork storage failed; restart after fixing storage.",
-                    None,
-                    True,
-                    None,
-                )
-
-            if triggered == "artwork-preview" and _preview:
-                browser_revision = invalidate_browser_previews(browser)
-                consent_generation = service.consent_generation
-                with self._artwork_preview_lock:
-                    generation = self._artwork_preview_generation
-                if period not in {"year", "custom"}:
-                    return (
-                        "Choose a year or custom dates in Overview first.",
-                        None,
-                        True,
-                        None,
-                    )
-                try:
-                    selected = select_period_records(
-                        self._data["expanded_valid_plays"],
-                        period,
-                        year=year,
-                        start_date=start,
-                        end_date=end,
-                    )
-                    names = [
-                        name
-                        for name in rank_top_artists(selected, n=10)["artistName"]
-                        if isinstance(name, str) and name.strip()
-                    ]
-                except (ValueError, KeyError, TypeError):
-                    return "Choose a valid date range.", None, True, None
-                if not names:
-                    return "No artists in this period.", None, True, None
-                label = (
-                    f"Year {year}" if period == "year" else f"{start} to {end} (UTC)"
-                )
-                token = uuid4().hex
-                consent_valid = (
-                    service.consent
-                    and not service.consent_recovery_required
-                    and consent_generation == service.consent_generation
-                )
-                with self._artwork_preview_lock:
-                    if (
-                        generation != self._artwork_preview_generation
-                        or browser_revision
-                        != self._artwork_browser_revisions.get(browser)
-                        or self._artwork_revocations
-                        or not consent_valid
-                    ):
-                        return (
-                            "Artwork permission changed. Preview again.",
-                            None,
-                            True,
-                            None,
-                        )
-                    self._artwork_previews[(browser, token)] = (
-                        (period, year, start, end),
-                        label,
-                        names,
-                        browser_revision,
-                        consent_generation,
-                        None,
-                        time.monotonic() + _ARTWORK_PREVIEW_TTL,
-                    )
-                    schedule_expiry(
-                        (browser, token), self._artwork_previews[(browser, token)][6]
-                    )
-                    while len(self._artwork_previews) > 32:
-                        remove_preview(next(iter(self._artwork_previews)))
-
-            with self._artwork_preview_lock:
-                entry = (
-                    self._artwork_previews.get((browser, token))
-                    if isinstance(token, str)
-                    else None
-                )
-                if entry is None:
-                    return (
-                        "Preview the selected period to choose artwork.",
-                        None,
-                        True,
-                        None,
-                    )
-                (
-                    selection,
-                    label,
-                    names,
-                    browser_revision,
-                    consent_generation,
-                    futures,
-                    deadline,
-                ) = entry
-                if (
-                    selection != (period, year, start, end)
-                    or browser_revision != self._artwork_browser_revisions.get(browser)
-                    or self._artwork_revocations
-                    or time.monotonic() >= deadline
-                ):
-                    remove_preview((browser, token))
-                    return (
-                        "Preview the selected period to choose artwork.",
-                        None,
-                        True,
-                        None,
-                    )
-                submit = (
-                    triggered == "artwork-load-preview" and _load and futures is None
-                )
-                if submit:
-                    futures = [_ArtworkPlaceholder() for _ in names]
-                    self._artwork_previews[(browser, token)] = (
-                        selection,
-                        label,
-                        names,
-                        browser_revision,
-                        consent_generation,
-                        futures,
-                        deadline,
-                    )
-            if submit:
-                for index, name in enumerate(names):
-                    consent_valid = (
-                        service.consent
-                        and not service.consent_recovery_required
-                        and consent_generation == service.consent_generation
-                    )
-                    with self._artwork_preview_lock:
-                        current = self._artwork_previews.get((browser, token))
-                        if (
-                            current is None
-                            or current[5] is not futures
-                            or self._artwork_revocations
-                            or not consent_valid
-                            or time.monotonic() >= current[6]
-                        ):
-                            if current is not None and current[5] is futures:
-                                remove_preview((browser, token))
-                            return (
-                                "Preview the selected period to choose artwork.",
-                                None,
-                                True,
-                                None,
-                            )
-                    try:
-                        submitted_at = time.monotonic()
-                        future = service.fetch_artist_for_generation(
-                            name, consent_generation
-                        )
-                    except Exception:
-                        future = Future()
-                        future.set_result(None)
-                    with self._artwork_preview_lock:
-                        current = self._artwork_previews.get((browser, token))
-                        if (
-                            current is None
-                            or current[5] is not futures
-                            or self._artwork_revocations
-                            or time.monotonic() >= current[6]
-                        ):
-                            if current is not None and current[5] is futures:
-                                remove_preview((browser, token))
-                            return (
-                                "Preview the selected period to choose artwork.",
-                                None,
-                                True,
-                                None,
-                            )
-                        futures[index].cancel()
-                        futures[index] = future
-                        remaining = getattr(future, "cache_ttl_remaining", None)
-                        if remaining is not None:
-                            deadline = min(deadline, submitted_at + max(0, remaining))
-                        self._artwork_previews[(browser, token)] = (
-                            selection,
-                            label,
-                            names,
-                            browser_revision,
-                            consent_generation,
-                            futures,
-                            deadline,
-                        )
-                        schedule_expiry((browser, token), deadline)
-                        if time.monotonic() >= deadline:
-                            remove_preview((browser, token))
-                            return (
-                                "Artwork preview expired. Preview and confirm again.",
-                                None,
-                                True,
-                                None,
-                            )
-
-            if (
-                not service.consent
-                or service.consent_recovery_required
-                or consent_generation != service.consent_generation
-            ):
-                with self._artwork_preview_lock:
-                    remove_preview((browser, token))
-                return (
-                    "Artwork permission changed. Preview again.",
-                    None,
-                    True,
-                    None,
-                )
-
-            completed = (
-                [future.done() for future in futures] if futures is not None else None
-            )
-            signature = [token, completed]
-            if (
-                set(dash.ctx.triggered_prop_ids) == {"artwork-poll.n_intervals"}
-                and signature == last_signature
-            ):
-                return dash.no_update, dash.no_update, dash.no_update, dash.no_update
-
-            cards = []
-            for index, name in enumerate(names):
-                image = None
-                if (
-                    futures is not None
-                    and completed[index]
-                    and not futures[index].cancelled()
-                ):
-                    try:
-                        image = futures[index].result()
-                    except Exception:
-                        pass
-                visual = html.Div(
-                    "Artwork placeholder",
-                    style={
-                        "backgroundColor": CARD_BG,
-                        "padding": "16px",
-                        "minHeight": "80px",
-                    },
-                )
-                if image is not None and image.content_type in {
-                    "image/jpeg",
-                    "image/png",
-                    "image/webp",
-                }:
-                    encoded = base64.b64encode(image.data).decode("ascii")
-                    visual = html.Img(
-                        src=f"data:{image.content_type};base64,{encoded}",
-                        alt=f"Artwork for {name}",
-                        style={
-                            "width": "100px",
-                            "height": "100px",
-                            "objectFit": "cover",
-                        },
-                    )
-                cards.append(
-                    html.Div([visual, html.Div(name)], style={"width": "130px"})
-                )
-            return (
-                [
-                    html.P(
-                        f"Overview top artists: {label}. "
-                        + (
-                            "Artwork may be loading or unavailable, including when offline."
-                            if futures is not None
-                            else "No names have been sent for this preview."
-                        )
-                    ),
-                    html.Div(
-                        cards,
-                        style={"display": "flex", "flexWrap": "wrap", "gap": "12px"},
-                    ),
-                    html.A(
-                        "Artwork from TheAudioDB",
-                        href="https://www.theaudiodb.com/",
-                        target="_blank",
-                        rel="noopener noreferrer",
-                    ),
-                ],
-                token,
-                futures is not None,
-                signature,
-            )
-
-        @self._app.callback(
-            Output("artwork-period-gallery", "children"),
-            Output("artwork-preview-token", "data"),
-            Output("artwork-load-preview", "disabled"),
-            Output("artwork-period-signature", "data"),
-            Output("artwork-period-status", "children"),
-            Input("artwork-preview", "n_clicks"),
-            Input("artwork-load-preview", "n_clicks"),
-            Input("artwork-poll", "n_intervals"),
-            Input("active-tab", "data"),
-            Input("artwork-toggle", "n_clicks"),
-            Input("artwork-disable", "n_clicks"),
-            Input("genres-period", "value"),
-            Input("genres-year", "value"),
-            Input("genres-dates", "start_date"),
-            Input("genres-dates", "end_date"),
-            State("artwork-preview-token", "data"),
-            State("artwork-period-signature", "data"),
-            State("artwork-period-status", "children"),
-        )
-        def period_artwork(*args):
-            gallery, token, disabled, signature = period_artwork_result(*args[:-1])
-            previous = args[-1]
-            if isinstance(gallery, str):
-                status = gallery
-            elif (
-                isinstance(gallery, list) and gallery and isinstance(gallery[0], html.P)
-            ):
-                status = gallery[0].children
-            else:
-                status = dash.no_update
-            if status == previous:
-                status = dash.no_update
-            return gallery, token, disabled, signature, status
-
         @self._app.callback(
             Output("artwork-status", "children"),
             Output("artwork-gallery", "children"),
-            Output("artwork-gallery-signature", "data"),
             Input("artwork-enable", "n_clicks"),
             Input("artwork-disable", "n_clicks"),
             Input("artwork-poll", "n_intervals"),
             Input("active-tab", "data"),
             Input("artwork-toggle", "n_clicks"),
-            State("artwork-gallery-signature", "data"),
-            State("artwork-status", "children"),
         )
-        def artwork_update(
-            _enable, _disable, _poll, active, toggle_clicks, last_signature, last_status
-        ):
-            def status_update(value):
-                return dash.no_update if value == last_status else value
-
+        def artwork_update(_enable, _disable, _poll, active, toggle_clicks):
             if (
                 request.headers.get("Origin", "").lower()
                 != f"http://{request.headers.get('Host', '').lower()}"
@@ -987,27 +461,15 @@ class DashboardApp:
             service = self._artwork
             if service is None:
                 return (
-                    status_update(
-                        "Artwork is unavailable. Permission may still be enabled from an "
-                        "earlier session. Close other artwork processes or fix storage, "
-                        "restart and retry turning it off."
-                    ),
+                    "Artwork is unavailable. Permission may still be enabled from an "
+                    "earlier session. Close other artwork processes or fix storage, "
+                    "restart and retry turning it off.",
                     [],
-                    None,
                 )
             try:
                 triggered = dash.ctx.triggered_id
-                if "artwork-disable.n_clicks" in dash.ctx.triggered_prop_ids:
-                    with self._artwork_preview_lock:
-                        self._artwork_revocations += 1
-                        self._artwork_preview_generation += 1
-                        for key in list(self._artwork_previews):
-                            remove_preview(key)
-                    try:
-                        service.set_consent(False)
-                    finally:
-                        with self._artwork_preview_lock:
-                            self._artwork_revocations -= 1
+                if triggered == "artwork-disable":
+                    service.set_consent(False)
                 elif (
                     triggered == "artwork-enable"
                     and not service.consent_recovery_required
@@ -1015,44 +477,28 @@ class DashboardApp:
                     service.set_consent(True)
                 if service.consent_recovery_required:
                     return (
-                        status_update(
-                            "Artwork is off. Recovery is required: fix any storage problem "
-                            "and retry Turn off and delete artwork before enabling it. "
-                            "Permission or cache deletion may not have been saved."
-                        ),
+                        "Artwork is off. Recovery is required: fix any storage problem "
+                        "and retry Turn off and delete artwork before enabling it. "
+                        "Permission or cache deletion may not have been saved.",
                         [],
-                        None,
                     )
                 if not service.consent:
-                    return (
-                        status_update(
-                            "Artwork is off. An already authorised request may still "
-                            "start or finish."
-                        ),
-                        [],
-                        None,
-                    )
+                    return "Artwork is off. No artist names are sent.", []
                 if service.cache_failed:
                     return (
-                        status_update(
-                            "Artwork storage failed. Fix the storage problem and restart "
-                            "the dashboard; artwork requests have stopped."
-                        ),
+                        "Artwork storage failed. Fix the storage problem and restart "
+                        "the dashboard; artwork requests have stopped.",
                         [],
-                        None,
                     )
                 if active != "artists" or not (toggle_clicks or 0) % 2:
                     return (
-                        status_update(
-                            "Artwork is on for the all-time top artists. Open Artists and expand this section to see it."
-                        ),
+                        "Artwork is on for the all-time top artists. Open Artists and expand this section to see it.",
                         [],
-                        None,
                     )
                 names = rank_top_artists(self._data["expanded_valid_plays"], n=10)[
                     "artistName"
                 ]
-                images = []
+                cards = []
                 for name in names:
                     future = service.fetch_artist(name)
                     image = None
@@ -1061,33 +507,6 @@ class DashboardApp:
                             image = future.result()
                         except Exception:
                             pass
-                    images.append(
-                        image
-                        if image is not None
-                        and image.content_type
-                        in {"image/jpeg", "image/png", "image/webp"}
-                        else None
-                    )
-                signature = [
-                    (
-                        [
-                            str(name),
-                            image.content_type,
-                            hashlib.sha256(image.data).hexdigest(),
-                        ]
-                        if image is not None
-                        else [str(name), None]
-                    )
-                    for name, image in zip(names, images)
-                ]
-                if (
-                    set(dash.ctx.triggered_prop_ids) == {"artwork-poll.n_intervals"}
-                    and signature == last_signature
-                ):
-                    return dash.no_update, dash.no_update, dash.no_update
-                status = status_update("Artwork is on. Turn it off above at any time.")
-                cards = []
-                for name, image in zip(names, images):
                     visual = html.Div(
                         "Artwork placeholder",
                         style={
@@ -1129,20 +548,13 @@ class DashboardApp:
                         rel="noopener noreferrer",
                     ),
                 ]
-                return (
-                    status,
-                    gallery,
-                    signature,
-                )
+                return "Artwork is on. Turn it off above at any time.", gallery
             except Exception:
                 logger.exception("Artwork operation failed")
                 return (
-                    status_update(
-                        "Artwork operation failed. Permission or cache deletion may not "
-                        "have been saved. Fix storage and retry turning artwork off."
-                    ),
+                    "Artwork operation failed. Permission or cache deletion may not "
+                    "have been saved. Fix storage and retry turning artwork off.",
                     [],
-                    None,
                 )
 
     def _register_callbacks(self) -> None:
