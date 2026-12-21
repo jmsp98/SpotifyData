@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Overview exploration | Synthetic prototype</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, sans-serif; background: #14181f; color: #fff; line-height: 1.5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding-bottom: 7rem; }
+    a { color: #7beaff; text-underline-offset: .2em; }
+    a:hover { color: #fff; }
+    :focus-visible { outline: 3px solid #f5a524; outline-offset: 3px; }
+    button, select { font: inherit; color: #fff; background: #1e242e; border: 1px solid #8594a6; border-radius: .4rem; padding: .6rem; }
+    button, select, summary { cursor: pointer; }
+    header { border-bottom: 1px solid #364253; background: #1a2029; }
+    .header-inner, main, footer { max-width: 1200px; margin: auto; padding: 1.25rem clamp(1rem, 3vw, 2rem); }
+    .header-inner { display: flex; justify-content: space-between; gap: 1rem; align-items: start; flex-wrap: wrap; }
+    .eyebrow { color: #f5c46e; font-size: .75rem; letter-spacing: .12em; font-weight: 700; text-transform: uppercase; margin: 0 0 .4rem; }
+    .header-inner p, .muted { color: #c1c9d2; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { font-size: clamp(2.1rem, 5vw, 3.8rem); line-height: 1.08; letter-spacing: -.04em; margin-bottom: .7rem; }
+    h2 { font-size: 1.35rem; letter-spacing: -.02em; }
+    h3 { font-size: 1rem; }
+    .skip { position: absolute; left: 1rem; top: -5rem; background: #14181f; padding: .7rem; z-index: 3; }
+    .skip:focus { top: 1rem; }
+    .scenario { display: grid; gap: .35rem; min-width: 220px; }
+    .intro { max-width: 760px; margin: 1.4rem 0 2rem; }
+    .notice { border-left: 3px solid #f5a524; padding: .8rem 1rem; background: #25272a; color: #f6e5c4; }
+    .layout { display: grid; gap: 1rem; }
+    .panel, .evidence, .inventory { min-width: 0; background: #1e242e; border: 1px solid #344050; border-radius: .55rem; padding: 1.25rem; }
+    .panel > :last-child, .evidence > :last-child { margin-bottom: 0; }
+    .label { color: #aebbc9; font-size: .8rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+    .statline { display: flex; flex-wrap: wrap; gap: 1.25rem 2rem; }
+    .stat { min-width: 8rem; }
+    .number { display: block; color: #fff; font-size: clamp(1.7rem, 4vw, 2.8rem); font-weight: 700; letter-spacing: -.04em; line-height: 1.2; }
+    .statement { font-size: clamp(1.15rem, 2.4vw, 1.65rem); line-height: 1.3; max-width: 32ch; }
+    .tag { display: inline-block; font-size: .75rem; color: #c9d5df; border: 1px solid #586778; border-radius: 2rem; padding: .15rem .55rem; margin-bottom: .75rem; }
+    .item + .item { border-top: 1px solid #3b4654; margin-top: 1rem; padding-top: 1rem; }
+    .item p { margin-bottom: .5rem; }
+    .evidence-list { display: grid; gap: .8rem; margin-top: 1rem; }
+    .evidence { background: #1a2029; scroll-margin-top: 1rem; }
+    .evidence h3 { color: #f5c46e; }
+    .evidence ul { padding-left: 1.25rem; }
+    .inventory { margin-top: 2rem; }
+    summary { font-weight: 700; }
+    .inventory p { margin-top: .8rem; }
+    .switcher { position: fixed; z-index: 2; bottom: .75rem; left: 50%; transform: translateX(-50%); width: min(94%, 600px); display: flex; justify-content: space-between; align-items: center; gap: .5rem; background: #eef4f7; color: #111820; border-radius: .65rem; padding: .55rem .75rem; box-shadow: 0 5px 25px #000b; font-size: .85rem; }
+    .switcher a { color: #102c3c; font-weight: 700; white-space: nowrap; padding: .35rem; }
+    .switcher span { text-align: center; }
+    .a .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .a .coverage, .a .insights { grid-column: 1 / -1; }
+    .b .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: start; }
+    .b .coverage { grid-row: span 3; position: sticky; top: 1rem; border-top: 4px solid #f5a524; }
+    .b .panel:not(.coverage) { background: transparent; border-width: 0 0 1px; border-radius: 0; }
+    .c .layout { display: flex; flex-direction: column; }
+    .c .coverage { order: 0; }
+    .c .insights { order: 1; border-left: 4px solid #22d3ee; }
+    .c .changes { order: 2; }
+    .c .preferences { order: 3; }
+    .c .panel:not(.coverage) { display: grid; grid-template-columns: minmax(10rem, 1fr) minmax(0, 2fr); column-gap: 2rem; }
+    .c .panel:not(.coverage) > h2 { grid-column: 1; grid-row: 1 / span 5; }
+    .c .panel:not(.coverage) > :not(h2) { grid-column: 2; }
+    @media (max-width: 700px) {
+      body { padding-bottom: 8rem; }
+      .a .layout, .b .layout { display: flex; flex-direction: column; }
+      .b .coverage { position: static; }
+      .c .panel:not(.coverage) { display: block; }
+      .switcher { font-size: .78rem; }
+    }
+    @media (max-width: 350px) { .switcher { flex-wrap: wrap; justify-content: center; } .switcher span { order: -1; width: 100%; } }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to overview</a>
+  <header>
+    <div class="header-inner">
+      <div><p class="eyebrow">Design exploration / Issue 79</p><strong>Listening history</strong><p>Standalone prototype. Fictional data only.</p></div>
+      <label class="scenario" for="scenario">Example history
+        <select id="scenario">
+          <option value="full">Multiple years</option>
+          <option value="sparse">Short history</option>
+          <option value="empty">No records</option>
+        </select>
+      </label>
+    </div>
+  </header>
+  <main id="main" tabindex="-1">
+    <noscript><p class="notice">JavaScript is required to display the prototype layouts and synthetic examples. Enable JavaScript and reload this page to explore them.</p></noscript>
+    <div class="intro"><p class="eyebrow">Overview / All imported history</p><h1>A place to begin.</h1><p class="muted">A proposed hierarchy for understanding your listening, with routes to the numbers behind each claim. Nothing here is connected to your history.</p></div>
+    <p class="notice">Simulated examples, not analysis or live dashboard links. Dates show the observed span only and cannot establish complete history.</p>
+    <div id="prototype"></div>
+    <details class="inventory">
+      <summary>Existing views and controls: what stays available?</summary>
+      <p>This prototype does not replace or implement these views. The proposal keeps access to Home, Overview, Your Music in Full, Artists, Songs, Day timeline, Sessions, Skips, Platform and shuffle, Rediscover, Observed returns, Albums, Library, Genres and Lookup. Their placement is undecided.</p>
+      <p>Preserve the shared period control (all imported history, last 12 months, year and custom dates) wherever it currently applies; Your Music in Full retains its year comparison, Day timeline its own date, and Rediscover and Observed returns their all-history scope. Also retain Overview's weekly chart, top-20 tables, artist/song/album details, milestones and daily/weekly behaviour, plus each view's existing controls. The control above switches fixtures only.</p>
+    </details>
+    <section aria-labelledby="evidence-heading"><h2 id="evidence-heading" style="margin-top: 2.5rem">Evidence in this prototype</h2><p class="muted">These local panels are mock destinations, not production deep links. Select a link above to inspect its corresponding fixture and return.</p><div id="evidence" class="evidence-list"></div></section>
+  </main>
+  <footer class="muted">Throwaway exploration. No external assets, network calls, persistence or personal data.</footer>
+  <nav class="switcher" aria-label="Prototype layout options"><a id="previous" href="?variant=c">&larr; Previous</a><span id="variant-label"></span><a id="next" href="?variant=b">Next &rarr;</a></nav>
+  <script>
+    // Three standalone layout options. The numbers and evidence are fixed examples, not calculations.
+    const params = new URLSearchParams(location.search);
+    const variants = ['a', 'b', 'c'];
+    const names = {a: 'A / At a glance', b: 'B / Reading desk', c: 'C / Insight-led'};
+    const variant = variants.includes(params.get('variant')) ? params.get('variant') : 'a';
+    const scenarios = ['full', 'sparse', 'empty'];
+    const scenario = scenarios.includes(params.get('scenario')) ? params.get('scenario') : 'full';
+    const fixtures = {
+      full: {
+        span: '1 January 2023 to 31 December 2024', plays: '120', time: '8 hours', artists: '3',
+        preferences: '<p class="statement">The Lantern Archive leads with 48 plays.</p><p>Of 120 qualifying plays in this example, 48 are credited to this fictional artist.</p><a href="#artist-evidence">See simulated artist evidence</a>',
+        changes: '<p class="statement">70 plays in 2024, compared with 50 in 2023.</p><p>Two calendar years in this example; observed dates do not prove either year is complete.</p><a href="#change-evidence">See simulated year comparison</a>',
+        insights: '<div class="item"><span class="tag">Repeat listening / example</span><p>Paper Harbour by The Lantern Archive has 15 qualifying plays.</p><a href="#repeat-evidence">See simulated song evidence</a></div><div class="item"><span class="tag">Milestone / example</span><p>100 cumulative plays reached on 1 October 2024.</p><a href="#milestone-evidence">See simulated milestone evidence</a></div><div class="item"><span class="tag">First observed / example</span><p>Silver Orchard first appears in imported history in 2024.</p><a href="#discovery-evidence">See simulated discovery evidence</a></div><div class="item"><span class="tag">Classification / example</span><p>80 plays classified; 40 unclassified.</p><a href="#genre-evidence">See simulated classification evidence</a></div>',
+        evidence: [
+          ['artist', 'Artist evidence', '<p>Illustrative artist ranking, all imported history: The Lantern Archive 48 plays; Silver Orchard 42; Night Signal 30. Total: 120 artist credits. This fixture has one artist per play.</p>'],
+          ['change', 'Year comparison evidence', '<p>2023: 50 qualifying plays. 2024: 70 qualifying plays. Both are fixed calendar-year examples; no inference about causes, eras or complete coverage.</p>'],
+          ['repeat', 'Repeat listening evidence', '<p>Paper Harbour / The Lantern Archive: 15 qualifying plays across the imported example. A qualifying play is at least 30 seconds; skips are excluded.</p>'],
+          ['milestone', 'Milestone evidence', '<p>The example cumulative play count reaches 100 on 1 October 2024, across all imported history. It is not a first-ever milestone. Cumulative totals may begin before a selected period.</p>'],
+          ['discovery', 'First observation evidence', '<p>Silver Orchard first appears on 15 February 2024 in the entire fictional imported history. This does not establish a first-ever listen. A future period selection would filter presentation, not redefine first observation.</p>'],
+          ['genre', 'Classification evidence', '<p>For 120 qualifying plays: 80 have a fictional classification and 40 are unclassified. Coverage is 80 of 120 plays. This is a fixed example, not a classification calculation; labels and ambiguity are not modelled.</p>']
+        ]
+      },
+      sparse: {
+        span: '4 July 2024 to 4 July 2024', plays: '3', time: '12 minutes', artists: '1',
+        preferences: '<p class="statement">The Lantern Archive appears in this short example.</p><p>3 qualifying plays by one artist. A short observed span is not your complete history.</p><a href="#artist-evidence">See simulated artist evidence</a>',
+        changes: '<p>Comparison unavailable: this example contains only one observed day, with no second period to compare.</p>',
+        insights: '<div class="item"><p>No repeat or milestone claim is offered for this short example. Thresholds are not decided.</p></div><div class="item"><p>Classification is unavailable in this example; 3 plays remain unclassified.</p><a href="#genre-evidence">See simulated classification evidence</a></div>',
+        evidence: [['artist', 'Artist evidence', '<p>The Lantern Archive: 3 qualifying plays on 4 July 2024. This is a synthetic example.</p>'], ['genre', 'Classification evidence', '<p>No classification is supplied in this fixture. All 3 plays are unclassified; do not treat missing classification as a musical preference.</p>']]
+      },
+      empty: {
+        span: 'No observed dates', plays: '0', time: '0 minutes', artists: '0',
+        preferences: '<p>No included records in this example. Preferences are unavailable, not zero.</p>',
+        changes: '<p>No included records to compare. Try the multiple-years example above.</p>',
+        insights: '<p>No evidence is available for insights or classification in this example.</p>',
+        evidence: []
+      }
+    };
+    const f = fixtures[scenario];
+    document.body.classList.add(variant);
+    document.getElementById('scenario').value = scenario;
+    document.getElementById('variant-label').textContent = names[variant] + ' | ' + document.getElementById('scenario').selectedOptions[0].textContent;
+    const index = variants.indexOf(variant);
+    const url = v => '?variant=' + v + '&scenario=' + scenario;
+    document.getElementById('previous').href = url(variants[(index + variants.length - 1) % variants.length]);
+    document.getElementById('next').href = url(variants[(index + 1) % variants.length]);
+    document.getElementById('scenario').addEventListener('change', event => { location.search = '?variant=' + variant + '&scenario=' + event.target.value; });
+    document.getElementById('prototype').innerHTML = `
+      <div class="layout">
+        <section class="panel coverage" aria-labelledby="coverage-heading"><p class="eyebrow">01 / Coverage</p><h2 id="coverage-heading">The history in view</h2><p>Observed record-end dates: <strong>${f.span}</strong>.</p><div class="statline"><div class="stat"><span class="number">${f.time}</span><span class="label">Listening time</span></div><div class="stat"><span class="number">${f.plays}</span><span class="label">Qualifying plays</span></div><div class="stat"><span class="number">${f.artists}</span><span class="label">Artists</span></div></div><p class="muted">Listening time includes skips; plays exclude records shorter than 30 seconds. All figures are fictional.</p></section>
+        <section class="panel preferences" aria-labelledby="preferences-heading"><p class="eyebrow">02 / Preferences</p><h2 id="preferences-heading">What you return to</h2>${f.preferences}</section>
+        <section class="panel changes" aria-labelledby="changes-heading"><p class="eyebrow">03 / Changes</p><h2 id="changes-heading">Across time</h2>${f.changes}</section>
+        <section class="panel insights" aria-labelledby="insights-heading"><p class="eyebrow">04 / Explainable insights</p><h2 id="insights-heading">A closer look</h2>${f.insights}</section>
+      </div>`;
+    if (variant === 'c') {
+      const layout = document.querySelector('.layout');
+      layout.append(layout.querySelector('.insights'), layout.querySelector('.changes'), layout.querySelector('.preferences'));
+    }
+    document.getElementById('evidence').innerHTML = f.evidence.length ? f.evidence.map(([id, title, content]) => `<article class="evidence" id="${id}-evidence" tabindex="-1"><h3>${title}</h3>${content}<a href="#${id === 'artist' ? 'preferences-heading' : id === 'change' ? 'changes-heading' : 'insights-heading'}">Return to overview section</a></article>`).join('') : '<p>No evidence panels for the empty example.</p>';
+  </script>
+</body>
+</html>
