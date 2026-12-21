@@ -39,6 +39,7 @@ from src.dashboard.tabs.lookup import LookupTab
 from src.dashboard.tabs.rediscover import RediscoverTab
 from src.dashboard.tabs.returns import ReturnsTab
 from src.dashboard.tabs.day import DayTab
+from src.dashboard.tabs.sessions import SessionsTab
 from src.dashboard.tabs.platform import PlatformTab
 from src.dashboard.components import rank_top_artists
 from src.dashboard.history_coverage import history_coverage
@@ -83,6 +84,7 @@ NAV_ITEMS = [
     {"id": "artists", "label": "Artists", "icon": "bi bi-person-fill", "short": "Ar"},
     {"id": "songs", "label": "Songs", "icon": "bi bi-music-note-beamed", "short": "S"},
     {"id": "day", "label": "Day timeline", "icon": "bi bi-calendar-day", "short": "D"},
+    {"id": "sessions", "label": "Sessions", "icon": "bi bi-clock", "short": "Se"},
     {
         "id": "platform",
         "label": "Platform and shuffle",
@@ -173,6 +175,7 @@ class DashboardApp:
             "rediscover": RediscoverTab(data, lookup),
             "returns": ReturnsTab(data, lookup),
             "day": DayTab(data),
+            "sessions": SessionsTab(data),
             "platform": PlatformTab(data),
         }
 
@@ -719,6 +722,7 @@ class DashboardApp:
                         "albums",
                         "genres",
                         "lookup",
+                        "sessions",
                         "platform",
                     )
                     else "none"
@@ -737,6 +741,7 @@ class DashboardApp:
                 "albums": "Albums",
                 "genres": "Genres",
                 "lookup": "Lookup",
+                "sessions": "Sessions",
                 "platform": "Platform and shuffle",
             }.get(active_tab, "")
 

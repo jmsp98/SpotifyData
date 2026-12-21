@@ -49,15 +49,14 @@ def test_platform_first_visit_uses_selected_period(page):
     period.click()
     page.get_by_text("Year", exact=True).click()
     expect(page.locator("#genres-year")).to_contain_text("2024")
-    page.evaluate(
-        """() => {
+    observer = """() => {
         window.platformSnapshots = [];
         new MutationObserver(() => {
             const result = document.querySelector('#platform-results');
             if (result) window.platformSnapshots.push(result.innerText);
         }).observe(document.querySelector('#tab-panel-platform'), {childList: true, subtree: true});
     }"""
-    )
+    page.evaluate(observer)
     with page.expect_response(
         lambda response: (
             response.url.split("?", 1)[0].endswith("/_dash-update-component")
