@@ -146,20 +146,23 @@ cache in the actual worker cwd, verifies that cold processing replaces it, then
 corrupts the resulting cache and verifies that warm processing rejects it before
 restoring it. A Python audit hook in the test is configured to record and reject
 `open`, `os.listdir` and `os.scandir` events whose lexical absolute path is under
-the repository `data/` or the synthetic caller's `data/`. Before benchmark code
-starts, the orchestrator and each worker check that a read of a **synthetic**
-caller file is blocked. Tests also simulate disabled and shadowed
-`sitecustomize`: the synthetic preflight fails before the simulated benchmark
-starts. The test never probes the real repository data path.
+the repository `data/` or the synthetic caller's `data/`. A **test-only wrapper**
+runs a preflight before starting benchmark code in the test orchestrator and
+each worker: it checks that a read of a synthetic caller file is blocked and
+compares the loaded blocked-root strings to the expected lexical repository
+`data/` root. A negative test removes that root and confirms the preflight
+fails; disabled and shadowed `sitecustomize` are also tested. These checks do
+not open or inspect the real repository data path.
 
 This is not a filesystem sandbox or proof of zero access: Python audit hooks do
 not report `stat`/`exists`, the lexical check does not resolve symlinks, and
 native or uninstrumented processes may bypass the hook. The synthetic preflight
-shows that the hook rejects that synthetic `open` at startup, not that every
-real-data access route is blocked. The test's paths and cwd isolate the normal
-relative input and cache paths by construction; the hook checks only the listed
-Python audit events, not every possible access. The benchmark itself uses its
-generated temporary tree and does not install this test-only hook.
+shows that the hook rejects that synthetic `open` and that the expected root is
+configured, not that every real-data access route is blocked. The test's paths
+and cwd isolate the normal relative input and cache paths by construction; the
+hook checks only the listed Python audit events, not every possible access. The
+normal benchmark uses its generated temporary tree but does not install the
+test-only hook or wrapper and does not perform this preflight.
 
 The following are non-identifying raw aggregate observations in execution order,
 rounded to 3 decimal places. They contain no personal records, paths, hostnames,

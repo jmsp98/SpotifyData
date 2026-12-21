@@ -127,7 +127,7 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
         encoding="utf-8",
     )
     (audit_dir / "guard_preflight.py").write_text(
-        "import os\n"
+        "import os, sys\n"
         "def check():\n"
         "    try:\n"
         "        with open(os.environ['BENCHMARK_SYNTHETIC_PROBE'], 'rb'):\n"
@@ -135,12 +135,19 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
         "    except PermissionError as error:\n"
         "        if str(error) != 'benchmark data access blocked': raise\n"
         "    else:\n"
-        "        raise RuntimeError('synthetic audit preflight failed')\n",
+        "        raise RuntimeError('synthetic audit preflight failed')\n"
+        "    roots = sys.modules['sitecustomize'].blocked\n"
+        "    expected = os.path.abspath(os.environ['BENCHMARK_EXPECTED_REPO_DATA'])\n"
+        "    if expected not in roots:\n"
+        "        raise RuntimeError('repository data root missing from audit configuration')\n",
         encoding="utf-8",
     )
     monkeypatch.setenv(
         "BENCHMARK_BLOCKED_PATHS",
         os.pathsep.join((str(fake_repo / "data"), str(benchmark.REPO_ROOT / "data"))),
+    )
+    monkeypatch.setenv(
+        "BENCHMARK_EXPECTED_REPO_DATA", str(benchmark.REPO_ROOT / "data")
     )
     audit_log = tmp_path / "blocked-access.log"
     monkeypatch.setenv("BENCHMARK_AUDIT_LOG", str(audit_log))
@@ -160,6 +167,19 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
         check=True,
     )
     assert probe.returncode == 0
+    assert audit_log.read_text(encoding="utf-8") == "blocked\n"
+    audit_log.unlink()
+    missing_root = subprocess.run(
+        [sys.executable, "-c", "from guard_preflight import check; check()"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "BENCHMARK_BLOCKED_PATHS": str(fake_repo / "data")},
+    )
+    assert missing_root.returncode != 0
+    assert (
+        "repository data root missing from audit configuration" in missing_root.stderr
+    )
     assert audit_log.read_text(encoding="utf-8") == "blocked\n"
     audit_log.unlink()
     shadow = tmp_path / "shadow"
