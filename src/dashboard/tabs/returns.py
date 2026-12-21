@@ -1,9 +1,10 @@
-"""Observed song returns between qualifying plays in imported history."""
+"""Observed song returns between included records in imported history."""
 
 from uuid import uuid4
 
 import pandas as pd
-from dash import Input, Output, State, dcc, html
+from dash import Input, Output, State, html
+import dash_bootstrap_components as dbc
 from dash.exceptions import PreventUpdate
 
 from src.dashboard.tabs.lookup import LookupTab
@@ -15,12 +16,12 @@ GAP_DAYS = 365
 
 
 def observed_returns(records: pd.DataFrame) -> pd.DataFrame:
-    """Find every gap of at least 365 exact days between dated song plays.
+    """Find gaps of at least 365 exact days between included dated records.
 
-    Plays at the same timestamp are counted together on the same side of a gap.
-    Undated plays and short or overlong records are excluded. Both counts cover
-    all dated qualifying plays for the exact song identity on their respective
-    sides of the gap, not just plays in a fixed observation window.
+    Each gap must have a qualifying play on each side, but its boundary records
+    may be short. Records at the same timestamp belong to the same side. Counts
+    include all dated qualifying plays on each side. Missing or invalid durations
+    and overlong records are not included; undated records cannot be placed.
 
     :param records: Included pipeline records with song identity and duration
     :return: Returns sorted by longest gap, then dates and exact identity
@@ -32,27 +33,34 @@ def observed_returns(records: pd.DataFrame) -> pd.DataFrame:
         frame["timestamp"], utc=True, errors="coerce", format="mixed"
     )
     duration = pd.to_numeric(frame["msPlayed"], errors="coerce")
-    frame = frame[duration.between(MIN_PLAY_MS, MAX_PLAY_MS)].dropna(
+    frame["qualifying"] = duration.between(MIN_PLAY_MS, MAX_PLAY_MS).astype(int)
+    frame = frame[duration.between(0, MAX_PLAY_MS)].dropna(
         subset=["artistName", "trackName", "timestamp"]
     )
     keys = ["artistName", "trackName"]
-    dated = frame.groupby(keys + ["timestamp"], as_index=False).size()
+    dated = frame.groupby(keys + ["timestamp"], as_index=False).agg(
+        return_plays=("qualifying", "sum")
+    )
     dated = dated.sort_values(keys + ["timestamp"], kind="mergesort")
     groups = dated.groupby(keys, sort=False)
     dated["before"] = groups["timestamp"].shift()
-    dated["before_plays"] = groups["size"].cumsum() - dated["size"]
-    dated["after_plays"] = groups["size"].transform("sum") - dated["before_plays"]
-    dated["gap"] = dated["timestamp"] - dated["before"]
-    result = dated.loc[dated["gap"] >= pd.Timedelta(days=GAP_DAYS)].rename(
-        columns={"timestamp": "after"}
+    dated["before_plays"] = groups["return_plays"].cumsum() - dated["return_plays"]
+    dated["after_plays"] = (
+        groups["return_plays"].transform("sum") - dated["before_plays"]
     )
+    dated["gap"] = dated["timestamp"] - dated["before"]
+    result = dated.loc[
+        (dated["gap"] >= pd.Timedelta(days=GAP_DAYS))
+        & (dated["before_plays"] > 0)
+        & (dated["after_plays"] > 0)
+    ].rename(columns={"timestamp": "after"})
     return result.sort_values(
         ["gap", "after", *keys], ascending=[False, True, True, True], kind="mergesort"
     ).reset_index(drop=True)
 
 
 class ReturnsTab:
-    """Display and inspect historical gaps between song plays.
+    """Display and inspect historical gaps between song records.
 
     :param data: Pipeline outputs with included records
     :param lookup: Lookup tab used to validate profile identities
@@ -72,7 +80,7 @@ class ReturnsTab:
                 "label": f"{row.trackName} by {row.artistName} | "
                 f"{_format_utc(row.before, False)} to {_format_utc(row.after, False)} | "
                 f"{row.gap.days:,} days | {_visible_identity(row.artistName, row.trackName)}",
-                "value": int(index),
+                "value": str(index),
             }
             for index, row in self._returns.iterrows()
         ]
@@ -80,35 +88,41 @@ class ReturnsTab:
             [
                 html.H2("Observed returns"),
                 html.P(
-                    "A return is a song's next dated qualifying play at least 365 exact "
-                    "days after its previous qualifying play. A qualifying play is an "
-                    "included record of at least 30 seconds; short records do not interrupt "
-                    "the gap. Songs use their exact artist and song names. Times are UTC. "
+                    "A return is a song's next included dated record at least 365 exact "
+                    "days after its previous included dated record. Short records interrupt "
+                    "the gap and can be the return. At least one dated qualifying play "
+                    "(30 seconds or more) is required on each side. Songs use their exact "
+                    "processed artist and song names. Times are UTC. "
                     "Imported history can be incomplete: a gap does not prove you did not "
-                    "listen, and undated records cannot be placed in time. Overlapping "
+                    "listen. Undated records cannot be placed in time; records with unknown "
+                    "duration and records longer than one hour are excluded. Overlapping "
                     "imports can duplicate play counts."
                 ),
                 html.P(
                     "Every matching gap is shown, longest first. Counts include all dated "
-                    "qualifying plays for that song up to the before play and from the "
-                    "return play onwards, respectively."
+                    "qualifying plays for that song up to the before record and from the "
+                    "return record onwards, respectively. The counts are not limited to "
+                    "a fixed window and may include plays separated by other gaps."
                 ),
                 html.Div(
-                    "No observed returns found. At least two dated qualifying "
-                    "plays of the same song, 365 days apart, are needed.",
+                    "No observed returns found. A gap of at least 365 days between "
+                    "included dated records, with a qualifying play on each side, is needed.",
                     style=(
                         {"color": TEXT_SECONDARY}
                         if not options
                         else {"display": "none"}
                     ),
                 ),
-                dcc.Dropdown(
+                html.Label("Choose an observed return", htmlFor="returns-selected"),
+                dbc.Select(
                     id="returns-selected",
-                    options=options,
+                    options=[{"label": "Select an observed return", "value": ""}]
+                    + options,
+                    value="",
                     disabled=not options,
-                    placeholder="Select an observed return",
-                    style={"backgroundColor": CARD_BG},
+                    style={"width": "100%", "maxWidth": "100%"},
                 ),
+                html.Div(id="returns-status", role="status", **{"aria-live": "polite"}),
                 html.Div(
                     self._detail(None),
                     id="returns-detail",
@@ -126,14 +140,22 @@ class ReturnsTab:
         )
 
     def _selected(self, position: object) -> pd.Series | None:
-        """Resolve only an integer selection produced by this tab.
+        """Resolve only a canonical selection produced by this tab.
 
         :param position: Untrusted browser selection
         :return: Matching return, or None
         """
-        if type(position) is not int or position not in self._returns.index:
+        if (
+            not isinstance(position, str)
+            or not position.isascii()
+            or not position.isdecimal()
+            or len(position) > len(str(len(self._returns)))
+        ):
             return None
-        return self._returns.loc[position]
+        index = int(position)
+        if str(index) != position or index not in self._returns.index:
+            return None
+        return self._returns.loc[index]
 
     def _detail(self, position: object) -> html.Div:
         """Describe the selected gap and whether its song profile is available.
@@ -147,19 +169,29 @@ class ReturnsTab:
         available = (
             self._lookup.song_option(row["artistName"], row["trackName"]) is not None
         )
+        before_count, after_count = int(row["before_plays"]), int(row["after_plays"])
         return html.Div(
             [
                 html.H4(row["trackName"]),
                 html.Div(f"by {row['artistName']}"),
                 html.Div(_visible_identity(row["artistName"], row["trackName"])),
-                html.P(f"Before play: {row['before']:%d %B %Y at %H:%M:%S UTC}"),
-                html.P(f"Return play: {row['after']:%d %B %Y at %H:%M:%S UTC}"),
+                html.P(f"Before record: {row['before']:%d %B %Y at %H:%M:%S UTC}"),
+                html.P(f"Return record: {row['after']:%d %B %Y at %H:%M:%S UTC}"),
                 html.P(
-                    f"Gap: {row['gap'].days:,} complete days between play timestamps"
+                    "The return timestamp includes a qualifying play."
+                    if row["return_plays"]
+                    else "The return record was short (under 30 seconds); later qualifying plays provide the after evidence."
                 ),
-                html.P(f"Up to before play: {row['before_plays']:,} qualifying plays"),
                 html.P(
-                    f"From return play onwards: {row['after_plays']:,} qualifying plays"
+                    f"Gap: {row['gap'].days:,} complete days between record timestamps"
+                ),
+                html.P(
+                    f"Up to before record: {before_count:,} qualifying "
+                    f"{'play' if before_count == 1 else 'plays'}"
+                ),
+                html.P(
+                    f"From return record onwards: {after_count:,} qualifying "
+                    f"{'play' if after_count == 1 else 'plays'}"
                 ),
                 html.Button(
                     "View song profile",
@@ -186,6 +218,15 @@ class ReturnsTab:
         )
         def show_detail(position):
             return self._detail(position)
+
+        @app.callback(
+            Output("returns-status", "children"), Input("returns-selected", "value")
+        )
+        def announce_selection(position):
+            row = self._selected(position)
+            if row is None:
+                return ""
+            return f"Return selected: {row['trackName']} by {row['artistName']}. Details below."
 
         @app.callback(
             Output("returns-lookup", "data"),

@@ -12,6 +12,65 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture
+def returns_history(monkeypatch):
+    """Add a short observed return followed by a qualifying play."""
+    from src.pipeline.runner import RunPipeline
+
+    run = RunPipeline.run
+
+    def run_with_returns(pipeline):
+        path = pipeline._data_dir / "Streaming_History_Audio_a.json"
+        records = json.loads(path.read_text(encoding="utf-8"))
+        template = records[0]
+        records.extend(
+            [
+                {**template, "ts": "2022-01-01T00:00:00Z", "ms_played": 1000},
+                {**template, "ts": "2022-01-02T00:00:00Z", "ms_played": 60000},
+            ]
+        )
+        path.write_text(json.dumps(records), encoding="utf-8")
+        return run(pipeline)
+
+    monkeypatch.setattr(RunPipeline, "run", run_with_returns)
+
+
+@pytest.mark.usefixtures("returns_history")
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_observed_return_selection_and_keyboard_profile(page):
+    from playwright.sync_api import expect
+
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "button", name="Observed returns", exact=True
+    ).click()
+    selector = page.get_by_role("combobox", name="Choose an observed return")
+    selector.focus()
+    expect(selector).to_be_focused()
+    box = selector.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= page.viewport_size["width"]
+    selector.select_option("0")
+    expect(selector).to_have_value("0")
+    detail = page.locator("#returns-detail")
+    expect(detail).to_contain_text("Synthetic Sunrise")
+    expect(detail).to_contain_text("return record was short")
+    expect(detail).to_contain_text("later qualifying plays")
+    expect(page.locator("#returns-status")).to_contain_text("Return selected")
+    expect(page.locator("#returns-status")).to_have_attribute("role", "status")
+    expect(detail).not_to_have_attribute("role", "status")
+    profile = detail.get_by_role("button", name="View song profile")
+    profile.focus()
+    expect(profile).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("#tab-panel-lookup")).to_contain_text("Synthetic Sunrise")
+
+
+@pytest.fixture
 def ranking_history(monkeypatch):
     """Extend only this journey's generated history with qualifying albums."""
     from src.pipeline.runner import RunPipeline
