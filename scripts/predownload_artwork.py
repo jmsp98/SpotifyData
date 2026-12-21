@@ -38,7 +38,9 @@ def main() -> int:
         "kept locally for a limited time.\n"
         "Permission is remembered for background artwork requests. You can turn "
         "permission off and delete cached artwork in the dashboard or here. "
-        "A request already authorised may still start or finish after turning it off.\n"
+        "While artwork is off, no new requests are scheduled. A request already "
+        "authorised may still start or finish; an in-flight request cannot be recalled. "
+        "Images already sent to your browser may remain visible until a later update.\n"
         "Close the dashboard before using this command; it shares the artwork cache."
     )
     try:

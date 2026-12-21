@@ -82,6 +82,9 @@ def test_decline_does_not_open_history_or_service(monkeypatch, capsys, answer):
     assert "TheAudioDB" in output
     assert "IP address" in output
     assert "remembered" in output
+    assert "no new requests are scheduled" in output
+    assert "in-flight request cannot be recalled" in output
+    assert "browser may remain visible until a later update" in output
     assert "all-time top 10" in output
     assert "yearly" not in output
     assert "last 12 months" not in output

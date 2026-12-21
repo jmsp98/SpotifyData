@@ -89,8 +89,10 @@ images for the all-time top 10 artists when that section is open. Artist names
 and your IP address are shared with [TheAudioDB](https://www.theaudiodb.com/).
 Permission is remembered; images and lookup results are stored locally for a
 limited time. Select **Turn off and delete artwork** to revoke permission and
-delete the artwork cache. A request already authorised may still start or finish
-afterwards. If a warning says revocation failed, fix the storage problem and
+delete the artwork cache. While artwork is off, no new requests are scheduled.
+A request already authorised may still start or finish; an in-flight request
+cannot be recalled. Images already sent to your browser may remain visible until
+a later update. If a warning says revocation failed, fix the storage problem and
 retry; it may not have been saved. If artwork is unavailable because another
 artwork process holds the cache, close it, restart and retry revocation.
 
