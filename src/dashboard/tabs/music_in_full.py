@@ -18,6 +18,7 @@ UI feedback round restructure:
 
 import json
 from datetime import date
+from functools import cached_property
 
 import numpy as np
 import pandas as pd
@@ -61,6 +62,7 @@ from src.pipeline.listening_analytics import (
 )
 from src.pipeline.hourly import allocate_hourly_utc, average_hourly_utc
 from src.pipeline.period import select_period_records
+from src.dashboard.year_comparison import YearComparison
 
 _TOP_N = 10
 _DISCOVERY_N = 20
@@ -127,6 +129,14 @@ class YourMusicInFullTab:
         self._data = data
         self._years = self._get_available_years()
 
+    @cached_property
+    def _year_comparison(self) -> YearComparison:
+        """Prepare comparison data when the panel is used.
+
+        :return: Independent year comparison panel
+        """
+        return YearComparison(self._data)
+
     def get_layout(self) -> html.Div:
         """Build the Your Music in Full tab shell with year selectors and content area.
 
@@ -190,6 +200,7 @@ class YourMusicInFullTab:
                     ],
                     className="mb-4",
                 ),
+                self._year_comparison.get_layout(),
                 html.Div(id="music-in-full-content"),
                 # Stores for button selection state
                 dcc.Store(id="music-in-full-selected-artist", data=None),
@@ -210,6 +221,7 @@ class YourMusicInFullTab:
         self._register_detail_callbacks(app)
         self._register_discovery_callback(app)
         self._register_discovery_detail_callback(app)
+        self._year_comparison.register_callbacks(app)
 
     # ── Callback registration ────────────────────────────────────────────
 
