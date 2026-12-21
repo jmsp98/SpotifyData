@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 from dash import html
 from dash.development.base_component import Component
@@ -1150,9 +1151,155 @@ def test_year_clock_no_comparison_and_missing_or_zero_only_year(
             "Observed contribution span: 01 January 2024 to 01 January 2024 UTC (1 day)"
             in json.dumps(response)
         )
-        assert ("2023: No included records for a clock." in json.dumps(response)) == (
-            compare == 2023
+        assert (
+            "2023: No dated included records for a clock." in json.dumps(response)
+        ) == (compare == 2023)
+
+
+def test_clock_pipeline_excludes_malformed_and_undated_records(
+    history_dir: Path,
+) -> None:
+    """Fresh preprocessing classifies undated durations as unknown, even zero."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    path.write_text(
+        json.dumps(
+            [
+                {**template, "ts": "2024-01-03T10:00:00Z", "ms_played": 60000},
+                {**template, "ts": "2024-01-05T10:00:00Z", "ms_played": 0},
+                {**template, "ts": "2024-01-05T10:00:00Z", "ms_played": None},
+                {**template, "ts": "2024-01-05T10:00:00Z", "ms_played": 3600001},
+                {**template, "ts": "invalid", "ms_played": 60000},
+                {**template, "ts": None, "ms_played": 0},
+                {key: value for key, value in template.items() if key != "ts"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    pipeline = RunPipeline()
+    pipeline.run()
+    data = pipeline.get_all_data()
+    assert len(data["records"]) == 2
+    assert data["records"]["timestamp"].notna().all()
+    assert len(data["overlong_records"]) == 1
+    assert len(data["unknown_duration_timestamps"]) == 4
+    assert data["unknown_duration_timestamps"]["timestamp"].isna().sum() == 3
+    response = _year_comparison_response(data, 2024, "avg")
+    clocks = [
+        c["props"]["figure"]["data"][0]
+        for c in _json_components(response)
+        if c["type"] == "Graph"
+        and c["props"]["figure"]["data"]
+        and c["props"]["figure"]["data"][0]["type"] == "barpolar"
+    ]
+    assert len(clocks) == 2
+    assert all(clock["r"][9] == pytest.approx(1 / 3) for clock in clocks)
+    assert "without a valid UTC end date" in json.dumps(response)
+
+
+def test_all_undated_pipeline_has_no_clockable_records(history_dir: Path) -> None:
+    """A wholly undated export has no year options or clockable records."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    path.write_text(
+        json.dumps(
+            [
+                {**template, "ts": None, "ms_played": 0},
+                {**template, "ts": "bad timestamp", "ms_played": 60000},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    pipeline = RunPipeline()
+    pipeline.run()
+    data = pipeline.get_all_data()
+    assert data["records"].empty
+    assert data["unknown_duration_timestamps"]["timestamp"].isna().sum() == 2
+    tab = YourMusicInFullTab(data)
+    year = next(
+        c
+        for c in _components(tab.get_layout())
+        if getattr(c, "id", None) == "music-in-full-year"
+    )
+    assert year.options == []
+    clock = tab._build_listening_clock(2024, "avg")
+    text = json.dumps(clock, cls=PlotlyJSONEncoder)
+    assert "No dated included records for a clock" in text
+
+
+@pytest.mark.parametrize("all_undated", [False, True])
+def test_clocks_exclude_and_disclose_undated_included_records(
+    all_undated: bool,
+) -> None:
+    """Defensively supplied undated rows never enter the strict allocator."""
+    rows = [
+        {"timestamp": None, "msPlayed": 60000, "year": None},
+        {"timestamp": "malformed", "msPlayed": 0, "year": None},
+    ]
+    if not all_undated:
+        rows.extend(
+            [
+                {"timestamp": "2024-01-01T10:00:00Z", "msPlayed": 60000, "year": 2024},
+                {"timestamp": "2024-01-03T10:00:00Z", "msPlayed": 0, "year": 2024},
+            ]
         )
+    data = {"records": pd.DataFrame(rows)}
+    component = YourMusicInFullTab(data)._build_listening_clock(2024, "avg")
+    text = json.dumps(component, cls=PlotlyJSONEncoder)
+    assert "2 included records without a valid UTC end date" in text
+    clocks = [c.figure for c in _components(component) if getattr(c, "figure", None)]
+    assert len(clocks) == (0 if all_undated else 2)
+    if not all_undated:
+        assert all(clock.data[0].r[9] == pytest.approx(1 / 3) for clock in clocks)
+        assert text.count("01 January 2024 to 03 January 2024 UTC (3 days)") == 2
+    else:
+        assert text.count("No dated included records for a clock") == 2
+
+
+def test_all_time_clock_callback_discloses_defensive_undated_exclusion(
+    pipeline_data: dict,
+) -> None:
+    """The real callback remains usable with an undated included record."""
+    data = pipeline_data.copy()
+    data["records"] = data["records"].copy()
+    undated = data["records"].iloc[[0]].copy()
+    undated["timestamp"] = pd.NaT
+    undated["year"] = None
+    data["records"] = pd.concat([data["records"], undated], ignore_index=True)
+    response = _year_comparison_response(data, 2024, "avg")
+    assert "1 included record without a valid UTC end date excluded" in json.dumps(
+        response
+    )
+    clocks = [
+        c["props"]["figure"]["data"][0]
+        for c in _json_components(response)
+        if c["type"] == "Graph"
+        and c["props"]["figure"]["data"]
+        and c["props"]["figure"]["data"][0]["type"] == "barpolar"
+    ]
+    assert len(clocks) == 2
+    baseline = _year_comparison_response(pipeline_data, 2024, "avg")
+    baseline_clocks = [
+        c["props"]["figure"]["data"][0]
+        for c in _json_components(baseline)
+        if c["type"] == "Graph"
+        and c["props"]["figure"]["data"]
+        and c["props"]["figure"]["data"][0]["type"] == "barpolar"
+    ]
+    assert [clock["r"] for clock in clocks] == [clock["r"] for clock in baseline_clocks]
+
+
+def test_clock_does_not_hide_invalid_dated_durations() -> None:
+    """The strict hourly allocator still rejects broken included durations."""
+    data = {
+        "records": pd.DataFrame(
+            [{"timestamp": "2024-01-01T12:00:00Z", "msPlayed": -1, "year": 2024}]
+        )
+    }
+    with pytest.raises(
+        ValueError, match="Hourly allocation requires valid included records"
+    ):
+        YourMusicInFullTab(data)._build_listening_clock(2024, "avg")
 
 
 def test_average_comparison_handles_skip_only_history(history_dir: Path) -> None:

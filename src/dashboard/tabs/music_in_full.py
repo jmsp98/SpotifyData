@@ -1173,6 +1173,11 @@ class YourMusicInFullTab:
         :return: Div with clocks and their calculation policy
         """
         records = self._data["records"]
+        timestamps = pd.to_datetime(
+            records["timestamp"], utc=True, format="mixed", errors="coerce"
+        )
+        undated_count = int(timestamps.isna().sum())
+        records = records.loc[timestamps.notna()]
 
         def clock_data(target: int | str) -> tuple[pd.Series, str] | None:
             selected = (
@@ -1233,7 +1238,7 @@ class YourMusicInFullTab:
         ) -> html.Div:
             if item is None:
                 return html.Div(
-                    f"{label}: No included records for a clock.",
+                    f"{label}: No dated included records for a clock.",
                     style={"color": TEXT_SECONDARY, "padding": "20px"},
                 )
             averages, span = item
@@ -1281,10 +1286,20 @@ class YourMusicInFullTab:
                     "between. Years include records ending on either UTC boundary date; "
                     "each selected record's whole listening interval counts, even before "
                     "the year begins. Records ending outside the year are excluded. "
-                    "Skips and zero-duration records are included; unknown and overlong "
-                    "durations are excluded. Imported history may be incomplete; UTC is "
+                    "Skips and zero-duration records are included; records without a valid "
+                    "UTC end date, unknown durations and overlong durations are excluded. "
+                    "Imported history may be incomplete; UTC is "
                     "not necessarily your local time.",
                     style={"color": TEXT_SECONDARY, "fontSize": "12px"},
+                ),
+                (
+                    html.P(
+                        f"{undated_count} included record{'s' if undated_count != 1 else ''} "
+                        "without a valid UTC end date excluded from the clocks.",
+                        style={"color": TEXT_SECONDARY, "fontSize": "12px"},
+                    )
+                    if undated_count
+                    else None
                 ),
                 dbc.Row(
                     [
@@ -1535,7 +1550,7 @@ class YourMusicInFullTab:
         daily = self._data["listeningpattern_daily"]
 
         if compare == "avg":
-            years = sorted(records["year"].unique())
+            years = sorted(records["year"].dropna().unique())
             n_years = max(len(years), 1)
             comp_hours = records["msPlayed"].sum() / 3600000 / n_years
             comp_plays = len(all_plays) / n_years
@@ -1654,7 +1669,7 @@ class YourMusicInFullTab:
         all_plays = self._data.get("records")
         if all_plays is None or "year" not in all_plays.columns:
             return []
-        return sorted(int(y) for y in all_plays["year"].unique())
+        return sorted(int(y) for y in all_plays["year"].dropna().unique())
 
     def _get_year_daily(self, daily: pd.DataFrame, year: int) -> pd.DataFrame:
         """Filter daily listening data to a specific year.
