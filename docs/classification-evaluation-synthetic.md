@@ -6,6 +6,18 @@ is intended exclusively for fabricated data. It is not integrated into the app,
 does not scan history or a catalogue, and produces no measured real accuracy or
 coverage. It cannot verify that callers have supplied synthetic data.
 
+Run the self-contained fabricated demonstration from the repository root with
+`python -m prototypes.classification_report`. It reads no input files and prints
+JSON: genre and style coverage, operational states and flags, sample sizes and
+descriptive independent-review metrics. The paired self-comparison demonstrates
+the comparison interface, not an improvement. Its aggregate-only output is not a
+privacy guarantee for other inputs; the prototype itself returns identifiable
+frames and review details. Do not pass real history to it under this protocol.
+The uniform sample contains all four fabricated songs, but one song has a record
+with a missing album context and therefore abstains from label metrics. The
+exact-label-set accuracy denominator is three resolved songs; its interval and
+the paired comparison interval are withheld because not all sampled songs resolved.
+
 `Record` represents one unexpanded listen, not an expanded credit row. Eligibility
 exclusions use the first applicable reason: non-music, missing artist, missing
 track, invalid/unknown duration, then over one hour. Duration must be an integer
@@ -15,10 +27,12 @@ provisional song key. This key can merge recordings or namesakes and split alias
 URIs are counted separately, not treated as verified recording identities.
 
 `Context` represents an album-artist lookup; its name must be consistent across
-records for the same artist and album. Missing album contexts count once per artist
-under `missing_album` in the operational state table, but per record in
-missing-album counts; `not_eligible` counts known albums ineligible for lookup.
-The table is mutually exclusive for each label type. Retained results retain their match
+records for the same artist and album. `context_states` counts distinct
+album-artist contexts, not songs or records: repeated records sharing an artist
+and album contribute once. Missing album contexts count once per artist under
+`missing_album` in this table, but per record in missing-album counts;
+`not_eligible` counts known albums ineligible for lookup. The table is mutually
+exclusive for each label type. Retained results retain their match
 state while incomplete or stale results are separately flagged. A no-candidate
 state means no candidate found in the searched source and scope, not source
 absence. Ambiguity and artist estimates are flags, not proof of identity.
@@ -61,14 +75,31 @@ counts reflect increases in each song's total count, not newly introduced labels
 when other errors disappear. Returned frame and review details are intended
 only for synthetic use and are not privacy-filtered.
 
+`evaluate_uniform_sample` evaluates the uniform song sample from `sample_songs`
+against independent reviews. It reports exact agreement between the predicted and
+reference song-union label sets, including two empty sets as agreement. This is
+not recording-match precision or a replacement for label precision and recall.
+The descriptive metrics retain unresolved and unreviewed counts. A conservative
+two-sided 95% Hoeffding-Serfling bound uses the known finite population and simple
+random sampling without replacement; a complete census has a zero-width interval.
+The interval is withheld if any sampled song is unreviewed or has unresolved
+identity, missing context, unresolved match or missing reference labels. A point
+estimate on the resolved subset is descriptive and is not a population estimate.
+`compare_uniform_samples` verifies the same full eligible frame, seed, draw count,
+selected songs, reviews and label type before calculating the paired exact-agreement
+change. Its interval uses the same bound on per-song differences in [-1, 1], and
+is withheld unless all sampled songs resolve. These bounds may be very wide; they
+do not account for reviewer error, biased references, or provisional song-key errors.
+
 This foundation does not implement full issue acceptance: independent real review,
 hard-negative selection, recording-level identity decisions, artist-estimate-only
 accuracy, per-song ratios, weighted or clustered estimates, distribution distortion,
-confidence intervals, uncertainty bounds, safe disclosure, or real-history ingestion
+intervals for micro-ratios or weighted draws, unresolved-reference sensitivity bounds,
+safe disclosure, or real-history ingestion
 remain future work. A separately authorised, privacy-reviewed plan is necessary
 before using real history; the research plan also requires frozen inputs and a
-review protocol. The authoritative issue was not available locally when this slice
-was implemented.
+review protocol. Integration needs an adapter that provides unexpanded eligible
+records and evidence-preserving album-artist lookup states; no shared production
+identity type or production matching behaviour has been changed here.
 
-To run only the synthetic unit tests later: `uv run pytest tests/test_classification_evaluation_synthetic.py`.
-They were not run as part of this change.
+To run only the synthetic unit tests: `uv run pytest -q tests/test_classification_evaluation_synthetic.py`.
