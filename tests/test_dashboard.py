@@ -58,7 +58,7 @@ def test_songs_layout_displays_rankings_and_year_controls(pipeline_data: dict) -
 def test_album_layout_explains_when_no_albums_qualify(pipeline_data: dict) -> None:
     """Albums with fewer than five distinct tracks show the empty state."""
     layout = AlbumsTab(pipeline_data).get_layout()
-    assert "No album data available." in [
+    assert "No albums qualify for the rankings." in [
         c.children
         for c in _components(layout)
         if isinstance(getattr(c, "children", None), str)

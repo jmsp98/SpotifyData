@@ -60,16 +60,19 @@ class AlbumsTab:
         :param period: Selection type, used to label the overall ranking
         :return: Album tables or an empty-state message
         """
+        explanation = html.P(
+            "Rankings require at least five different track names with a play of "
+            "30 seconds or more in the displayed period. Yearly rankings use only "
+            "plays in that year. The Tracks column counts observed names, not a "
+            "complete tracklist.",
+            style={"color": TEXT_SECONDARY},
+        )
         if (
             self._albums_df.empty
             or not (self._albums_df["unique_tracks"] >= _MIN_ALBUM_TRACKS).any()
         ):
             return html.Div(
-                (
-                    "No album data available."
-                    if period == "all"
-                    else "No qualifying albums in this period."
-                ),
+                [html.Div("No albums qualify for the rankings."), explanation],
                 style={"color": TEXT_SECONDARY},
             )
 
@@ -86,6 +89,7 @@ class AlbumsTab:
                 "Albums",
                 style={"color": WHITE, "marginBottom": "20px", "fontWeight": "700"},
             ),
+            explanation,
             create_section_header(
                 "All-Time Top 10 Albums"
                 if period == "all"
