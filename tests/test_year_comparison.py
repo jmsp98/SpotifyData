@@ -9,9 +9,11 @@ from dash.development.base_component import Component
 
 from src.dashboard.tabs.music_in_full import YourMusicInFullTab
 from src.dashboard.year_comparison import YearComparison
+from src.pipeline.preprocessor import DataPreprocessor
+from src.pipeline.runner import RunPipeline
 
 
-def _record(date: str, artist: str, track: str, duration: int = 30000) -> dict:
+def _record(date: str, artist: str, track: str | None, duration: int = 30000) -> dict:
     return {
         "timestamp": date,
         "artistName": artist,
@@ -104,6 +106,43 @@ def test_first_observation_includes_skips(comparison: YearComparison) -> None:
     assert "First observation in imported history (UTC): 1 February 2023" in text
     assert "Not ranked in imported history" in text
     assert "includes skips" in text
+    assert "Unknown-duration records are excluded from first observations" in text
+    assert "song observations can include them" not in text
+
+
+def test_unknown_duration_does_not_establish_song_observation_or_span() -> None:
+    raw = pd.DataFrame(
+        [
+            {
+                "ts": timestamp,
+                "ms_played": duration,
+                "conn_country": "GB",
+                "master_metadata_album_artist_name": "A",
+                "master_metadata_track_name": "Song",
+                "master_metadata_album_album_name": "Album",
+            }
+            for timestamp, duration in [
+                ("2023-01-01T00:00:00Z", None),
+                ("2023-02-01T00:00:00Z", 1000),
+                ("2024-12-31T23:59:59Z", 30000),
+            ]
+        ]
+    )
+    preprocessor = DataPreprocessor().process(raw)
+    pipeline = RunPipeline()
+    pipeline._all_plays = preprocessor.all_plays
+    pipeline._valid_plays = preprocessor.valid_plays
+    pipeline._overlong_records = preprocessor.overlong_records
+    pipeline._enrichment_columns = []
+    pipeline.aggregate()
+
+    text = _text(
+        YearComparison(pipeline.get_all_data()).render(2024, "song", '["A", "Song"]')
+    )
+    assert "First observation in imported history (UTC): 1 February 2023" in text
+    assert "Previous: 2023 (partial observed span)" in text
+    assert "Selected: 2024 (within observed span)" in text
+    assert "dated included record with a known duration" in text
 
 
 def test_utc_boundary_and_partial_history(comparison: YearComparison) -> None:
@@ -151,6 +190,27 @@ def test_empty_year_inside_observed_span_has_no_movement() -> None:
     assert "Unavailable (no plays)" in text
     assert "zero denominator makes share unavailable" in text
     assert "Entered the selected year's observed ranking" not in text
+
+
+def test_song_denominator_includes_empty_but_not_missing_identity() -> None:
+    records = pd.DataFrame(
+        [
+            _record("2024-01-01T00:00:00Z", "A", "Song"),
+            _record("2024-01-01T00:00:00Z", "A", ""),
+            _record("2024-01-01T00:00:00Z", "A", None),
+        ]
+    )
+    panel = YearComparison(
+        dict(
+            records=records,
+            valid_plays=records,
+            expanded_records=records,
+            expanded_valid_plays=records,
+        )
+    )
+    text = _text(panel.render(2024, "song", json.dumps(["A", "Song"])))
+    assert "50.0%" in text
+    assert "non-missing identity" in text
 
 
 def test_movement_and_utc_offset_boundary() -> None:

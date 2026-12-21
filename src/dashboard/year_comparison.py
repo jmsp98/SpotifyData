@@ -342,19 +342,19 @@ class YearComparison:
                 ),
                 html.P(
                     f"First observation in imported history (UTC): {first_text}. This includes skips and is not necessarily a first-ever listen. "
-                    "Artist observations exclude unknown durations; song observations can include them. Undated records cannot establish a first observation."
+                    "Unknown-duration records are excluded from first observations. Undated records cannot establish a first observation."
                 ),
                 html.P(
                     f"Share is plays divided by {denominator} in that year; absolute plays measure volume, not share. "
                     "A play is an included record of at least 30 seconds. Artist credits include featured and remix credits, "
-                    "including repeated credits; song identity is artist and track. The denominator and ranking include dated plays with a usable identity. "
+                    "including repeated credits; song identity is artist and track. The denominator and ranking include dated plays with a non-missing identity, including empty names. "
                     "These full observed rankings are separate from the year view's top 10. "
                     "Competition ranks are one plus the number of identities with more plays: ties share a rank and leave gaps."
                 ),
                 html.P(
                     "Years use UTC record end dates, including both boundary dates. Calendar years can differ in length "
                     "(including leap years); partial spans make volumes and ranks less comparable. The observed span runs "
-                    "from the earliest to the latest dated included record, even if there are gaps. A year within that span "
+                    "from the earliest to the latest dated included record with a known duration, even if there are gaps. A year within that span "
                     "does not have verified coverage: matching the boundary dates does not prove complete coverage or rule out gaps. "
                     "Movement compares observed ranks, not verified complete years. "
                     "A zero denominator makes share unavailable; a missing rank has no numerical movement. Zeros reflect imported "
