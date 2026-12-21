@@ -14,9 +14,9 @@ temporary working directory; its `data/` is generated, not the repository's
 `data/`. The workers refuse network connections. Do not pass real history to
 benchmark helpers or use `--keep-work` for private data. The optional JSON
 contains synthetic names, generated output sizes and machine details; check any
-results before sharing. The measurements below are from the existing benchmark,
-before the worker invocation guard was added; that guard does not change the
-measured operations.
+results before sharing. The first measurements below are from the existing
+benchmark before the worker invocation guard was added; the guarded rerun and
+per-run aggregate measurements are recorded later in this report.
 
 Apple M4, 10 logical CPUs, 16 GiB RAM, macOS 15.5 arm64, Python 3.12.14;
 Dash 4.5.2, pandas 3.1.2, NumPy 2.5.5, Flask 3.1.3, Plotly 7.2.0,
@@ -38,8 +38,9 @@ distribution are not representative of every history.
 Cold means no **application pipeline cache**, not a cold OS filesystem cache;
 warm loads the cache made immediately beforehand. Neither run flushes OS caches.
 The measured startup is the **sum of selected server phases** after imports:
-source hash, enrichment inspection, cache check, pipeline and cache write or
-cache load, and app construction. It omits process creation, imports, a final
+source hash, enrichment inspection, cache check, pipeline run, output collection
+(`collect_outputs_s`) and cache write on cold runs, or cache load on warm runs,
+and app construction. It omits process creation, imports, a final
 source recheck, artwork setup, socket binding, browser launch and rendering. It
 is not time-to-ready. Imports were recorded separately: cold 10k samples were
 11.461, 0.254 and 0.458 s; warm 10k 0.352, 0.320 and 0.573 s. Cold 100k
@@ -116,12 +117,12 @@ that prebuilt panels are the bottleneck.
 
 Highest-impact next action: profile the cold pipeline and the first custom
 Lookup at 100k, then verify any focused change against this same synthetic
-baseline and end-to-end browser measurements. As provisional investigation
-goals, aim to reduce the 100k median cold pipeline below 3.0 s and first custom
-Lookup below 0.8 s without increasing peak RSS or changing results; these are
-comparative starting points, not user-facing SLOs or statistically established
-targets. Re-measure with more runs and representative synthetic cardinalities
-before setting targets.
+baseline and end-to-end browser measurements. With only three samples per set
+and uncontrolled machine activity, these observations are weak and tentative,
+not evidence for firm targets, confidence intervals, or tail latency. The
+guarded rerun below illustrates the variability. Collect more runs under
+controlled conditions and use representative synthetic cardinalities before
+setting any quantitative target.
 
 Browser-visible startup, tab changes, period cascades, ranking controls,
 rendering and browser memory are **unavailable pre-merge** in this report.
@@ -133,3 +134,83 @@ dump, classification refresh, background preparation or refresh resource
 usage; measure synthetic cold/warm launch overhead and refresh/interruption
 memory and time separately when that work is available. These omissions remain
 open acceptance coverage, not zero-cost results.
+
+## Guarded rerun and per-run aggregates
+
+Reran the same command after the worker invocation guard, on the same software
+and machine class described above. No application optimisation was made. The
+guard is an accidental-invocation check, not an operating-system sandbox. The
+regression test separately runs the orchestrator and workers with Python audit
+hooks blocking opens and directory scans under the repository `data/` and a
+synthetic repository `data/`; it checks both absent and existing synthetic cache
+canaries. The hooks do not prove that native code or uninstrumented processes
+cannot access files. The benchmark itself uses its generated temporary tree.
+
+The following are non-identifying raw aggregate observations in execution order,
+rounded to 3 decimal places. They contain no personal records, paths, hostnames,
+or machine identifiers. Each cold, warm and interaction entry is a separate
+process; each row's three values correspond to repeats 1, 2 and 3. No browser
+was started. The guarded rerun has notably higher 100k timings than the first
+run; unmeasured machine activity and other noise make causation unknown, so it
+is not evidence of a regression caused by the guard.
+
+| Measure | 10k runs 1 / 2 / 3 | 100k runs 1 / 2 / 3 |
+| --- | --- | --- |
+| Cold selected phases, s | 0.973 / 0.661 / 0.722 | 7.035 / 5.787 / 4.935 |
+| Warm selected phases, s | 0.238 / 0.173 / 0.206 | 0.982 / 0.787 / 1.016 |
+| Cold imports, s | 0.678 / 0.342 / 0.314 | 0.452 / 0.438 / 0.323 |
+| Warm imports, s | 0.386 / 0.323 / 0.355 | 0.428 / 0.357 / 0.552 |
+| Cold pipeline, s | 0.759 / 0.496 / 0.559 | 5.637 / 4.660 / 3.879 |
+| Cold collect outputs, s | 0.003 / 0.003 / 0.002 | 0.016 / 0.012 / 0.013 |
+| Cold build dashboard, s | 0.179 / 0.141 / 0.137 | 0.889 / 0.782 / 0.704 |
+| Cold cache write, s | 0.029 / 0.019 / 0.021 | 0.478 / 0.317 / 0.326 |
+| Warm build dashboard, s | 0.221 / 0.158 / 0.183 | 0.803 / 0.655 / 0.836 |
+| Warm cache load, s | 0.012 / 0.012 / 0.014 | 0.146 / 0.106 / 0.149 |
+| Cold peak RSS, MiB | 140.953 / 132.781 / 137.219 | 401.594 / 420.266 / 396.859 |
+| Warm peak RSS, MiB | 130.359 / 123.766 / 126.578 | 299.500 / 304.016 / 327.312 |
+| Interaction peak RSS, MiB | 162.359 / 161.141 / 163.641 | 431.359 / 423.375 / 385.359 |
+| Artists tab first, s | 0.121 / 0.095 / 0.089 | 0.184 / 0.184 / 0.317 |
+| Songs tab first, s | 0.077 / 0.054 / 0.078 | 0.176 / 0.128 / 0.121 |
+| Albums tab first, s | 0.134 / 0.072 / 0.128 | 0.310 / 0.258 / 0.356 |
+| Genres tab first, s | 0.076 / 0.073 / 0.055 | 0.707 / 0.595 / 0.896 |
+| Lookup all-time first, s | 0.103 / 0.066 / 0.089 | 0.082 / 0.082 / 0.104 |
+| Lookup all-time repeat, s | 0.042 / 0.035 / 0.044 | 0.045 / 0.041 / 0.051 |
+| Lookup custom first, s | 0.274 / 0.238 / 0.258 | 1.603 / 1.210 / 1.445 |
+| Lookup custom repeat, s | 0.034 / 0.036 / 0.036 | 0.063 / 0.038 / 0.042 |
+| Genres custom first, s | 0.018 / 0.018 / 0.018 | 0.283 / 0.210 / 0.277 |
+| Genres custom repeat, s | 0.018 / 0.017 / 0.016 | 0.210 / 0.161 / 0.265 |
+| Styles by plays first, s | 0.051 / 0.046 / 0.049 | 0.881 / 0.574 / 0.681 |
+| Styles by plays repeat, s | 0.056 / 0.048 / 0.048 | 0.882 / 0.625 / 0.781 |
+| Genres by time first, s | 0.081 / 0.077 / 0.079 | 0.912 / 0.582 / 0.681 |
+| Genres by time repeat, s | 0.051 / 0.047 / 0.053 | 0.786 / 0.592 / 0.750 |
+
+### Final guard rerun
+
+After adding the audit-log check, the same command was run once more. The
+following selected per-run aggregates are in execution order; startup and
+interactions use the same definitions and units as above. All callback errors
+were empty. No browser was started.
+
+| Measure | 10k runs 1 / 2 / 3 | 100k runs 1 / 2 / 3 |
+| --- | --- | --- |
+| Cold selected phases, s | 0.604 / 0.790 / 0.684 | 4.851 / 5.121 / 4.790 |
+| Warm selected phases, s | 0.141 / 0.211 / 0.257 | 0.730 / 0.788 / 0.718 |
+| Cold imports, s | 0.261 / 0.384 / 0.413 | 0.341 / 0.279 / 0.354 |
+| Warm imports, s | 0.288 / 0.361 / 0.413 | 0.263 / 0.396 / 0.273 |
+| Cold pipeline, s | 0.443 / 0.637 / 0.479 | 3.880 / 4.119 / 3.796 |
+| Cold collect outputs, s | 0.002 / 0.002 / 0.003 | 0.014 / 0.021 / 0.014 |
+| Cold peak RSS, MiB | 134.266 / 136.594 / 139.219 | 399.922 / 395.000 / 385.609 |
+| Warm peak RSS, MiB | 125.750 / 127.359 / 128.688 | 308.703 / 292.016 / 295.062 |
+| Interaction peak RSS, MiB | 161.547 / 162.281 / 162.422 | 408.031 / 397.094 / 418.781 |
+| Lookup all-time first, s | 0.078 / 0.112 / 0.074 | 0.065 / 0.094 / 0.057 |
+| Lookup custom first, s | 0.353 / 0.258 / 0.268 | 1.022 / 1.046 / 1.033 |
+| Lookup custom repeat, s | 0.050 / 0.033 / 0.029 | 0.029 / 0.046 / 0.040 |
+| Genres custom first, s | 0.022 / 0.017 / 0.016 | 0.184 / 0.242 / 0.198 |
+| Styles by plays first, s | 0.074 / 0.053 / 0.047 | 0.573 / 0.573 / 0.536 |
+| Styles by plays repeat, s | 0.052 / 0.074 / 0.044 | 0.615 / 0.620 / 0.719 |
+| Genres by time first, s | 0.101 / 0.091 / 0.072 | 0.618 / 0.508 / 0.680 |
+| Genres by time repeat, s | 0.066 / 0.059 / 0.047 | 0.559 / 0.538 / 0.587 |
+
+The repeated measurements, including the first table, are tentative exploratory
+evidence; they do not resolve browser-visible performance or catalogue refresh
+costs.

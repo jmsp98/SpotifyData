@@ -2,6 +2,9 @@
 
 import argparse
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -90,13 +93,79 @@ def test_existing_json_output_is_never_overwritten(tmp_path: Path) -> None:
     assert target.read_text(encoding="utf-8") == "{}"
 
 
+@pytest.mark.parametrize("cache_present", [False, True])
 def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache_present: bool
 ) -> None:
-    """Cold, warm and interaction workers run on a synthetic temporary export."""
-    results = benchmark.run_benchmark(
-        sizes=(300,), repeats=1, timeout=300, work_dir=tmp_path
+    """Workers cannot open repository data or alter a synthetic repository cache."""
+    fake_repo = tmp_path / "repository"
+    fake_cache = fake_repo / benchmark.CACHE_DIR / benchmark.CACHE_FILE
+    fake_cache.parent.mkdir(parents=True)
+    if cache_present:
+        fake_cache.write_bytes(b"synthetic repository cache canary")
+    fake_raw = fake_repo / benchmark.RAW_DIR / "Streaming_History_Audio_canary.json"
+    fake_raw.parent.mkdir(parents=True)
+    fake_raw.write_text("not a synthetic benchmark export", encoding="utf-8")
+    monkeypatch.chdir(fake_repo)
+
+    # sitecustomize runs before worker imports, including in fresh subprocesses.
+    audit_dir = tmp_path / "audit"
+    audit_dir.mkdir()
+    (audit_dir / "sitecustomize.py").write_text(
+        "import os, sys\n"
+        "blocked = tuple(os.path.abspath(p) for p in os.environ['BENCHMARK_BLOCKED_PATHS'].split(os.pathsep))\n"
+        "def audit(event, args):\n"
+        "    if event not in ('open', 'os.listdir', 'os.scandir'): return\n"
+        "    path = args[0]\n"
+        "    if not isinstance(path, (str, bytes, os.PathLike)): return\n"
+        "    path = os.path.abspath(os.fsdecode(path))\n"
+        "    if any(os.path.commonpath((path, root)) == root for root in blocked):\n"
+        "        with open(os.environ['BENCHMARK_AUDIT_LOG'], 'a') as log: log.write('blocked\\n')\n"
+        "        raise PermissionError('benchmark data access blocked')\n"
+        "sys.addaudithook(audit)\n",
+        encoding="utf-8",
     )
+    monkeypatch.setenv(
+        "BENCHMARK_BLOCKED_PATHS",
+        os.pathsep.join((str(fake_repo / "data"), str(benchmark.REPO_ROOT / "data"))),
+    )
+    audit_log = tmp_path / "blocked-access.log"
+    monkeypatch.setenv("BENCHMARK_AUDIT_LOG", str(audit_log))
+    monkeypatch.setenv(
+        "PYTHONPATH",
+        os.pathsep.join(
+            (str(audit_dir), str(benchmark.REPO_ROOT), os.environ.get("PYTHONPATH", ""))
+        ),
+    )
+    probe = subprocess.run(
+        [sys.executable, "-c", "open('data/cache/pipeline_cache.pkl', 'rb')"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode != 0
+    assert "benchmark data access blocked" in probe.stderr
+    assert audit_log.read_text(encoding="utf-8") == "blocked\n"
+    audit_log.unlink()
+
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import json, sys; from pathlib import Path; "
+            "from scripts import benchmark_dashboard as b; "
+            "print(json.dumps(b.run_benchmark((300,), 1, 300, Path(sys.argv[1]))))",
+            str(work_dir),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=300,
+    )
+    results = json.loads(completed.stdout)
+    assert not audit_log.exists()
 
     entry = results["sizes"]["300"]
     assert entry["cold"][0]["cache_hit"] is False
@@ -111,6 +180,10 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
     # the existing 56-byte headroom for the visibility response.
     assert interactions["tab:overview:revisit"]["response_bytes"] <= 749
     assert "lookup:artist:custom:first" in interactions
+    assert fake_cache.exists() == cache_present
+    if cache_present:
+        assert fake_cache.read_bytes() == b"synthetic repository cache canary"
+    assert fake_raw.read_text(encoding="utf-8") == "not a synthetic benchmark export"
 
 
 def test_worker_rejects_direct_invocation_without_orchestrator(
