@@ -18,7 +18,7 @@ from src.dashboard.components import (
     format_number,
     rank_top_artists,
 )
-from src.pipeline.period import select_period
+from src.pipeline.period import select_period, select_period_records
 
 _TOP_N = 10
 
@@ -48,7 +48,12 @@ class ArtistsTab:
 
         :return: Div containing all artist tables
         """
-        return html.Div(self._build_results(), id="artists-results")
+        return html.Div(
+            [
+                html.Div(id="artist-discoveries"),
+                html.Div(self._build_results(), id="artists-results"),
+            ]
+        )
 
     def _build_results(self, period: str = "all") -> list:
         """Build ranking tables from this instance's selected data.
@@ -86,6 +91,77 @@ class ArtistsTab:
 
         :param app: Dash app instance
         """
+
+        @app.callback(
+            Output("artist-discoveries", "children"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
+        )
+        def update_discoveries(period, year, start_date, end_date):
+            records = self._data["expanded_records"][["artistName", "timestamp"]].copy()
+            records["timestamp"] = pd.to_datetime(
+                records["timestamp"], utc=True, format="mixed", errors="coerce"
+            )
+            names = records["artistName"]
+            records = records.loc[
+                names.map(lambda name: isinstance(name, str) and bool(name.strip()))
+                & records["timestamp"].notna()
+            ]
+            first = records.groupby("artistName", as_index=False)["timestamp"].min()
+            try:
+                selected = select_period_records(
+                    first, period, year=year, start_date=start_date, end_date=end_date
+                ).sort_values(["timestamp", "artistName"])
+            except ValueError:
+                return html.Div(
+                    "Choose a valid date range.", style={"color": TEXT_SECONDARY}
+                )
+            rows = [
+                [str(index), row.artistName, row.timestamp.strftime("%d %B %Y")]
+                for index, row in enumerate(selected.itertuples(index=False), 1)
+            ]
+            return html.Div(
+                [
+                    create_section_header(
+                        "Artist first appearances in imported history"
+                    ),
+                    html.P(
+                        "First dated appearance across all included imported history, shown "
+                        "when its UTC record end date falls in the selected period. "
+                        "Imported history may be incomplete, so earlier listening may be missing. "
+                        "Includes short and zero-duration records, not just plays; records "
+                        "with unknown duration, overlong records and undated records are excluded. "
+                        "Artists are matched by exact credited name, including extracted featured "
+                        "and remix credits; different names are not combined.",
+                        style={"color": TEXT_SECONDARY},
+                    ),
+                    (
+                        html.Div(
+                            create_ranked_table(
+                                headers=["#", "Artist", "First appearance (UTC)"],
+                                rows_data=rows,
+                                title="First appearances in selected period",
+                            ),
+                            style={
+                                "overflowX": "auto",
+                                "maxHeight": "480px",
+                                "overflowY": "auto",
+                            },
+                            role="region",
+                            tabIndex=0,
+                            **{"aria-label": "Artist first appearances"},
+                        )
+                        if rows
+                        else html.P(
+                            "No artist first appearances in this period.",
+                            style={"color": TEXT_SECONDARY},
+                        )
+                    ),
+                ],
+                style={"marginBottom": "24px"},
+            )
 
         @app.callback(
             Output("artists-results", "children"),

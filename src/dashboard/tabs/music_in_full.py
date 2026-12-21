@@ -1037,7 +1037,13 @@ class YourMusicInFullTab:
             self._build_listening_clock(year, compare),
             create_section_header("Monthly Listening"),
             self._build_monthly_bars(year_records, year, compare),
-            create_section_header(f"New Discoveries — {year}"),
+            create_section_header(f"Artists reaching the year-view threshold — {year}"),
+            html.P(
+                "This existing ranking uses play thresholds and all-time play counts; "
+                "it does not show first appearances in imported history. "
+                "See Artists for first appearances in the selected period.",
+                style={"color": TEXT_SECONDARY},
+            ),
             self._build_discoveries_section(expanded, year),
         ]
 
@@ -1498,7 +1504,7 @@ class YourMusicInFullTab:
 
         if not new_artists:
             return html.P(
-                "No new discoveries this year.",
+                "No artists reached the year-view threshold this year.",
                 style={"color": TEXT_SECONDARY},
             )
 
