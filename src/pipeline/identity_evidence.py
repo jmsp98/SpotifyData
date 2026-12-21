@@ -1,8 +1,8 @@
-"""Partial, isolated identity-candidate evidence; this module makes no links.
+"""Partial, isolated identity-candidate retrieval and evidence; makes no links.
 
 Inputs are supplied by the caller, including version and credit information. No
-catalogue is searched, no names are parsed into identities, and no evidence is
-used to transfer classifications or alter listening attribution.
+external catalogue is searched, no names are parsed into identities, and no
+evidence is used to transfer classifications or alter listening attribution.
 """
 
 from dataclasses import dataclass
@@ -135,6 +135,50 @@ class CandidateReport:
         return "candidates_unresolved" if self.candidates else "no_supplied_candidates"
 
 
+@dataclass(frozen=True)
+class RetrievalReport:
+    """Evidence for retrieved candidates from a finite caller-supplied pool.
+
+    Retrieval is an exact-key filter, not an exhaustive catalogue search or an
+    identity decision. ``supplied_count`` includes candidates not retrieved;
+    no result does not mean that no corresponding entity exists. Like the
+    foundation reports, this may contain private observations supplied by the
+    caller and must not be logged or published as a matter of course.
+    A query without non-blank text or an identifier yields ``no_query_keys``,
+    even for an empty pool; ``supplied_count`` still reports the pool size.
+    """
+
+    search_scope: str
+    candidates: tuple[CandidateEvidence, ...]
+    supplied_count: int
+    query: ArtistCandidate | RecordingCandidate
+
+    @property
+    def status(
+        self,
+    ) -> Literal[
+        "candidates_unresolved",
+        "no_retrieved_candidates",
+        "no_supplied_candidates",
+        "no_query_keys",
+    ]:
+        """Distinguish missing query keys from an empty or unmatched pool."""
+        values = (
+            self.query.names
+            if isinstance(self.query, ArtistCandidate)
+            else self.query.titles
+        )
+        if not self.query.identifiers and not any(value.strip() for value in values):
+            return "no_query_keys"
+        if self.candidates:
+            return "candidates_unresolved"
+        return (
+            "no_retrieved_candidates"
+            if self.supplied_count
+            else "no_supplied_candidates"
+        )
+
+
 def _compare_values(
     field: str, left: tuple[str, ...], right: tuple[str, ...], *, names: bool = True
 ) -> Evidence:
@@ -262,4 +306,84 @@ def compare_recordings(
             )
             for candidate in candidates
         ),
+    )
+
+
+def _retrieval_match(
+    left_values: tuple[str, ...],
+    right_values: tuple[str, ...],
+    left_ids: tuple[Identifier, ...],
+    right_ids: tuple[Identifier, ...],
+) -> bool:
+    """Select a pair on a shared text value or exact namespaced identifier."""
+    text = _compare_values("retrieval", left_values, right_values)
+    return bool(text.shared or set(left_ids).intersection(right_ids))
+
+
+def retrieve_artists(
+    query: ArtistCandidate,
+    candidates: tuple[ArtistCandidate, ...],
+    *,
+    search_scope: str,
+) -> RetrievalReport:
+    """Retrieve supplied artists by name or identifier, never resolving them.
+
+    Text keys use the foundation's whitespace, case and NFC normalisation;
+    identifiers require an exact namespace and value. Variants not present in
+    the supplied names or identifiers are not retrieved. Multiple matches are
+    retained in input order without ranking or deduplication.
+
+    :param query: Sourced artist description to investigate.
+    :param candidates: Finite caller-supplied pool, in preferred output order.
+    :param search_scope: Description of the pool and its known limitations.
+    :return: Unresolved matches with comparison evidence and pool size.
+    """
+    if not isinstance(query, ArtistCandidate):
+        raise TypeError("query must be ArtistCandidate")
+    _validate_tuple("candidates", candidates, ArtistCandidate)
+    matches = tuple(
+        candidate
+        for candidate in candidates
+        if _retrieval_match(
+            query.names, candidate.names, query.identifiers, candidate.identifiers
+        )
+    )
+    report = compare_artists(query, matches, search_scope=search_scope)
+    return RetrievalReport(
+        report.search_scope, report.candidates, len(candidates), query
+    )
+
+
+def retrieve_recordings(
+    query: RecordingCandidate,
+    candidates: tuple[RecordingCandidate, ...],
+    *,
+    search_scope: str,
+) -> RetrievalReport:
+    """Retrieve supplied recordings by title or identifier, without linking them.
+
+    Text keys use the foundation's whitespace, case and NFC normalisation;
+    identifiers require an exact namespace and value. Title variants without
+    a shared supplied key are missed. Credits and versions are evidence, not
+    filters; no artist identity, version or attribution is inferred from them.
+    Multiple matches are retained in input order without ranking or deduplication.
+
+    :param query: Sourced recording description to investigate.
+    :param candidates: Finite caller-supplied pool, in preferred output order.
+    :param search_scope: Description of the pool and its known limitations.
+    :return: Unresolved matches with comparison evidence and pool size.
+    """
+    if not isinstance(query, RecordingCandidate):
+        raise TypeError("query must be RecordingCandidate")
+    _validate_tuple("candidates", candidates, RecordingCandidate)
+    matches = tuple(
+        candidate
+        for candidate in candidates
+        if _retrieval_match(
+            query.titles, candidate.titles, query.identifiers, candidate.identifiers
+        )
+    )
+    report = compare_recordings(query, matches, search_scope=search_scope)
+    return RetrievalReport(
+        report.search_scope, report.candidates, len(candidates), query
     )
