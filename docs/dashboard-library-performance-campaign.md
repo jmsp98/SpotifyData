@@ -3,10 +3,10 @@
 ## Status
 
 The saved baseline described below measures the synthetic baseline profile
-before the pagination review fixes. The saved catalogue run has mixed interaction
-implementations and is not a clean performance baseline; see its provenance
-assessment below. Browser performance has not been measured here. Existing
-earlier server results and their limitations are in
+before the pagination review fixes. A separate frozen-source catalogue rerun is
+reported below; the earlier catalogue run mixed implementations and is not a
+clean baseline. Browser performance has not been measured here. Existing earlier
+server results and their limitations are in
 `docs/dashboard-benchmark-68.md`. Do not select targets or claim a root cause
 until further observations and profiles support them.
 
@@ -114,7 +114,7 @@ source provenance: even where the reviewed edit did not intentionally alter a
 phase, the JSON alone cannot prove its full implementation or environment was
 unchanged. Retain the file for diagnosis, but do not publish its timing or RSS
 aggregates as a reproducible catalogue baseline or compare them as a controlled
-change. No catalogue timing or RSS values are promoted into this report.
+change. The following results come from a separate rerun, not that mixed file.
 
 For a defensible rerun, coordinate a frozen source snapshot before launching
 any workers: record the base revision, complete dirty diff and untracked
@@ -128,6 +128,68 @@ does not record per-worker source hashes, so that assurance requires an
 externally frozen snapshot or additional instrumentation. Rerun both sizes and
 all repeats before reporting a catalogue baseline. Browser measurements remain
 separate and require the browser protocol below.
+
+## Frozen Catalogue Rerun
+
+On 21 December 2026, between the pre-run check at 15:44:07 UTC and the
+post-run check at 15:45:27 UTC, the following command ran from the benchmark
+worktree, using its committed source at
+`67eba43fc040e3778ff8662b27a5a7265aaacade`. The interpreter path below is
+redacted; it was the existing parent worktree's `.venv/bin/python`:
+
+```sh
+/Users/<redacted>/Repos/SpotifyData/.venv/bin/python scripts/benchmark_dashboard.py --profile catalogue --sizes 10000,100000 --repeats 5 --json-out /tmp/dashboard-catalogue-batch3-frozen-67eba43.json
+```
+
+Git reported a clean tracked and non-ignored worktree and the same HEAD before
+and after the run. The user coordinated a source freeze; there is no continuous
+filesystem monitoring or per-worker source hash, so these checks do not prove
+that no transient or ignored-file change occurred. The raw synthetic JSON has
+SHA-256 `9e72207f3f48023c70fccbb2f88e47aef0f44407fa2fdb791c60cae8b4564780`.
+It records Apple M4, 10 logical CPUs, 16 GiB RAM, macOS 15.5 arm64, Python
+3.12.14, Dash 4.5.2, pandas 3.1.2, NumPy 2.5.5, Flask 3.1.3, Plotly 7.2.0 and
+dash-bootstrap-components 2.0.4. The machine was on AC power at the pre-run
+check; load averages were 2.30 / 2.48 / 2.64 before and 3.40 / 2.83 / 2.76
+after. Background activity, power mode and storage details were not controlled
+or recorded. No browser was used; workers refused network connections.
+
+The generated counts match the catalogue dataset table above. Each size used
+five sequential repeats with fresh processes for cold, warm and interaction
+measurements, seed 68, and the 2021-01-01 to 2022-12-31 custom range. All ten
+interaction workers report no errors; all contain setup, next and previous
+page measurements for all three entity types. The following selected values
+are median (minimum-maximum), n=5 per cell, rounded from the recorded results.
+
+| Measure | 10,000 records | 100,000 records |
+| --- | ---: | ---: |
+| Cold selected startup phases, s | 0.539 (0.512-0.585) | 4.176 (3.893-4.482) |
+| Warm selected startup phases, s | 0.151 (0.143-0.182) | 0.698 (0.684-0.823) |
+| Peak RSS cold worker, MiB | 138 (136-140) | 421 (406-432) |
+| Peak RSS warm worker, MiB | 130 (128-131) | 323 (310-341) |
+| Peak RSS interaction worker, MiB | 166 (153-166) | 441 (422-445) |
+| Artists tab first, s | 0.053 (0.051-0.067) | 0.103 (0.100-0.115) |
+| Genres tab first, s | 0.038 (0.035-0.046) | 0.407 (0.388-0.466) |
+| Lookup custom first, s | 0.209 (0.185-0.334) | 0.914 (0.898-0.941) |
+| Lookup custom repeat, s | 0.025 (0.024-0.071) | 0.025 (0.024-0.026) |
+| Genres custom first, s | 0.013 (0.013-0.018) | 0.149 (0.143-0.150) |
+| Library songs first, s | 0.004 (0.004-0.012) | 0.022 (0.019-0.023) |
+| Library songs search, s | 0.001 (0.001-0.005) | 0.003 (0.003-0.003) |
+| Library songs time order, s | 0.002 (0.002-0.003) | 0.009 (0.008-0.009) |
+| Library songs next page, s | 0.002 (0.002-0.003) | 0.008 (0.008-0.010) |
+| Library songs previous page, s | 0.002 (0.002-0.003) | 0.009 (0.008-0.010) |
+
+These are exploratory server-only results, not browser-visible latency. Cold
+means no application cache, not cold OS caches; warm loads the immediately
+preceding cold worker's cache. Startup is a sum of selected phases excluding
+imports, process launch, final recheck, server binding and rendering. Callback
+timings use Flask's test client and omit browser work, transport, complete
+callback cascades and profile navigation. First library requests may already
+benefit from earlier state; high-water RSS is per whole worker, not incremental
+callback or browser memory. The synthetic catalogue lacks five-track eligible
+albums, classifications and artwork. Five samples and uncontrolled machine
+activity do not support tail percentiles, firm targets or causal conclusions.
+At 100k, first custom Lookup is a candidate for profiling, not a proven root
+cause; browser and catalogue refresh costs remain unmeasured.
 
 ## Reproducible server campaign
 
