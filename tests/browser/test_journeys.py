@@ -95,6 +95,47 @@ def test_day_timeline_navigation_and_empty_date(page) -> None:
     "page",
     [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
     indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_sessions_shared_period_and_invalid_dates(page) -> None:
+    from playwright.sync_api import expect
+
+    navigation = page.get_by_role("navigation", name="Main navigation")
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    sessions = navigation.get_by_role("button", name="Sessions", exact=True)
+    sessions.click()
+    expect(sessions).to_have_attribute("aria-current", "page")
+    results = page.locator("#sessions-results")
+    expect(results.get_by_role("heading", name="26 sessions")).to_be_visible()
+    expect(results).to_contain_text("Longest elapsed session span: 1.0 minutes")
+    period = page.locator("#genres-period")
+    period.click()
+    page.get_by_text("Year", exact=True).click()
+    expect(results.get_by_role("heading", name="1 session", exact=True)).to_be_visible()
+    expect(results).to_contain_text(
+        "Median recorded listening time per session: 1.0 minutes"
+    )
+    navigation.get_by_role("button", name="Genres", exact=True).click()
+    sessions.click()
+    expect(results.get_by_role("heading", name="1 session", exact=True)).to_be_visible()
+    period.click()
+    page.get_by_text("Custom dates", exact=True).click()
+    expect(results).to_contain_text("Choose a valid date range")
+    expect(results).not_to_contain_text("Median elapsed session span")
+    period.click()
+    page.locator("#shared-period-control").get_by_text(
+        "All imported history", exact=True
+    ).click()
+    expect(results.get_by_role("heading", name="26 sessions")).to_be_visible()
+    box = results.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= page.viewport_size["width"]
+
+
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
     ids=["desktop-1440x900", "mobile-390x844"],
 )
 def test_shared_period_note_follows_selection_and_navigation(page) -> None:

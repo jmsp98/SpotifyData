@@ -91,7 +91,7 @@ def _request(client, period, year=None, start=None, end=None):
 
 def test_sessions_dashboard_selects_utc_record_end_dates():
     records = _records(
-        ("2024-01-01T00:10:00+01:00", 60000),
+        ("2024-01-01T00:40:00+02:00", 60000),
         ("2024-01-01T00:00:00Z", 3600000),
         ("2024-01-01T00:10:00Z", 1000),
         ("2024-01-02T00:00:00Z", 1000),
@@ -103,11 +103,37 @@ def test_sessions_dashboard_selects_utc_record_end_dates():
     client = app.server.test_client()
     result = _request(client, "custom", start="2024-01-01", end="2024-01-01")
     assert "1 session" in result
-    assert "60.0 minutes" in result
-    assert "61.0 minutes" not in result
+    assert "Median elapsed session span: 70.0 minutes" in result
+    assert "Longest elapsed session span: 70.0 minutes" in result
+    assert "Median recorded listening time per session: 60.0 minutes" in result
+    all_time = _request(client, "all")
+    assert "2 sessions" in all_time
+    assert "Longest elapsed session span: 91.0 minutes" in all_time
+    assert "Median elapsed session span: 45.5 minutes" in all_time
     assert "No eligible" in _request(client, "year", 2022)
-    assert "Choose a valid date range" in _request(client, "custom")
-    assert "truncated" in result
+
+
+@pytest.mark.parametrize(
+    ("period", "year", "start", "end"),
+    [
+        ("custom", None, None, None),
+        ("custom", None, "2024-02-30", "2024-03-01"),
+        ("custom", None, "2024-03-02", "2024-03-01"),
+        ("year", True, None, None),
+        ("year", None, None, None),
+        ("unknown", None, None, None),
+    ],
+)
+def test_invalid_period_replaces_previous_session_results(period, year, start, end):
+    app = Dash(__name__)
+    tab = SessionsTab({"records": _records(("2024-01-01T00:00:00Z", 60000))})
+    app.layout = tab.get_layout()
+    tab.register_callbacks(app)
+    client = app.server.test_client()
+    assert "1 session" in _request(client, "all")
+    result = _request(client, period, year, start, end)
+    assert "Choose a valid date range" in result
+    assert "Median elapsed session span" not in result
 
 
 def test_sessions_registered_with_shared_control(pipeline_data):
