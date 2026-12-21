@@ -778,7 +778,7 @@ class DashboardApp:
             else:
                 outputs[idx] = (
                     self._tabs[active_tab].get_shell()
-                    if active_tab == "overview"
+                    if active_tab in ("overview", "songs")
                     else self._tabs[active_tab].get_layout()
                 )
             rendered.append(active_tab)
