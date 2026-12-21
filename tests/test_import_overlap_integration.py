@@ -424,8 +424,8 @@ def test_previous_cache_schema_is_rejected(tmp_path: Path, event: dict) -> None:
     cache_file = cache_dir / cache.CACHE_FILE.name
     header, payload = cache_file.read_bytes().split(b"\n", 1)
     metadata = json.loads(header)
-    assert metadata["schema_version"] == 12
-    metadata["schema_version"] = 11
+    assert metadata["schema_version"] == 13
+    metadata["schema_version"] = 12
     cache_file.write_bytes(json.dumps(metadata).encode() + b"\n" + payload)
     assert not cache.is_cache_valid(tmp_path, cache_dir)
     assert cache.load_cache(cache_dir) is None

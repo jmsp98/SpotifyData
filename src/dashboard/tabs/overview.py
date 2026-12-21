@@ -304,9 +304,9 @@ class OverviewTab:
                 ),
                 (
                     html.P(
-                        "The original all-time clock is retained, but its hourly aggregation can assign listening "
-                        "to the wrong hour. Its last 12 months includes skips, grouped by UTC end hour and divided by 365 days; "
-                        "its all-time pattern includes skips and averages monthly averages over recorded listening days.",
+                        "The all-time clock allocates listening across UTC hours and averages the monthly recorded-day averages. "
+                        "The last 12 months clock groups whole records by UTC end hour and divides by 365 days. "
+                        "Each includes skips, but the clocks use different methods and are not directly comparable.",
                         style={"color": TEXT_SECONDARY},
                     )
                     if self._all_time is None
@@ -355,8 +355,7 @@ class OverviewTab:
                     )
                     if self._all_time is None
                     else html.P(
-                        "Selected-period clock comparison unavailable: the existing hourly aggregation "
-                        "can assign listening to the wrong hour. The all-time clock is retained for comparison with previous versions.",
+                        "Selected-period clock comparison unavailable: a consistent calculation is pending.",
                         style={"color": TEXT_SECONDARY},
                     )
                 ),
