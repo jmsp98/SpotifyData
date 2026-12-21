@@ -1,5 +1,9 @@
 # Local identity decisions
 
+For standalone inspection joining current candidate evidence to direct local
+decisions, including recordings, see `docs/identity-review.md`. That integration
+does not persist evidence snapshots or change the limitations of this store.
+
 **Issue #58 is not complete.** This foundation retains decisions and identifiers
 only; it does not preserve the evidence behind a decision. Evidence retention and
 inspection must be addressed before the issue's evidence requirements are met.
