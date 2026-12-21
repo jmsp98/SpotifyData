@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -32,7 +33,7 @@ VIEWPORTS = {
 
 
 def _loopback_only() -> None:
-    """Block Python DNS and socket connections except local loopback."""
+    """Restrict Python connect, connect_ex and getaddrinfo to loopback."""
     connect, connect_ex, resolve = (
         socket.socket.connect,
         socket.socket.connect_ex,
@@ -65,6 +66,48 @@ def _loopback_only() -> None:
     socket.socket.connect = safe_connect
     socket.socket.connect_ex = safe_connect_ex
     socket.getaddrinfo = safe_resolve
+
+
+def _route_request(route, port: int, blocked: list[str]) -> None:
+    """Allow only the dashboard origin and record all other browser requests."""
+    url = urlsplit(route.request.url)
+    if url.scheme == "http" and url.hostname == "127.0.0.1" and url.port == port:
+        route.continue_()
+    else:
+        blocked.append(route.request.url)
+        route.abort()
+
+
+def _check_blocked_requests(blocked: list[str]) -> None:
+    """Require both expected Bootstrap resources and no other blocked requests."""
+    import dash_bootstrap_components as dbc
+
+    expected = {dbc.themes.DARKLY, dbc.icons.BOOTSTRAP}
+    if set(blocked) != expected:
+        raise RuntimeError(f"Unexpected or missing blocked browser requests: {blocked}")
+
+
+@contextmanager
+def _result_output(path: Path):
+    """Publish completed output without overwriting an existing destination."""
+    if os.path.lexists(path):
+        raise FileExistsError(f"Output already exists: {path}")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=".browser-benchmark-",
+            delete=False,
+        ) as output:
+            temporary = Path(output.name)
+            yield output
+        # A hard link publishes a complete file and atomically fails if path exists.
+        os.link(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def _worker(kind: str, viewport: str) -> dict:
@@ -129,16 +172,7 @@ def _worker(kind: str, viewport: str) -> dict:
                 )
 
                 def route_request(route):
-                    url = urlsplit(route.request.url)
-                    if (
-                        url.scheme == "http"
-                        and url.hostname == "127.0.0.1"
-                        and url.port == port
-                    ):
-                        route.continue_()
-                    else:
-                        blocked.append(route.request.url)
-                        route.abort()
+                    _route_request(route, port, blocked)
 
                 context.route("**/*", route_request)
                 context.route_web_socket("**/*", lambda ws: ws.close())
@@ -306,12 +340,7 @@ def _worker(kind: str, viewport: str) -> dict:
                     count=0,
                     event="keydown",
                 )
-                if len([url for url in blocked if "bootstrap" in url.lower()]) < 2:
-                    raise RuntimeError(
-                        "Expected external Bootstrap stylesheets were not blocked"
-                    )
-                if any("bootstrap" not in url.lower() for url in blocked):
-                    raise RuntimeError("Unexpected external request was blocked")
+                _check_blocked_requests(blocked)
                 if errors:
                     raise RuntimeError("Browser errors: " + " | ".join(errors))
                 return {
@@ -355,11 +384,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.json_out is None:
         parser.error("--json-out is required")
-    # Exclusive creation prevents accidental replacement, even on failure.
-    with args.json_out.open("x", encoding="utf-8") as output:
+    with _result_output(args.json_out) as output:
         machine = baseline._machine_info()
         machine["network"] = (
-            "loopback-only Python sockets; Chromium proxy, DNS and request routing"
+            "Python connect/connect_ex/getaddrinfo restricted; Chromium proxy, DNS and request routing"
         )
         machine["browser"] = "headless Chromium; see each run for version"
         machine["playwright"] = baseline._package_version("playwright")

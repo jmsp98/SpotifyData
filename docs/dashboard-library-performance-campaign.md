@@ -279,6 +279,23 @@ caches were uncontrolled. Apple M4, 16 GiB, macOS 15.5 arm64, Python 3.12.14,
 Playwright 1.66.1, headless Chromium 161.0.8219.4; application package
 versions match the frozen server campaign above.
 
+These observations used the browser script blob recorded above, not the later
+revision that changes output publication and request validation. They have not
+been recalculated with that revision.
+
+The focused harness tests are opt-in for real Chromium. With browser
+dependencies and Chromium already installed, run:
+
+```sh
+RUN_BROWSER_TESTS=1 uv run --no-sync pytest -q tests/test_benchmark_dashboard_browser.py
+```
+
+Without `RUN_BROWSER_TESTS=1`, the real-browser smoke test is skipped; the
+other focused tests still run. The standalone benchmark command above is not
+controlled by this test gate. The current runner publishes completed JSON
+without overwriting an existing destination; it uses a temporary file in the
+destination directory and requires hard-link support there.
+
 Seed 68, catalogue profile: 10k generated records yielded 9,799 included,
 8,783 valid, 1,016 skips and 201 overlong; 100k yielded 98,011, 87,935,
 10,076 and 1,989 respectively. Valid-play artist/song/album counts were
@@ -332,15 +349,20 @@ checks do not validate all row identities, pixel visibility or all ranking
 correctness. Automation, instrumentation, scrolling and frame cadence add
 overhead; do not compare directly with Flask-only callbacks.
 
-Python connections allow only loopback; Chromium uses request routing, blocked
-service workers and WebSockets, a bound unlistening proxy and restricted DNS.
-These are layered controls, not an OS firewall. All 24 runs blocked the two
-external Bootstrap resources and no unexpected external requests were observed;
-local dashboard CSS was checked. The missing Bootstrap and icons change layout
+The measuring worker patches Python's `socket.socket.connect`,
+`socket.socket.connect_ex`, and `socket.getaddrinfo` to allow loopback; the
+connection methods also allow Unix-domain socket paths. It does not guard every
+network API, native code or subprocess. Chromium uses request routing, blocked
+service workers and WebSockets, a bound unlistening proxy and restricted DNS. These are layered
+application-level controls, not an OS firewall. Each recorded run blocked two
+URLs containing "bootstrap" and passed the original substring-based check;
+the recorded counts do not establish their exact URLs. The current runner checks
+the two exact expected URLs and rejects other blocked requests. Local dashboard
+CSS was checked. The missing Bootstrap and icons change layout
 and appearance from an online installation. Real history, metadata, artwork and
 network services were not used. Worker high-water RSS includes the server,
-imports, controller and journey through the last measurement but excludes Chromium subprocesses; it is
-not incremental memory or total system memory. Browser memory was **not
+imports, controller and journey through the last measurement but excludes
+Chromium subprocesses; it is not incremental memory or total system memory. Browser memory was **not
 measured**. Three samples, fixed ordering, synthetic identities and uncontrolled
 load preclude tail estimates or conclusions about real-world performance. Lookup,
 date/ranking changes, album browsing, profile handoff, catalogue refresh and
