@@ -35,16 +35,19 @@ def update(
     is_open=True,
     headers=None,
     status=200,
+    signature=None,
+    last_status=None,
 ):
     response = client.post(
         "/_dash-update-component",
         headers=headers
         or {"Host": "127.0.0.1:8050", "Origin": "http://127.0.0.1:8050"},
         json={
-            "output": "..artwork-status.children...artwork-gallery.children..",
+            "output": "..artwork-status.children...artwork-gallery.children...artwork-gallery-signature.data..",
             "outputs": [
                 {"id": "artwork-status", "property": "children"},
                 {"id": "artwork-gallery", "property": "children"},
+                {"id": "artwork-gallery-signature", "property": "data"},
             ],
             "inputs": [
                 {"id": "artwork-enable", "property": "n_clicks", "value": enable},
@@ -57,7 +60,14 @@ def update(
                     "value": 1 if is_open else 0,
                 },
             ],
-            "state": [],
+            "state": [
+                {
+                    "id": "artwork-gallery-signature",
+                    "property": "data",
+                    "value": signature,
+                },
+                {"id": "artwork-status", "property": "children", "value": last_status},
+            ],
             "changedPropIds": [changed],
         },
     )
@@ -308,3 +318,66 @@ def test_revocation_removes_completed_image_with_real_consent_service(
         assert not service.consent
     finally:
         service.close()
+
+
+def test_all_time_poll_sends_images_only_when_changed(pipeline_data):
+    service = ArtworkServiceStub()
+    service.consent = True
+    client = DashboardApp(pipeline_data, artwork_service=service).server.test_client()
+    loading = update(client, "active-tab.data")
+    signature = loading["artwork-gallery-signature"]["data"]
+    assert update(client, "artwork-poll.n_intervals", signature=signature) == {}
+    service.future.set_result(Artwork(b"image bytes", "image/png"))
+    loaded = update(client, "artwork-poll.n_intervals", signature=signature)
+    assert "data:image/png;base64," in str(loaded)
+    signature = loaded["artwork-gallery-signature"]["data"]
+    assert update(client, "artwork-poll.n_intervals", signature=signature) == {}
+    service.future = Future()
+    service.future.set_result(Artwork(b"replacement", "image/png"))
+    replaced = update(client, "artwork-poll.n_intervals", signature=signature)
+    assert "cmVwbGFjZW1lbnQ=" in str(replaced)
+    signature = replaced["artwork-gallery-signature"]["data"]
+    service.consent = False
+    cleared = update(client, "artwork-poll.n_intervals", signature=signature)
+    assert "data:image" not in str(cleared)
+    assert cleared["artwork-gallery-signature"]["data"] is None
+    repeated = update(
+        client,
+        "artwork-poll.n_intervals",
+        last_status=cleared["artwork-status"]["children"],
+    )
+    assert "artwork-status" not in repeated
+
+
+def test_all_time_poll_signature_does_not_affect_another_browser(pipeline_data):
+    service = ArtworkServiceStub()
+    service.consent = True
+    service.future.set_result(Artwork(b"image bytes", "image/png"))
+    dashboard = DashboardApp(pipeline_data, artwork_service=service)
+    first = dashboard.server.test_client()
+    second = dashboard.server.test_client()
+    first_result = update(first, "active-tab.data")
+    signature = first_result["artwork-gallery-signature"]["data"]
+    assert update(first, "artwork-poll.n_intervals", signature=signature) == {}
+    second_result = update(second, "artwork-poll.n_intervals")
+    assert "data:image/png;base64," in str(second_result)
+
+
+def test_text_status_is_live_but_image_updates_do_not_repeat_it(pipeline_data):
+    service = ArtworkServiceStub()
+    service.consent = True
+    client = DashboardApp(pipeline_data, artwork_service=service).server.test_client()
+    layout = client.get("/_dash-layout").get_data(as_text=True)
+    assert '"id":"artwork-status","role":"status"' in layout
+    initial = update(client, "active-tab.data")
+    status = initial["artwork-status"]["children"]
+    signature = initial["artwork-gallery-signature"]["data"]
+    service.future.set_result(Artwork(b"image bytes", "image/png"))
+    changed = update(
+        client, "artwork-poll.n_intervals", signature=signature, last_status=status
+    )
+    assert "data:image/png;base64," in str(changed["artwork-gallery"])
+    assert "artwork-status" not in changed
+    service.consent = False
+    off = update(client, "artwork-poll.n_intervals", last_status=status)
+    assert "off" in off["artwork-status"]["children"].lower()

@@ -18,6 +18,7 @@ from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from PIL import Image, UnidentifiedImageError
 
@@ -66,6 +67,7 @@ class ArtworkService:
         self._lock = threading.RLock()
         self._wake = threading.Event()
         self._generation = 0
+        self._revocation_listeners: list[Callable[[], None]] = []
         self._revocation_pending = False
         self._cache_failed = False
         self._closed = False
@@ -145,6 +147,17 @@ class ArtworkService:
             return self._consent
 
     @property
+    def consent_generation(self) -> int:
+        """Return the revocation generation for binding a temporary authorisation."""
+        with self._lock:
+            return self._generation
+
+    def add_revocation_listener(self, listener: Callable[[], None]) -> None:
+        """Register a callback invoked after consent is revoked or enabling fails."""
+        with self._lock:
+            self._revocation_listeners.append(listener)
+
+    @property
     def consent_recovery_required(self) -> bool:
         """Whether revocation must be retried before consent can be enabled.
 
@@ -181,6 +194,7 @@ class ArtworkService:
         if not isinstance(enabled, bool):
             raise TypeError("Consent must be a bool")
         cancelled: list[Future[Artwork | None]] = []
+        generation = self.consent_generation
         try:
             with self._lock:
                 if self._closed:
@@ -224,16 +238,40 @@ class ArtworkService:
         finally:
             for future in cancelled:
                 future.cancel()
+            with self._lock:
+                listeners = (
+                    list(self._revocation_listeners)
+                    if self._generation != generation
+                    else []
+                )
+            for listener in listeners:
+                try:
+                    listener()
+                except Exception:
+                    pass
 
     def fetch_artist(self, artist: str) -> Future[Artwork | None]:
         """Queue an artist lookup. :param artist: Artist name. :return: Result future."""
         return self._submit("artist", artist, "")
 
+    def fetch_artist_for_generation(
+        self, artist: str, generation: int
+    ) -> Future[Artwork | None]:
+        """Queue only if consent has not been revoked since the preview.
+
+        :param artist: Artist name
+        :param generation: Generation captured when the preview was made
+        :return: Result future, or a completed None future if no longer authorised
+        """
+        return self._submit("artist", artist, "", generation)
+
     def fetch_album(self, artist: str, album: str) -> Future[Artwork | None]:
         """Queue an album lookup. :param artist: Album artist. :param album: Title. :return: Result future."""
         return self._submit("album", artist, album)
 
-    def _submit(self, kind: str, artist: str, album: str) -> Future[Artwork | None]:
+    def _submit(
+        self, kind: str, artist: str, album: str, generation: int | None = None
+    ) -> Future[Artwork | None]:
         key = hashlib.sha256(
             json.dumps(
                 [kind, artist.casefold().strip(), album.casefold().strip()],
@@ -244,6 +282,7 @@ class ArtworkService:
             if (
                 self._closed
                 or not self._consent
+                or (generation is not None and generation != self._generation)
                 or self._cache_failed
                 or not artist.strip()
                 or (kind == "album" and not album.strip())
@@ -255,16 +294,18 @@ class ArtworkService:
                         "DELETE FROM artwork WHERE expires <= ?", (time.time(),)
                     )
                 row = self._db.execute(
-                    "SELECT data, media_type FROM artwork WHERE key = ? AND expires > ?",
+                    "SELECT data, media_type, expires FROM artwork WHERE key = ? AND expires > ?",
                     (key, time.time()),
                 ).fetchone()
             except sqlite3.Error:
                 self._cache_failed = True
                 return self._completed(None)
             if row is not None:
-                return self._completed(
+                completed = self._completed(
                     Artwork(row[0], row[1]) if row[0] is not None else None
                 )
+                completed.cache_ttl_remaining = max(0.0, row[2] - time.time())
+                return completed
             if key in self._pending:
                 return self._pending[key]
             if len(self._pending) >= 128 or len(self._queue) >= 128:
