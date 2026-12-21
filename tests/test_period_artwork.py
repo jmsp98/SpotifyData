@@ -104,7 +104,7 @@ def _update(
                     "value": last_status,
                 },
             ],
-            "changedPropIds": [changed],
+            "changedPropIds": changed if isinstance(changed, list) else [changed],
         },
     )
     assert response.status_code == status
@@ -410,17 +410,17 @@ def test_revocation_during_queueing_does_not_authorise_remaining_names(pipeline_
     service = StubArtwork()
     client = _client(DashboardApp(pipeline_data, artwork_service=service))
     token = _update(client, "artwork-preview.n_clicks")["artwork-preview-token"]["data"]
-    fetch = service.fetch_artist
+    attempts = []
 
-    def revoke_after_first(name):
-        result = fetch(name)
+    def revoke_after_first(name, generation):
+        attempts.append((name, generation))
         service.set_consent(False)
         service.set_consent(True)
-        return result
+        return service.future
 
-    service.fetch_artist = revoke_after_first
+    service.fetch_artist_for_generation = revoke_after_first
     _update(client, "artwork-load-preview.n_clicks", token=token)
-    assert len(service.calls) == 1
+    assert len(attempts) == 1
 
 
 def test_period_change_during_preview_discards_stale_computation(
@@ -457,6 +457,156 @@ def test_period_change_during_preview_discards_stale_computation(
     assert not thread.is_alive()
     assert results[0]["artwork-preview-token"]["data"] is None
     assert not service.calls
+
+
+def test_period_change_interrupts_slow_confirmation_and_prevents_duplicate(
+    pipeline_data,
+):
+    service = StubArtwork()
+    dashboard = DashboardApp(pipeline_data, artwork_service=service)
+    first = _client(dashboard)
+    second = dashboard.server.test_client()
+    second.set_cookie(
+        "session",
+        first.get_cookie("session", domain="127.0.0.1").value,
+        domain="127.0.0.1",
+    )
+    token = _update(first, "artwork-preview.n_clicks")["artwork-preview-token"]["data"]
+    entered, release = Event(), Event()
+    fetch = service.fetch_artist_for_generation
+    attempts = []
+    expected = rank_top_artists(
+        select_period_records(pipeline_data["expanded_valid_plays"], "year", year=2024),
+        n=10,
+    )["artistName"].tolist()
+    assert len(expected) > 1
+
+    def slow_fetch(*args):
+        attempts.append(args[0])
+        entered.set()
+        assert release.wait(5)
+        return fetch(*args)
+
+    service.fetch_artist_for_generation = slow_fetch
+    result = []
+    worker = Thread(
+        target=lambda: result.append(
+            _update(first, "artwork-load-preview.n_clicks", token=token)
+        )
+    )
+    worker.start()
+    try:
+        assert entered.wait(5)
+        # A concurrent confirmation must not submit another batch, and a period
+        # change must be able to invalidate the preview while storage is slow.
+        duplicate = _update(second, "artwork-load-preview.n_clicks", token=token)
+        assert duplicate["artwork-load-preview"]["disabled"] is True
+        assert duplicate["artwork-preview-token"]["data"] == token
+        assert attempts == expected[:1]
+        placeholders = list(dashboard._artwork_previews.values())[0][5][:]
+        _update(second, "genres-year.value", token=token, year=2023)
+        assert all(future.cancelled() for future in placeholders)
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert attempts == expected[:1]
+    assert service.calls == expected[:1]
+    assert not service.future.cancelled()
+    assert result[0]["artwork-preview-token"]["data"] is None
+
+
+def test_confirmation_with_simultaneous_period_change_is_rejected(pipeline_data):
+    service = StubArtwork()
+    client = _client(DashboardApp(pipeline_data, artwork_service=service))
+    token = _update(client, "artwork-preview.n_clicks")["artwork-preview-token"]["data"]
+    result = _update(
+        client,
+        ["artwork-load-preview.n_clicks", "genres-year.value"],
+        token=token,
+    )
+    assert result["artwork-preview-token"]["data"] is None
+    assert not service.calls
+
+
+def test_slow_revocation_does_not_hold_preview_lock(pipeline_data):
+    from test_dashboard_artwork import update
+
+    service = StubArtwork()
+    dashboard = DashboardApp(pipeline_data, artwork_service=service)
+    first = _client(dashboard)
+    second = dashboard.server.test_client()
+    second.set_cookie(
+        "session",
+        first.get_cookie("session", domain="127.0.0.1").value,
+        domain="127.0.0.1",
+    )
+    token = _update(first, "artwork-preview.n_clicks")["artwork-preview-token"]["data"]
+    entered, release = Event(), Event()
+    set_consent = service.set_consent
+
+    def slow_revoke(enabled):
+        entered.set()
+        assert release.wait(5)
+        set_consent(enabled)
+
+    service.set_consent = slow_revoke
+    worker = Thread(
+        target=lambda: update(
+            second, "artwork-disable.n_clicks", active="home", disable=1
+        )
+    )
+    worker.start()
+    try:
+        assert entered.wait(5)
+        result = _update(first, "artwork-load-preview.n_clicks", token=token)
+        assert result["artwork-preview-token"]["data"] is None
+        fresh = _update(first, "artwork-preview.n_clicks")
+        assert fresh["artwork-preview-token"]["data"] is None
+        assert not service.calls
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive()
+
+
+def test_revocation_during_slow_submission_rejects_remaining_names(pipeline_data):
+    service = StubArtwork()
+    dashboard = DashboardApp(pipeline_data, artwork_service=service)
+    client = _client(dashboard)
+    token = _update(client, "artwork-preview.n_clicks")["artwork-preview-token"]["data"]
+    entered, release = Event(), Event()
+    attempts = []
+    expected = rank_top_artists(
+        select_period_records(pipeline_data["expanded_valid_plays"], "year", year=2024),
+        n=10,
+    )["artistName"].tolist()
+    assert len(expected) > 1
+
+    def slow_fetch(name, generation):
+        attempts.append((name, generation))
+        entered.set()
+        assert release.wait(5)
+        return service.future
+
+    service.fetch_artist_for_generation = slow_fetch
+    result = []
+    worker = Thread(
+        target=lambda: result.append(
+            _update(client, "artwork-load-preview.n_clicks", token=token)
+        )
+    )
+    worker.start()
+    try:
+        assert entered.wait(5)
+        service.set_consent(False)
+        service.set_consent(True)
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert attempts == [(expected[0], 0)]
+    assert result[0]["artwork-preview-token"]["data"] is None
 
 
 def test_poll_sends_only_changed_future_states_and_clears_on_revocation(pipeline_data):
@@ -604,6 +754,66 @@ def test_preview_expiry_releases_futures_and_requires_new_confirmation(
     fresh = _update(client, "artwork-preview.n_clicks")
     assert fresh["artwork-load-preview"]["disabled"] is False
     assert len(service.calls) == calls
+
+
+def test_expiry_cancels_placeholders_but_not_shared_service_futures(
+    pipeline_data, monkeypatch
+):
+    import src.dashboard.app as app_module
+
+    clock = [1000.0]
+    timers = []
+
+    class FakeTimer:
+        def __init__(self, delay, callback, args):
+            self.callback, self.args = callback, args
+            timers.append(self)
+
+        def start(self):
+            pass
+
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr(app_module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(app_module, "Timer", FakeTimer)
+    service = StubArtwork()
+    entered, release = Event(), Event()
+    attempts = []
+
+    def fetch(name, generation):
+        attempts.append(name)
+        if len(attempts) == 2:
+            entered.set()
+            assert release.wait(5)
+        return service.future
+
+    service.fetch_artist_for_generation = fetch
+    dashboard = DashboardApp(pipeline_data, artwork_service=service)
+    client = _client(dashboard)
+    token = _update(client, "artwork-preview.n_clicks")["artwork-preview-token"]["data"]
+    results = []
+    worker = Thread(
+        target=lambda: results.append(
+            _update(client, "artwork-load-preview.n_clicks", token=token)
+        )
+    )
+    worker.start()
+    try:
+        assert entered.wait(5)
+        futures = list(dashboard._artwork_previews.values())[0][5][:]
+        assert futures[0] is service.future
+        assert len(futures) > 1
+        clock[0] += app_module._ARTWORK_PREVIEW_TTL
+        timers[-1].callback(*timers[-1].args)
+        assert all(future.cancelled() for future in futures[1:])
+        assert not service.future.cancelled()
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive()
+    assert len(attempts) == 2
+    assert results[0]["artwork-preview-token"]["data"] is None
 
 
 def test_cached_image_expiry_shortens_preview_lifetime(pipeline_data, monkeypatch):

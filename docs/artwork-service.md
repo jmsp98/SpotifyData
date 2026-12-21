@@ -16,7 +16,10 @@ required, but does not itself authorise these extra requests: the user must sele
 "Send these artist names and load artwork" for each preview. Permission for a
 preview is held only in memory and is not remembered across dashboard restarts.
 Previews expire after at most five minutes, or sooner if a cached lookup expires;
-the dashboard drops its preview and future references even without browser polling.
+the dashboard drops its preview and future references even without browser polling,
+and cancels its own unresolved submission placeholders. Service lookup futures can
+be shared with other previews or the all-time gallery, so invalidating one preview
+does not cancel those futures, even when their work has not started.
 Refreshing an expired preview requires a new preview and confirmation. A request
 already authorised may continue in the service after the preview expires, subject
 to the existing queue, revocation and cache rules. An image already delivered to
@@ -29,25 +32,28 @@ invalidates existing session cookies; reload the page to establish a new session
 Changing period, closing
 the section or leaving Overview normally requires another preview and confirmation;
 turning artwork off invalidates previews even if permission is later re-enabled.
-Callbacks can overlap and arrive out of order: a preview or confirmation already
-in progress can use an earlier period before the server sees a change. Check the
-period and artist names shown before confirming. Previously authorised queued work
-may continue after changing period, leaving Overview or closing the section;
-turning artwork off invalidates queued and in-flight work, subject to the request
-race described below.
+Only one confirmation may submit each preview. Once the server observes a period
+change, closure, expiry or revocation, it stops submitting further names from that
+preview. A submission already past its check can still be queued afterwards, and
+callbacks can arrive out of order: a confirmation can reach the server before a
+change made in the browser. Check the period and names shown before confirming.
+Previously authorised queued work may continue after changing period, leaving
+Overview, closing the section or preview expiry. Turning artwork off invalidates
+queued and in-flight work, subject to the request race described below. An in-flight
+network request cannot be recalled.
 The preview uses the same UTC end-date selection and ranking as Overview and
 never downloads albums. The launcher remains limited to the all-time top 10.
 Each browser page retains a compact render signature, so unchanged polls do not
 resend the gallery; changing images or consent still produces an update. The
 all-time gallery continues to check the cache on each poll so expired or changed
-results can be noticed. The Overview callback currently holds its preview lock
-while submitting up to ten requests, whose cache checks use synchronous SQLite,
-and while persisting dashboard revocation. Slow local storage can therefore delay
-other preview callbacks or the dashboard's revocation callback. Network I/O is
-not performed under this lock. The service itself also serialises its consent and
-cache operations with its own lock; direct revocation may wait for one cache
-operation already holding it. Requests already queued before revocation remain
-subject to the revocation and network race described below.
+results can be noticed. The Overview callback reserves confirmation under its
+preview lock but does not hold that lock during cache checks or consent persistence.
+The service still serialises its consent, cache and pacing-marker filesystem
+operations with its own lock, so slow storage can delay consent checks, request
+submission and revocation. A callback can also finish rendering after invalidation;
+an image already delivered to the browser may remain until the next update.
+Requests already queued before revocation remain subject to the revocation and
+network race described below.
 
 Close the dashboard before running it: the cache cannot be shared concurrently.
 A nonblocking, advisory operating-system lock permits
