@@ -342,11 +342,11 @@ class OverviewTab:
                 day_highlight_row,
                 html.P(
                     "Clocks show average minutes per UTC hour per calendar day, including skips. "
-                    "Each average divides by the inclusive calendar days from its first to last included UTC record-end date, "
-                    "including silent days and zero-duration records. "
+                    "Each clock divides by the inclusive calendar days in its observed contribution span: "
+                    "the first to last UTC dates containing allocated listening or an included record end, including zero-duration records. "
+                    "Only silent days inside that span count; window edges without observations do not count. "
                     "Dates are not evidence of complete history or your historical timezone. "
-                    "Filters select UTC record-end dates and include whole intervals, even before the first selected date; "
-                    "intervals outside the record-end span do not extend the denominator. "
+                    "Filters select UTC record-end dates and include whole intervals, even before the first selected date. "
                     "Records ending outside the filter are excluded even if they overlap it. "
                     "Last 12 Months selects the 12 calendar months ending today in UTC. "
                     "These corrected clocks replace the previous inconsistent hourly and averaging calculations.",
@@ -1096,7 +1096,7 @@ class OverviewTab:
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
     def _build_listening_clock(self) -> html.Div:
-        """Compare UTC hourly averages over inclusive record-end date spans.
+        """Compare UTC hourly averages over inclusive contribution date spans.
 
         :return: Two polar charts, or a message for an empty record set
         """
@@ -1119,15 +1119,26 @@ class OverviewTab:
             dates = pd.to_datetime(
                 records["timestamp"], utc=True, format="mixed"
             ).dt.date
-            days = (dates.max() - dates.min()).days + 1
-            averages.append(average_hourly_utc(allocated, denominator_days=days))
+            first, last = dates.min(), dates.max()
+            if not allocated.empty:
+                first = min(first, allocated["date"].min())
+                last = max(last, allocated["date"].max())
+            days = (last - first).days + 1
+            averages.append(
+                (
+                    average_hourly_utc(allocated, denominator_days=days),
+                    first,
+                    last,
+                    days,
+                )
+            )
 
         hours_labels = [f"{h:02d}:00 UTC" for h in range(24)]
         theta_vals = [h * 15 for h in range(24)]
         shared_r_max = (
             max(
                 (
-                    float(avg["avg_minutes_listened"].max())
+                    float(avg[0]["avg_minutes_listened"].max())
                     for avg in averages
                     if avg is not None
                 ),
@@ -1166,9 +1177,10 @@ class OverviewTab:
                     style={"color": TEXT_SECONDARY},
                 )
             else:
+                values, first, last, days = avg
                 fig = go.Figure(
                     go.Barpolar(
-                        r=avg["avg_minutes_listened"].tolist(),
+                        r=values["avg_minutes_listened"].tolist(),
                         theta=theta_vals,
                         width=[12] * 24,
                         name=title,
@@ -1183,13 +1195,16 @@ class OverviewTab:
                     polar=polar_layout,
                     showlegend=False,
                     title=dict(
-                        text=title,
+                        text=(
+                            f"{title}<br><sup>Observed contribution span (UTC)<br>"
+                            f"{first} to {last} ({days} {'day' if days == 1 else 'days'})</sup>"
+                        ),
                         font=dict(color=WHITE, size=14),
                         x=0.5,
                         xanchor="center",
                     ),
                     height=400,
-                    margin=dict(l=40, r=40, t=50, b=40),
+                    margin=dict(l=40, r=40, t=90, b=40),
                 )
                 content = dcc.Graph(figure=fig, config={"displayModeBar": False})
             charts.append(

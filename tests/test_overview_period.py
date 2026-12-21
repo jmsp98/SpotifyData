@@ -51,7 +51,9 @@ def test_overview_selection_and_details_follow_utc_dates(pipeline_data):
     assert '"name": "Last 12 Months"' not in result
     assert "Selected period (UTC)" in result
     assert "whole intervals" in result
-    assert "do not extend the denominator" in result
+    assert "Observed contribution span" in result
+    assert "Only silent days inside" in result
+    assert "window edges without observations" in result
     assert "not evidence of complete history" in result
     detail = _request(
         client,
@@ -237,10 +239,14 @@ def test_clock_selected_intervals_cross_midnight_and_include_silent_days(history
     clock = OverviewTab(selected, data)._build_listening_clock()
     selected_trace = clock.children[0].children.figure.data[0]
     baseline = clock.children[1].children.figure.data[0]
-    assert selected_trace.r[23] == pytest.approx(20000 / 60000 / 3)
-    assert selected_trace.r[0] == pytest.approx(10000 / 60000 / 3)
-    assert selected_trace.r[1] == pytest.approx(120000 / 60000 / 3)
-    assert sum(selected_trace.r) == pytest.approx(150000 / 60000 / 3)
+    assert selected_trace.r[23] == pytest.approx(20000 / 60000 / 4)
+    assert selected_trace.r[0] == pytest.approx(10000 / 60000 / 4)
+    assert selected_trace.r[1] == pytest.approx(120000 / 60000 / 4)
+    assert sum(selected_trace.r) == pytest.approx(150000 / 60000 / 4)
+    assert (
+        "2023-12-31 to 2024-01-03"
+        in clock.children[0].children.figure.layout.title.text
+    )
     assert sum(baseline.r) == pytest.approx(270000 / 60000 / 5)
 
 
@@ -256,9 +262,10 @@ def test_clock_empty_and_zero_duration_have_distinct_meanings(pipeline_data):
     zeros["msPlayed"] = 0
     clock = OverviewTab({**pipeline_data, "records": zeros})._build_listening_clock()
     assert list(clock.children[1].children.figure.data[0].r) == [0] * 24
+    assert "1 day)" in clock.children[1].children.figure.layout.title.text
 
 
-def test_clock_zero_duration_endpoints_extend_span_but_midnight_spill_does_not(
+def test_clock_zero_duration_endpoints_and_midnight_spill_extend_span(
     pipeline_data, monkeypatch
 ):
     from datetime import datetime, timezone
@@ -281,13 +288,56 @@ def test_clock_zero_duration_endpoints_extend_span_but_midnight_spill_does_not(
     recent = clock.children[0].children.figure.data[0]
     baseline = clock.children[1].children.figure.data[0]
     for trace in (recent, baseline):
-        assert trace.r[23] == pytest.approx(20000 / 60000 / 3)
-        assert trace.r[0] == pytest.approx(10000 / 60000 / 3)
-        assert sum(trace.r) == pytest.approx(30000 / 60000 / 3)
+        assert trace.r[23] == pytest.approx(20000 / 60000 / 4)
+        assert trace.r[0] == pytest.approx(10000 / 60000 / 4)
+        assert sum(trace.r) == pytest.approx(30000 / 60000 / 4)
     one_record = OverviewTab(
         {**pipeline_data, "records": records.iloc[:1]}
     )._build_listening_clock()
-    assert sum(one_record.children[1].children.figure.data[0].r) == pytest.approx(0.5)
+    assert sum(one_record.children[1].children.figure.data[0].r) == pytest.approx(0.25)
+
+
+def test_clock_exact_midnight_endpoint_counts_even_when_only_previous_day_allocated(
+    pipeline_data, monkeypatch
+):
+    from datetime import datetime
+    from src.dashboard.tabs import overview
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2024, 1, 2, tzinfo=tz)
+
+    monkeypatch.setattr(overview, "datetime", FixedClock)
+    records = pd.DataFrame({"timestamp": ["2024-01-01T00:00:00Z"], "msPlayed": [60000]})
+    clock = OverviewTab({**pipeline_data, "records": records})._build_listening_clock()
+    for chart in clock.children:
+        assert chart.children.figure.data[0].r[23] == pytest.approx(0.5)
+        assert "2023-12-31 to 2024-01-01" in chart.children.figure.layout.title.text
+        assert "2 days" in chart.children.figure.layout.title.text
+
+
+def test_clock_sparse_year_uses_contribution_span_not_full_selected_year(history_dir):
+    from src.pipeline.runner import RunPipeline
+
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = [
+        {**template, "ts": "2024-06-10T12:00:00Z", "ms_played": 60000},
+        {**template, "ts": "2024-06-12T12:00:00Z", "ms_played": 60000},
+        {**template, "ts": "2025-01-01T00:00:10Z", "ms_played": 30000},
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(history_dir)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    selected = select_period(data, "year", year=2024)
+    clock = OverviewTab(selected, data)._build_listening_clock()
+    chart = clock.children[0].children.figure
+    assert chart.data[0].r[11] == pytest.approx(2 / 3)
+    assert sum(chart.data[0].r) == pytest.approx(2 / 3)
+    assert "2024-06-10 to 2024-06-12" in chart.layout.title.text
+    assert "3 days" in chart.layout.title.text
 
 
 def test_clock_rolling_selection_uses_utc_dates_and_excludes_future(
@@ -320,9 +370,9 @@ def test_clock_rolling_selection_uses_utc_dates_and_excludes_future(
     clock = OverviewTab(pipeline.get_all_data())._build_listening_clock()
     recent = clock.children[0].children.figure.data[0]
     baseline = clock.children[1].children.figure.data[0]
-    assert recent.r[23] == pytest.approx(1 / 366)
-    assert recent.r[11] == pytest.approx(1 / 366)
-    assert sum(recent.r) == pytest.approx(2 / 366)
+    assert recent.r[23] == pytest.approx(1 / 367)
+    assert recent.r[11] == pytest.approx(1 / 367)
+    assert sum(recent.r) == pytest.approx(2 / 367)
     assert baseline.r[23] == pytest.approx(3 / 368)
     assert baseline.r[11] == pytest.approx(1 / 368)
     assert sum(baseline.r) == pytest.approx(4 / 368)

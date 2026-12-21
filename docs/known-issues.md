@@ -9,9 +9,10 @@ the affected cases with synthetic regression tests before changing them.
   is not reliable evidence of the listener's historical timezone.
 - **Confirmed: dashboard clocks still use inconsistent calculations.** The
   Overview clocks allocate whole intervals in UTC and average over each inclusive
-  UTC record-end date span, including silent days. Your Music in Full still
-  groups durations by UTC end hour with its own averaging convention. Correcting
-  that view remains follow-up work; see `docs/hourly-calculation.md`.
+  UTC contribution and record-end date span, including silent days inside it.
+  Your Music in Full still groups durations by UTC end hour with its own
+  averaging convention. Correcting that view remains follow-up work; see
+  `docs/hourly-calculation.md`.
 - **Confirmed: song detail selection conflates names.** Overview and yearly
   song detail controls use the song title without the artist, so same-title
   songs can be combined. Album detail controls use both album and artist.

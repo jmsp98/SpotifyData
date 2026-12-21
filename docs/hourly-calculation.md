@@ -46,10 +46,12 @@ Monthly averages cannot themselves be summed to recover total duration unless
 weighted by each month's denominator; use `listening_ms` for conserved totals.
 
 The Overview clocks allocate selected whole intervals in UTC. Each comparison
-uses the inclusive calendar-day span from its first to last included UTC
-record-end date. Silent days count; zero-duration record ends can extend the
-span. An interval can contribute outside that span without increasing the
-denominator. Empty record sets have no average.
+uses the inclusive calendar-day span covering all allocated UTC dates and all
+included UTC record-end dates, including zero-duration ends. An interval can
+extend the span before the selected dates. Silent days inside the span count;
+selected-window edges without observations do not. This is not a mean over a
+fixed calendar window. Each clock labels its own span and day count; empty
+record sets have no average.
 The recent comparison uses the shared rolling 12-calendar-month UTC end-date
 selection. These replace the old fixed-365-day end-hour calculation and the
 unweighted mean of monthly recorded-day averages. The existing daily output
