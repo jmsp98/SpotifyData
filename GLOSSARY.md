@@ -61,5 +61,17 @@ _Avoid_: Match rate, hit rate
 ### Discovery
 
 **Discovery**:
-The first time an artist appears in included imported history. It says nothing about earlier listening that is not in the export.
+The earliest dated included record credited to an artist across the full imported history, including records shorter than a play. The discovery cohort contains artists whose first appearance's UTC end date falls in the selected period. It says nothing about earlier listening that is not in the export or is excluded.
 _Avoid_: New artist, first listen
+
+**Qualifying play**:
+For discovery outcomes, a dated included record of at least 30 seconds and at most one hour, credited to the artist. Each source record counts once for an artist even if the same name is credited in multiple roles; separate source records count separately, including overlapping imports. Main, featured and remix names use the existing full-history credit inference, which can miss or misidentify artists.
+
+**Breakthrough**:
+The earliest qualifying play at or after discovery ending a rolling window of 30 exact days with at least five qualifying plays on at least two UTC dates, counting only plays at or after discovery. The window excludes its start and includes its end. If no breakthrough is found, observation is insufficient when less than 30 exact days separate discovery and the last dated included record across all artists; otherwise it is not observed. Neither outcome rules out a later breakthrough.
+
+**Return**:
+At least one qualifying play credited to the artist in a follow-up window after discovery. The two windows are more than zero and up to 30 exact days, and more than 30 and up to 90 exact days; discovery itself does not count. A window is eligible for the return denominator only when its end is at or before the last dated included record across all artists. Otherwise follow-up is insufficient, even when a return has already been seen. The numerator is eligible artists with a return; the denominator is all eligible cohort artists.
+
+**Discovery observation window**:
+The earliest through latest dated included record across all artists. Outcomes use the full imported history, including records after the selected cohort period, and are not knowledge available at discovery. The window does not guarantee continuous coverage; missing imports or excluded records can hide discoveries, breakthroughs and returns.
