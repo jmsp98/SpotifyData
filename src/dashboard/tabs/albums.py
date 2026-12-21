@@ -1,6 +1,7 @@
 """Album rankings for the shared period and its constituent years."""
 
 import json
+from decimal import Decimal, localcontext
 from typing import Callable
 from uuid import uuid4
 
@@ -26,6 +27,47 @@ from src.pipeline.constants import MIN_PLAY_MS
 _TOP_N = 10
 _MIN_ALBUM_TRACKS = 5
 _ALBUM_KEY = ["albumName", "artistName"]
+
+
+def _sum_milliseconds(values: pd.Series) -> Decimal:
+    """Sum validated durations without discarding fractional milliseconds.
+
+    :param values: Validated record durations in milliseconds
+    :return: Exact sum of their decimal representations
+    """
+    durations = [Decimal(str(value)) for value in values]
+    fractional_digits = max(
+        (max(0, -value.as_tuple().exponent) for value in durations), default=0
+    )
+    with localcontext() as context:
+        context.prec = max(
+            28, len(str(3_600_000 * len(durations))) + fractional_digits + 2
+        )
+        return sum(durations, Decimal(0))
+
+
+def _listening_time(total: Decimal) -> str:
+    """Format included milliseconds without rounding or scientific notation.
+
+    :param total: Sum of record durations in milliseconds
+    :return: Hours, minutes and seconds, retaining fractional seconds
+    """
+    with localcontext() as context:
+        context.prec = max(
+            28, len(total.as_tuple().digits) + abs(total.as_tuple().exponent) + 4
+        )
+        hours, remainder = divmod(total, Decimal(3_600_000))
+        minutes, remainder = divmod(remainder, Decimal(60_000))
+        seconds = format(remainder / 1000, "f")
+    if "." in seconds:
+        seconds = seconds.rstrip("0").rstrip(".")
+    parts = []
+    if hours:
+        parts.append(f"{int(hours):,} {'hour' if hours == 1 else 'hours'}")
+    if minutes or hours:
+        parts.append(f"{int(minutes)} {'minute' if minutes == 1 else 'minutes'}")
+    parts.append(f"{seconds} {'second' if seconds == '1' else 'seconds'}")
+    return " ".join(parts)
 
 
 class AlbumsTab:
@@ -62,9 +104,24 @@ class AlbumsTab:
             else []
         )
 
-    def get_layout(self) -> html.Div:
+    def album_option(self, album: object, artist: object) -> dict | None:
+        """Resolve an exact observed album identity for browser navigation.
+
+        :param album: Exact album title
+        :param artist: Exact album artist
+        :return: Search option or None if the pair is not observed
+        """
+        if not isinstance(album, str) or not isinstance(artist, str):
+            return None
+        return self._album_options.get(json.dumps([album, artist]))
+
+    def get_layout(
+        self, option: dict | None = None, focus: dict | None = None
+    ) -> html.Div:
         """Build the stable Albums tab container.
 
+        :param option: Optional validated album search option
+        :param focus: Optional browser-local focus request
         :return: Div containing the album results
         """
         return html.Div(
@@ -84,10 +141,12 @@ class AlbumsTab:
                     ),
                     placeholder="Search by album or artist...",
                     searchable=True,
+                    value=option["value"] if option else None,
                     style={"backgroundColor": CARD_BG},
                 ),
-                dcc.Store(id="album-profile-focus-request"),
+                dcc.Store(id="album-profile-focus-request", data=focus),
                 dcc.Store(id="album-profile-focus-complete"),
+                html.Div(id="album-profile-context", role="status"),
                 html.Div(id="album-profile"),
                 html.Div(self._build_results(), id="albums-results"),
             ]
@@ -175,17 +234,37 @@ class AlbumsTab:
             value = json.dumps([identity["album"], identity["artist"]])
             if value not in self._album_options:
                 raise PreventUpdate
-            return value, {"value": value, "event": uuid4().hex}
+            return value, {
+                "value": value,
+                "event": uuid4().hex,
+                "year": identity["year"],
+            }
+
+        @app.callback(
+            Output("album-profile-context", "children"),
+            Input("album-profile-focus-request", "data"),
+            Input("album-search", "value"),
+        )
+        def explain_ranking_scope(request, value):
+            if not isinstance(request, dict) or request.get("value") != value:
+                return ""
+            year = request.get("year")
+            if isinstance(year, int) and not isinstance(year, bool):
+                return (
+                    f"Opened from the {year} ranking. The profile uses the current "
+                    "shared period, so its totals may differ from that year row."
+                )
+            return ""
 
         app.clientside_callback(
             """
-            function(request, children, completed) {
+            function(request, children, style, completed) {
                 if (!request || request.event === completed) return window.dash_clientside.no_update;
                 const heading = document.getElementById('album-profile-heading');
-                if (!heading || heading.dataset.albumKey !== request.value || heading.offsetParent === null)
+                if (!style || style.display !== 'block' || !heading || heading.dataset.albumKey !== request.value || heading.offsetParent === null)
                     return window.dash_clientside.no_update;
                 const active = document.activeElement;
-                if (active === document.body || (active && active.classList.contains('ranking-lookup-button'))) {
+                if (active === document.body || (active && (active.classList.contains('ranking-lookup-button') || active.classList.contains('album-profile-handoff-button')))) {
                     heading.focus();
                     heading.scrollIntoView({block: 'nearest'});
                 }
@@ -195,6 +274,7 @@ class AlbumsTab:
             Output("album-profile-focus-complete", "data"),
             Input("album-profile-focus-request", "data"),
             Input("album-profile", "children"),
+            Input("tab-panel-albums", "style"),
             State("album-profile-focus-complete", "data"),
             prevent_initial_call=True,
         )
@@ -251,7 +331,7 @@ class AlbumsTab:
                 )
             plays = records[records["msPlayed"] >= MIN_PLAY_MS]
             totals = html.P(
-                f"{len(plays):,} plays | {records['msPlayed'].sum() / 1000:g} seconds listening time"
+                f"{len(plays):,} plays | {_listening_time(_sum_milliseconds(records['msPlayed']))} listening time"
             )
             tracks = records.assign(
                 trackName=records["trackName"].fillna("Unnamed track")
@@ -259,16 +339,21 @@ class AlbumsTab:
             grouped = (
                 tracks.groupby("trackName", dropna=False)
                 .agg(
-                    seconds=("msPlayed", lambda values: values.sum() / 1000),
+                    duration=("msPlayed", _sum_milliseconds),
                     plays=(
                         "msPlayed",
                         lambda values: int((values >= MIN_PLAY_MS).sum()),
                     ),
                 )
-                .sort_values(["plays", "seconds"], ascending=False)
+                .sort_values(["plays", "duration"], ascending=False)
             )
             track_rows = [
-                [str(i), str(name), str(int(row.plays)), f"{row.seconds:g}"]
+                [
+                    str(i),
+                    str(name),
+                    str(int(row.plays)),
+                    _listening_time(row.duration),
+                ]
                 for i, (name, row) in enumerate(grouped.iterrows(), 1)
             ]
             dated = records.assign(
@@ -277,7 +362,7 @@ class AlbumsTab:
                 ).dt.strftime("%Y-%m")
             )
             history = dated.groupby("month").agg(
-                seconds=("msPlayed", lambda values: values.sum() / 1000),
+                duration=("msPlayed", _sum_milliseconds),
                 plays=("msPlayed", lambda values: int((values >= MIN_PLAY_MS).sum())),
             )
             history_rows = [
@@ -285,7 +370,7 @@ class AlbumsTab:
                     str(i),
                     pd.Timestamp(f"{month}-01").strftime("%B %Y"),
                     str(int(row.plays)),
-                    f"{row.seconds:g}",
+                    _listening_time(row.duration),
                 ]
                 for i, (month, row) in enumerate(history.iterrows(), 1)
             ]
@@ -296,13 +381,13 @@ class AlbumsTab:
                     totals,
                     create_section_header("Observed tracks in selected period"),
                     create_ranked_table(
-                        ["#", "Observed track", "Plays", "Listening time (seconds)"],
+                        ["#", "Observed track", "Plays", "Listening time"],
                         track_rows,
                     ),
                     create_section_header("Listening history by UTC month"),
                     (
                         create_ranked_table(
-                            ["#", "UTC month", "Plays", "Listening time (seconds)"],
+                            ["#", "UTC month", "Plays", "Listening time"],
                             history_rows,
                         )
                         if history_rows
@@ -453,7 +538,11 @@ class AlbumsTab:
                         className="ranking-lookup-button",
                         disabled=not available,
                         **{
-                            "aria-label": f"View album profile for {key[0]} by {key[1]}"
+                            "aria-label": (
+                                f"View album profile for {key[0]} by {key[1]}, from {year} ranking, using the current shared period"
+                                if year is not None
+                                else f"View album profile for {key[0]} by {key[1]}"
+                            )
                         },
                     ),
                     key[1],

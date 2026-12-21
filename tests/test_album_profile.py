@@ -110,3 +110,64 @@ def test_search_handles_names_with_delimiters_and_quotes(history_dir):
     app.layout = tab.get_layout()
     tab.register_callbacks(app)
     assert "Brief" in profile(app, 'Album ||| "A"', "Artist|")
+
+
+def test_large_listening_time_is_readable_and_preserves_milliseconds(history_dir):
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = [
+        {
+            **template,
+            "ts": "2024-01-01T10:00:00Z",
+            "ms_played": 1_000_000,
+            "master_metadata_album_album_name": "Long",
+            "master_metadata_track_name": "Long track",
+        }
+        for _ in range(1001)
+    ]
+    records.append({**records[0], "ms_played": 123})
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(history_dir)
+    pipeline.run()
+    tab = AlbumsTab(pipeline.get_all_data())
+    app = Dash(__name__)
+    app.layout = tab.get_layout()
+    tab.register_callbacks(app)
+    result = profile(app, "Long", "Artist A")
+    assert result.count("278 hours 3 minutes 20.123 seconds") == 3
+    assert "e+" not in result
+
+
+def test_duration_thresholds_and_fractional_milliseconds(history_dir):
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = [
+        {
+            **template,
+            "ts": "2024-01-01T10:00:00Z",
+            "master_metadata_album_album_name": "Thresholds",
+            "master_metadata_track_name": name,
+            "ms_played": duration,
+        }
+        for name, duration in [
+            ("Below minute", 59999),
+            ("Minute", 60000),
+            ("Hour", 3600000),
+            ("Fraction", 0.125),
+            ("Tiny", 0.000000000000000000000000000001),
+        ]
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(history_dir)
+    pipeline.run()
+    tab = AlbumsTab(pipeline.get_all_data())
+    app = Dash(__name__)
+    app.layout = tab.get_layout()
+    tab.register_callbacks(app)
+    result = profile(app, "Thresholds", "Artist A")
+    assert "59.999 seconds" in result
+    assert "1 minute 0 seconds" in result
+    assert "1 hour 0 minutes 0 seconds" in result
+    assert "0.000125 seconds" in result
+    assert "0.000000000000000000000000000000001 seconds" in result
+    assert "1 hour 1 minute 59.999125000000000000000000000000001 seconds" in result

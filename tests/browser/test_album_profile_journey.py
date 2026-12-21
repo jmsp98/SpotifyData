@@ -21,6 +21,10 @@ def album_history(monkeypatch):
         path = pipeline._data_dir / "Streaming_History_Audio_a.json"
         records = json.loads(path.read_text(encoding="utf-8"))
         template = records[0]
+        records.extend(
+            {**template, "master_metadata_track_name": f"Old observed {i}"}
+            for i in range(3)
+        )
         for artist in ("Artist One", "Artist Two"):
             for i in range(5):
                 records.append(
@@ -101,3 +105,88 @@ def test_album_search_ranking_and_period(page):
         page.locator("#album-search").bounding_box()["width"]
         <= page.viewport_size["width"]
     )
+
+
+@pytest.mark.usefixtures("album_history")
+@pytest.mark.parametrize("page", [{"width": 1440, "height": 900}], indirect=True)
+def test_year_ranking_explains_shared_period_scope(page):
+    from playwright.sync_api import expect
+
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "button", name="Albums", exact=True
+    ).click()
+    ranking = page.locator("#albums-results")
+    expect(ranking).to_contain_text("All-Time Top 10 Albums")
+    ranking.get_by_role("button", name="2020", exact=True).click()
+    row = ranking.locator('[id*="albums-year-panel"]:visible').get_by_role(
+        "button",
+        name="View album profile for Synthetic Album by Synthetic Artist, from 2020 ranking, using the current shared period",
+    )
+    expect(row.locator("xpath=ancestor::tr")).to_contain_text("54")
+    row.click()
+    expect(page.locator("#album-profile")).to_contain_text("55 plays")
+    expect(page.locator("#album-profile-context")).to_contain_text("2020 ranking")
+    expect(page.locator("#album-profile-context")).to_contain_text(
+        "current shared period"
+    )
+    expect(page.locator("#genres-period")).to_contain_text("All imported history")
+
+
+@pytest.mark.usefixtures("album_history")
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_cross_tab_handoff_preserves_identity_period_and_focus(page):
+    from playwright.sync_api import expect
+
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "button", name="Songs", exact=True
+    ).click()
+    page.locator("#genres-period").click()
+    page.get_by_text("Year", exact=True).click()
+    expect(page.locator("#songs-results")).to_contain_text(
+        "Top 10 Songs in Selected Period"
+    )
+    page.evaluate(
+        """() => {
+        const button = document.createElement('button');
+        button.textContent = 'Synthetic Library handoff';
+        button.className = 'album-profile-handoff-button';
+        document.querySelector('#tab-panel-songs').prepend(button);
+        button.focus();
+        window.dash_clientside.set_props('album-profile-handoff', {data: {
+            albumName: 'Shared Album', artistName: 'Artist Two', event: 'first'
+        }});
+    }"""
+    )
+    heading = page.locator("#album-profile-heading")
+    expect(heading).to_have_text("Shared Album - Artist Two")
+    expect(heading).to_be_focused()
+    expect(page.locator("#album-profile")).to_contain_text("5 plays")
+    expect(page.locator("#album-profile")).not_to_contain_text("Artist One track")
+    expect(page.locator("#genres-period")).to_contain_text("Year")
+    expect(page.locator("#genres-year")).to_contain_text("2024")
+    navigation = page.get_by_role("navigation", name="Main navigation")
+    navigation.get_by_role("button", name="Songs", exact=True).click()
+    page.evaluate(
+        """() => window.dash_clientside.set_props('album-profile-handoff', {data: {
+        albumName: 'Shared Album', artistName: 'Missing Artist', event: 'invalid'
+    }})"""
+    )
+    expect(page.locator("#tab-panel-songs")).to_be_visible()
+    page.evaluate(
+        """() => {
+        document.querySelector('.album-profile-handoff-button').focus();
+        window.dash_clientside.set_props('album-profile-handoff', {data: {
+            albumName: 'Shared Album', artistName: 'Artist Two', event: 'second'
+        }});
+    }"""
+    )
+    expect(heading).to_have_text("Shared Album - Artist Two")
+    expect(heading).to_be_focused()
+    expect(page.locator("#genres-year")).to_contain_text("2024")
