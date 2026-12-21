@@ -209,6 +209,8 @@ def test_year_controls_preserve_layout_and_exclusive_selection(
         "marginBottom": "16px",
         "marginTop": "8px",
     }
+    assert buttons.role == "group"
+    assert getattr(buttons, "aria-label") == f"{name.capitalize()} rankings by year"
     base_style = {
         "padding": "8px 16px",
         "border": f"1px solid {CARD_BORDER}",
@@ -232,6 +234,8 @@ def test_year_controls_preserve_layout_and_exclusive_selection(
         (str(year), {"type": f"{name}-year-btn", "index": year}, 0, base_style)
         for year in years
     ]
+    assert all(b.type == "button" for b in buttons.children)
+    assert all(getattr(b, "aria-pressed") == "false" for b in buttons.children)
     assert container.id == f"{name}-year-container"
     assert [(p.id, p.style) for p in container.children] == [
         ({"type": f"{name}-year-panel", "index": year}, {"display": "none"})
@@ -259,9 +263,26 @@ def test_year_controls_preserve_layout_and_exclusive_selection(
         ]
         for kind in ("panel", "btn")
     ]
-    output = f"..{pattern('panel')}.style...{pattern('btn')}.style.."
+    outputs.append(
+        [
+            {
+                "id": {"type": f"{name}-year-btn", "index": year},
+                "property": "aria-pressed",
+            }
+            for year in years
+        ]
+    )
+    output = (
+        f"..{pattern('panel')}.style...{pattern('btn')}.style..."
+        f"{pattern('btn')}.aria-pressed.."
+    )
     client = DashboardApp(same_title_data).server.test_client()
-    for selected, counts in [(2023, [1, 0]), (2024, [1, 1]), (2024, [1, 2])]:
+    for selected, counts in [
+        (2023, [1, 0]),
+        (2024, [1, 1]),
+        (2024, [1, 2]),
+        (2023, [2, 2]),
+    ]:
         response = client.post(
             "/_dash-update-component",
             json={
@@ -293,6 +314,9 @@ def test_year_controls_preserve_layout_and_exclusive_selection(
             assert result[id_string("btn", year)]["style"] == (
                 active_style if year == selected else base_style
             )
+            assert result[id_string("btn", year)]["aria-pressed"] == (
+                "true" if year == selected else "false"
+            )
 
 
 @pytest.mark.parametrize("name", ["artists", "songs", "albums"])
@@ -320,8 +344,11 @@ def test_empty_year_controls_have_no_buttons_or_panels(name: str) -> None:
     response = app.server.test_client().post(
         "/_dash-update-component",
         json={
-            "output": f"..{pattern('panel')}.style...{pattern('btn')}.style..",
-            "outputs": [[], []],
+            "output": (
+                f"..{pattern('panel')}.style...{pattern('btn')}.style..."
+                f"{pattern('btn')}.aria-pressed.."
+            ),
+            "outputs": [[], [], []],
             "inputs": [{"id": pattern("btn"), "property": "n_clicks", "value": []}],
             "state": [
                 {"id": pattern(kind), "property": "id", "value": []}
