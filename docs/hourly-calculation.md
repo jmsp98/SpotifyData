@@ -51,7 +51,10 @@ included UTC record-end dates, including zero-duration ends. An interval can
 extend the span before the selected dates. Silent days inside the span count;
 selected-window edges without observations do not. This is not a mean over a
 fixed calendar window. Each clock labels its own span and day count; empty
-record sets have no average.
+record sets have no average. Records without a usable UTC end date cannot be
+placed on a clock and are excluded; the consumer does not suppress validation
+errors for dated records. In the current import pipeline, malformed or missing
+timestamps make durations unknown, so those rows do not enter `records`.
 The recent comparison uses the shared rolling 12-calendar-month UTC end-date
 selection. These replace the old fixed-365-day end-hour calculation and the
 unweighted mean of monthly recorded-day averages. The existing daily output

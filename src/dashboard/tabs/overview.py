@@ -346,6 +346,7 @@ class OverviewTab:
                     "the first to last UTC dates containing allocated listening or an included record end, including zero-duration records. "
                     "Only silent days inside that span count; window edges without observations do not count. "
                     "Dates are not evidence of complete history or your historical timezone. "
+                    "Records without a usable UTC end date cannot be placed on the clocks and are excluded. "
                     "Filters select UTC record-end dates and include whole intervals, even before the first selected date. "
                     "Records ending outside the filter are excluded even if they overlap it. "
                     "Last 12 Months selects the 12 calendar months ending today in UTC. "
@@ -1113,12 +1114,21 @@ class OverviewTab:
         averages = []
         for records in (comparison, all_records):
             if records.empty:
-                averages.append(None)
+                averages.append(
+                    (None, "No included records; no observed span to average.")
+                )
+                continue
+            timestamps = pd.to_datetime(
+                records["timestamp"], utc=True, format="mixed", errors="coerce"
+            )
+            records = records.loc[timestamps.notna()]
+            if records.empty:
+                averages.append(
+                    (None, "No dated included records; no observed span to average.")
+                )
                 continue
             allocated = allocate_hourly_utc(records)
-            dates = pd.to_datetime(
-                records["timestamp"], utc=True, format="mixed"
-            ).dt.date
+            dates = timestamps.loc[timestamps.notna()].dt.date
             first, last = dates.min(), dates.max()
             if not allocated.empty:
                 first = min(first, allocated["date"].min())
@@ -1140,7 +1150,7 @@ class OverviewTab:
                 (
                     float(avg[0]["avg_minutes_listened"].max())
                     for avg in averages
-                    if avg is not None
+                    if avg[0] is not None
                 ),
                 default=0,
             )
@@ -1171,9 +1181,9 @@ class OverviewTab:
         for avg, title, colour in zip(
             averages, (label, "All Time (UTC)"), (ACCENT, ACCENT_2)
         ):
-            if avg is None:
+            if avg[0] is None:
                 content = html.P(
-                    f"{title}: No included records; no observed span to average.",
+                    f"{title}: {avg[1]}",
                     style={"color": TEXT_SECONDARY},
                 )
             else:

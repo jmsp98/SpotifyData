@@ -265,6 +265,78 @@ def test_clock_empty_and_zero_duration_have_distinct_meanings(pipeline_data):
     assert "1 day)" in clock.children[1].children.figure.layout.title.text
 
 
+@pytest.mark.parametrize("all_undated", [False, True])
+def test_pipeline_malformed_timestamps_never_enter_clock_records(
+    history_dir, all_undated
+):
+    from src.pipeline.runner import RunPipeline
+
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = [
+        {**template, "ts": "invalid timestamp", "ms_played": 60000},
+        {**template, "ts": None, "ms_played": 0},
+        {key: value for key, value in template.items() if key != "ts"},
+    ]
+    if not all_undated:
+        records.extend(
+            [
+                {**template, "ts": "2024-06-10T12:00:00Z", "ms_played": 60000},
+                {**template, "ts": "2024-06-12T12:00:00Z", "ms_played": 0},
+            ]
+        )
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(history_dir)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    assert data["unknown_duration_timestamps"]["timestamp"].isna().sum() == 3
+    assert data["records"]["timestamp"].notna().all()
+    assert len(data["records"]) == (0 if all_undated else 2)
+    clock = OverviewTab(data)._build_listening_clock()
+    if not all_undated:
+        baseline = clock.children[1].children.figure.data[0]
+        assert baseline.r[11] == pytest.approx(1 / 3)
+    client = DashboardApp(data).server.test_client()
+    result = _request(client, "overview-content", _selection("all"))
+    assert "without a usable UTC end date" in result
+    if all_undated:
+        assert "No included records" in result
+    else:
+        assert "2024-06-10 to 2024-06-12" in result
+
+
+def test_clock_excludes_undated_records_without_hiding_invalid_durations(pipeline_data):
+    records = pd.DataFrame(
+        {
+            "timestamp": ["2024-06-10T12:00:00Z", None, "invalid", pd.NaT],
+            "msPlayed": [60000, 120000, 30000, 0],
+        }
+    )
+    clock = OverviewTab({**pipeline_data, "records": records})._build_listening_clock()
+    baseline = clock.children[1].children.figure
+    assert sum(baseline.data[0].r) == pytest.approx(1)
+    assert "2024-06-10 to 2024-06-10" in baseline.layout.title.text
+    all_undated = OverviewTab(
+        {**pipeline_data, "records": records.iloc[1:]}
+    )._build_listening_clock()
+    assert "No included records" in str(all_undated.children[0].children)
+    assert "No dated included records" in str(all_undated.children[1].children)
+    zero_and_undated = records.iloc[[0, 1]].copy()
+    zero_and_undated.loc[0, "msPlayed"] = 0
+    selected = OverviewTab(
+        {**pipeline_data, "records": zero_and_undated}, pipeline_data
+    )
+    zero_clock = selected._build_listening_clock().children[0].children.figure
+    assert list(zero_clock.data[0].r) == [0] * 24
+    assert "2024-06-10 to 2024-06-10" in zero_clock.layout.title.text
+    for invalid_duration in (-1, float("nan"), 3600001):
+        records.loc[0, "msPlayed"] = invalid_duration
+        with pytest.raises(
+            ValueError, match="Hourly allocation requires valid included records"
+        ):
+            OverviewTab({**pipeline_data, "records": records})._build_listening_clock()
+
+
 def test_clock_zero_duration_endpoints_and_midnight_spill_extend_span(
     pipeline_data, monkeypatch
 ):
