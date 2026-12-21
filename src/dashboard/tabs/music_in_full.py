@@ -7,8 +7,7 @@ UI feedback round restructure:
   - Top 10 tables (artists/songs/albums) — no click-to-expand detail.
   - Below tables: artist buttons → song buttons → album buttons.
   - Selected buttons: cyan bg + white text.
-  - Listening clock: two separate polar charts (L12M=year cyan left,
-    all-time/compare amber right).
+  - Listening clock: selected year and optional comparison in UTC.
   - Removed: stacked bar for top 10 artists, weekly listening plots.
   - Monthly listening: proper monthly average from complete 12-month
     periods only, units in DAYS.
@@ -60,6 +59,8 @@ from src.pipeline.listening_analytics import (
     calculate_monthly_listening,
     find_legacy_discoveries,
 )
+from src.pipeline.hourly import allocate_hourly_utc, average_hourly_utc
+from src.pipeline.period import select_period_records
 
 _TOP_N = 10
 _DISCOVERY_N = 20
@@ -1033,7 +1034,7 @@ class YourMusicInFullTab:
             album_buttons,
             html.Div(id="music-in-full-album-detail", style={"marginTop": "8px"}),
             create_section_header("Daily Listening Behaviour"),
-            self._build_listening_clock(year_records, year, compare),
+            self._build_listening_clock(year, compare),
             create_section_header("Monthly Listening"),
             self._build_monthly_bars(year_records, year, compare),
             create_section_header(f"New Discoveries — {year}"),
@@ -1162,71 +1163,56 @@ class YourMusicInFullTab:
 
     def _build_listening_clock(
         self,
-        year_plays: pd.DataFrame,
         year: int,
-        compare=None,
+        compare: int | str | None = None,
     ) -> html.Div:
-        """Build two separate polar charts side by side.
+        """Compare UTC hourly averages over inclusive contribution spans.
 
-        Left: Selected year (cyan). Right: Compare period (amber) or blank.
-
-        :param year_plays: Plays for the selected year
         :param year: Selected year
-        :param compare: Comparison target or None
-        :return: Div with two polar charts
+        :param compare: Comparison year, all-time average, or None
+        :return: Div with clocks and their calculation policy
         """
-        all_plays = self._data["records"]
-
-        # Year hourly data
-        n_days_year = max(
-            (
-                pd.to_datetime(year_plays["timestamp"]).dt.date.nunique()
-                if not year_plays.empty
-                else 1
-            ),
-            1,
+        records = self._data["records"]
+        timestamps = pd.to_datetime(
+            records["timestamp"], utc=True, format="mixed", errors="coerce"
         )
-        year_avg_mins = (
-            year_plays.groupby(pd.to_datetime(year_plays["timestamp"]).dt.hour)[
-                "msPlayed"
+        undated_count = int(timestamps.isna().sum())
+        records = records.loc[timestamps.notna()]
+
+        def clock_data(target: int | str) -> tuple[pd.Series, str] | None:
+            selected = (
+                select_period_records(records, "all")
+                if target == "avg"
+                else select_period_records(records, "year", year=int(target))
+            )
+            if selected.empty:
+                return None
+            dates = pd.to_datetime(
+                selected["timestamp"], utc=True, format="mixed"
+            ).dt.date
+            first, last = dates.min(), dates.max()
+            allocated = allocate_hourly_utc(selected)
+            if not allocated.empty:
+                first = min(first, allocated["date"].min())
+                last = max(last, allocated["date"].max())
+            days = (last - first).days + 1
+            averages = average_hourly_utc(allocated, denominator_days=days)[
+                "avg_minutes_listened"
             ]
-            .sum()
-            .reindex(range(24), fill_value=0)
-            / 60000
-            / n_days_year
-        )
+            day_label = "day" if days == 1 else "days"
+            span = f"Observed contribution span: {first.strftime('%d %B %Y')} to {last.strftime('%d %B %Y')} UTC ({days} {day_label})"
+            return averages, span
 
-        hours_labels = [f"{h}:00" for h in range(24)]
+        year_data = clock_data(year)
+        comp_data = clock_data(compare) if compare is not None else None
+        comp_label = str(compare) if compare != "avg" else "All-Time Average"
+        available = [
+            item[0].max() for item in (year_data, comp_data) if item is not None
+        ]
+        shared_r_max = max(available, default=0) * 1.1 or 1
+
+        hours_labels = [f"{h:02d}:00 UTC" for h in range(24)]
         theta_vals = [h * 15 for h in range(24)]
-
-        # Compute comparison series if comparison selected
-        if compare is not None:
-            comp_plays = self._get_compare_plays(all_plays, compare)
-            comp_label = str(compare) if compare != "avg" else "All-Time Avg"
-
-            n_days_comp = max(
-                (
-                    pd.to_datetime(comp_plays["timestamp"]).dt.date.nunique()
-                    if not comp_plays.empty
-                    else 1
-                ),
-                1,
-            )
-            comp_avg_mins = (
-                comp_plays.groupby(pd.to_datetime(comp_plays["timestamp"]).dt.hour)[
-                    "msPlayed"
-                ]
-                .sum()
-                .reindex(range(24), fill_value=0)
-                / 60000
-                / n_days_comp
-            )
-            # Shared radial max with 10% headroom
-            shared_r_max = (
-                max(float(year_avg_mins.max()), float(comp_avg_mins.max())) * 1.1
-            )
-        else:
-            shared_r_max = float(year_avg_mins.max()) * 1.1
 
         polar_layout = dict(
             bgcolor=DARK_SURFACE,
@@ -1243,59 +1229,38 @@ class YourMusicInFullTab:
                 period=360,
                 tickmode="array",
                 tickvals=theta_vals,
-                ticktext=hours_labels,
+                ticktext=[f"{h:02d}:00" for h in range(24)],
             ),
         )
 
-        # Left chart — selected year (cyan)
-        fig_year = go.Figure()
-        fig_year.add_trace(
-            go.Barpolar(
-                r=year_avg_mins.values,
-                theta=theta_vals,
-                width=[12] * 24,
-                name=str(year),
-                marker_color=ACCENT,
-                opacity=0.75,
-                hovertemplate=("%{customdata}<br>%{r:.1f} min/day<extra></extra>"),
-                customdata=hours_labels,
-            )
-        )
-        fig_year.update_layout(
-            **PLOTLY_LAYOUT,
-            polar=polar_layout,
-            showlegend=False,
-            title=dict(
-                text=str(year),
-                font=dict(color=WHITE, size=14),
-                x=0.5,
-                xanchor="center",
-            ),
-            height=400,
-            margin=dict(l=40, r=40, t=50, b=40),
-        )
-
-        # Right side — comparison chart or blank dark box
-        if compare is not None:
-            fig_comp = go.Figure()
-            fig_comp.add_trace(
+        def clock(
+            item: tuple[pd.Series, str] | None, label: str, colour: str
+        ) -> html.Div:
+            if item is None:
+                return html.Div(
+                    f"{label}: No dated included records for a clock.",
+                    style={"color": TEXT_SECONDARY, "padding": "20px"},
+                )
+            averages, span = item
+            fig = go.Figure()
+            fig.add_trace(
                 go.Barpolar(
-                    r=comp_avg_mins.values,
+                    r=averages.tolist(),
                     theta=theta_vals,
                     width=[12] * 24,
-                    name=comp_label,
-                    marker_color=ACCENT_2,
-                    opacity=0.6,
+                    name=label,
+                    marker_color=colour,
+                    opacity=0.75,
                     hovertemplate=("%{customdata}<br>%{r:.1f} min/day<extra></extra>"),
                     customdata=hours_labels,
                 )
             )
-            fig_comp.update_layout(
+            fig.update_layout(
                 **PLOTLY_LAYOUT,
                 polar=polar_layout,
                 showlegend=False,
                 title=dict(
-                    text=comp_label,
+                    text=f"{label} (UTC)",
                     font=dict(color=WHITE, size=14),
                     x=0.5,
                     xanchor="center",
@@ -1303,29 +1268,54 @@ class YourMusicInFullTab:
                 height=400,
                 margin=dict(l=40, r=40, t=50, b=40),
             )
-            right_content = dcc.Graph(figure=fig_comp, config={"displayModeBar": False})
-        else:
-            right_content = html.Div(
-                style={
-                    "backgroundColor": DARK_SURFACE,
-                    "borderRadius": "8px",
-                    "height": "400px",
-                    "width": "100%",
-                },
+            return html.Div(
+                [
+                    dcc.Graph(figure=fig, config={"displayModeBar": False}),
+                    html.P(
+                        span, style={"color": TEXT_SECONDARY, "textAlign": "center"}
+                    ),
+                ]
             )
 
         return html.Div(
             [
-                html.Div(
-                    dcc.Graph(figure=fig_year, config={"displayModeBar": False}),
-                    style={"flex": "1", "minWidth": "0"},
+                html.P(
+                    "Clocks show average minutes per UTC calendar day over each observed "
+                    "contribution span, from the earliest to the latest included record end "
+                    "date or date with allocated listening time, including silent days in "
+                    "between. Years include records ending on either UTC boundary date; "
+                    "each selected record's whole listening interval counts, even before "
+                    "the year begins. Records ending outside the year are excluded. "
+                    "Skips and zero-duration records are included; records without a valid "
+                    "UTC end date, unknown durations and overlong durations are excluded. "
+                    "Imported history may be incomplete; UTC is "
+                    "not necessarily your local time.",
+                    style={"color": TEXT_SECONDARY, "fontSize": "12px"},
                 ),
-                html.Div(
-                    right_content,
-                    style={"flex": "1", "minWidth": "0"},
+                (
+                    html.P(
+                        f"{undated_count} included record{'s' if undated_count != 1 else ''} "
+                        "without a valid UTC end date excluded from the clocks.",
+                        style={"color": TEXT_SECONDARY, "fontSize": "12px"},
+                    )
+                    if undated_count
+                    else None
+                ),
+                dbc.Row(
+                    [
+                        dbc.Col(clock(year_data, str(year), ACCENT), md=6),
+                        dbc.Col(
+                            (
+                                clock(comp_data, comp_label, ACCENT_2)
+                                if compare is not None
+                                else html.Div()
+                            ),
+                            md=6,
+                        ),
+                    ],
+                    className="g-3",
                 ),
             ],
-            style={"display": "flex", "gap": "16px"},
         )
 
     def _build_monthly_bars(
@@ -1560,7 +1550,7 @@ class YourMusicInFullTab:
         daily = self._data["listeningpattern_daily"]
 
         if compare == "avg":
-            years = sorted(records["year"].unique())
+            years = sorted(records["year"].dropna().unique())
             n_years = max(len(years), 1)
             comp_hours = records["msPlayed"].sum() / 3600000 / n_years
             comp_plays = len(all_plays) / n_years
@@ -1679,7 +1669,7 @@ class YourMusicInFullTab:
         all_plays = self._data.get("records")
         if all_plays is None or "year" not in all_plays.columns:
             return []
-        return sorted(int(y) for y in all_plays["year"].unique())
+        return sorted(int(y) for y in all_plays["year"].dropna().unique())
 
     def _get_year_daily(self, daily: pd.DataFrame, year: int) -> pd.DataFrame:
         """Filter daily listening data to a specific year.

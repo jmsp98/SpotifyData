@@ -110,7 +110,8 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
     assert entry["interactions"][0]["errors"] == {}
     interactions = entry["interactions"][0]["interactions"]
     assert interactions["tab:overview:first"]["response_bytes"] > 499
-    # Visibility includes one small style result per navigation item.
-    assert interactions["tab:overview:revisit"]["response_bytes"] <= 600
+    # The 643-byte synthetic baseline includes 99 bytes for main's two new
+    # navigation panels; retain the old 56-byte headroom above the baseline.
+    assert interactions["tab:overview:revisit"]["response_bytes"] <= 699
     assert "lookup:artist:custom:first" in interactions
     assert repo_cache.exists() == existed_before

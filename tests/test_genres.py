@@ -225,7 +225,7 @@ def test_genres_layout_with_empty_records_has_no_year_options(
     )
     assert year_control.children.options == []
     assert year_control.children.value is None
-    assert "Genres and Lookup" in _json(layout)
+    assert "Genres, Lookup and Platform and shuffle" in _json(layout)
 
 
 def test_genres_layout_with_no_year_column_or_values(classified_data: dict) -> None:
@@ -346,7 +346,7 @@ def test_genres_year_and_cache_round_trip(
     assert "50.0%" in result
     assert "No included listening" in _update(cached, "styles", "time", "year", 2022)
     layout = _json(GenresTab(cached).get_period_layout())
-    assert "Genres and Lookup only" in layout
+    assert "Genres, Lookup and Platform and shuffle only" in layout
     assert "years may be incomplete" in layout
     assert '"value": "all"' in layout
 

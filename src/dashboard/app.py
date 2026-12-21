@@ -37,7 +37,9 @@ from src.dashboard.tabs.albums import AlbumsTab
 from src.dashboard.tabs.genres import GenresTab
 from src.dashboard.tabs.lookup import LookupTab
 from src.dashboard.tabs.rediscover import RediscoverTab
+from src.dashboard.tabs.returns import ReturnsTab
 from src.dashboard.tabs.day import DayTab
+from src.dashboard.tabs.platform import PlatformTab
 from src.dashboard.components import rank_top_artists
 from src.dashboard.history_coverage import history_coverage
 from src.dashboard.import_warning import has_identical_files, import_warning
@@ -82,10 +84,22 @@ NAV_ITEMS = [
     {"id": "songs", "label": "Songs", "icon": "bi bi-music-note-beamed", "short": "S"},
     {"id": "day", "label": "Day timeline", "icon": "bi bi-calendar-day", "short": "D"},
     {
+        "id": "platform",
+        "label": "Platform and shuffle",
+        "icon": "bi bi-speaker",
+        "short": "P",
+    },
+    {
         "id": "rediscover",
         "label": "Rediscover",
         "icon": "bi bi-arrow-counterclockwise",
         "short": "R",
+    },
+    {
+        "id": "returns",
+        "label": "Observed returns",
+        "icon": "bi bi-arrow-return-left",
+        "short": "Rt",
     },
     {"id": "albums", "label": "Albums", "icon": "bi bi-disc-fill", "short": "Al"},
     {"id": "genres", "label": "Genres", "icon": "bi bi-collection-fill", "short": "G"},
@@ -157,7 +171,9 @@ class DashboardApp:
             "genres": GenresTab(data),
             "lookup": lookup,
             "rediscover": RediscoverTab(data, lookup),
+            "returns": ReturnsTab(data, lookup),
             "day": DayTab(data),
+            "platform": PlatformTab(data),
         }
 
         self._setup_layout()
@@ -190,6 +206,7 @@ class DashboardApp:
                 dcc.Store(id="rediscover-lookup", storage_type="memory"),
                 dcc.Store(id="ranking-focus-request", storage_type="memory"),
                 dcc.Store(id="ranking-focus-complete", storage_type="memory"),
+                dcc.Store(id="returns-lookup", storage_type="memory"),
                 # Home is already rendered
                 dcc.Store(id="rendered-tabs", data=["home"]),
                 dcc.Location(id="url", refresh=False),
@@ -538,6 +555,7 @@ class DashboardApp:
         self._register_lazy_rendering()
         self._register_rediscover_navigation()
         self._register_ranking_navigation()
+        self._register_returns_navigation()
         self._register_artwork()
 
         # Let each tab register its own callbacks (e.g. Your Music in Full year picker,
@@ -694,7 +712,15 @@ class DashboardApp:
                 "display": (
                     "block"
                     if active_tab
-                    in ("overview", "artists", "songs", "albums", "genres", "lookup")
+                    in (
+                        "overview",
+                        "artists",
+                        "songs",
+                        "albums",
+                        "genres",
+                        "lookup",
+                        "platform",
+                    )
                     else "none"
                 ),
                 "marginBottom": "24px",
@@ -711,6 +737,7 @@ class DashboardApp:
                 "albums": "Albums",
                 "genres": "Genres",
                 "lookup": "Lookup",
+                "platform": "Platform and shuffle",
             }.get(active_tab, "")
 
     def _register_lazy_rendering(self) -> None:
@@ -885,6 +912,31 @@ class DashboardApp:
             State("ranking-focus-complete", "data"),
             prevent_initial_call=True,
         )
+
+    def _register_returns_navigation(self) -> None:
+        """Open a validated browser-local return in the all-time song profile."""
+
+        @self._app.callback(
+            Output("active-tab", "data", allow_duplicate=True),
+            Output("tab-panel-lookup", "children", allow_duplicate=True),
+            Output("rendered-tabs", "data", allow_duplicate=True),
+            Output("genres-period", "value", allow_duplicate=True),
+            Input("returns-lookup", "data"),
+            State("rendered-tabs", "data"),
+            prevent_initial_call=True,
+        )
+        def open_returned_song(identity, rendered):
+            if not isinstance(identity, dict):
+                raise dash.exceptions.PreventUpdate
+            option = self._tabs["lookup"].song_option(
+                identity.get("artist"), identity.get("track")
+            )
+            if option is None:
+                raise dash.exceptions.PreventUpdate
+            rendered = list(rendered or [])
+            if "lookup" not in rendered:
+                rendered.append("lookup")
+            return "lookup", self._tabs["lookup"].get_layout(option), rendered, "all"
 
     # ── Landing page ───────────────────────────────────────────────────────
 
