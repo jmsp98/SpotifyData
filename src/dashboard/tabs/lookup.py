@@ -147,10 +147,57 @@ class LookupTab:
             return None
         return self._all_song_options.get(f"{artist}|||{track}")
 
-    def get_layout(self, song: dict | None = None) -> html.Div:
+    def artist_option(self, artist: object) -> dict | None:
+        """Find an exact artist with a profile in this period.
+
+        :param artist: Exact pipeline artist name
+        :return: Dropdown option, or None when unavailable
+        """
+        if not isinstance(artist, str) or not artist.strip():
+            return None
+        summary = self._precomputed["artist_summary"]
+        if not summary["artistName"].eq(artist).any():
+            return None
+        return {"label": artist, "value": artist}
+
+    def period_option(
+        self,
+        kind: str,
+        artist: object,
+        track: object,
+        period: str,
+        year: int | None,
+        start_date: str | None,
+        end_date: str | None,
+    ) -> dict | None:
+        """Resolve an exact identity against the currently selected period.
+
+        :param kind: Artist or song profile type
+        :param artist: Exact artist name
+        :param track: Exact song name, if applicable
+        :param period: Shared period selection
+        :param year: Selected year, if applicable
+        :param start_date: Inclusive custom start date, if applicable
+        :param end_date: Inclusive custom end date, if applicable
+        :return: Dropdown option, or None when unavailable
+        """
+        try:
+            tab = self._get_period_tab(period, year, start_date, end_date)
+        except (ValueError, KeyError):
+            return None
+        if kind == "artist":
+            return tab.artist_option(artist)
+        if kind == "song":
+            return tab.song_option(artist, track)
+        return None
+
+    def get_layout(
+        self, song: dict | None = None, *, artist: dict | None = None
+    ) -> html.Div:
         """Build the Lookup tab layout with search dropdowns and comparison toggle.
 
         :param song: Optional validated song option to select initially
+        :param artist: Optional validated artist option to select initially
         :return: Div containing lookup tab content
         """
         return html.Div(
@@ -190,8 +237,16 @@ class LookupTab:
                                 ),
                                 dcc.Dropdown(
                                     id="lookup-search",
-                                    options=([song] if song else self._artist_options),
-                                    value=song["value"] if song else None,
+                                    options=(
+                                        [song or artist]
+                                        if song or artist
+                                        else self._artist_options
+                                    ),
+                                    value=(
+                                        (song or artist)["value"]
+                                        if song or artist
+                                        else None
+                                    ),
                                     placeholder="Start typing to search...",
                                     searchable=True,
                                     style={"backgroundColor": CARD_BG},
@@ -258,6 +313,9 @@ class LookupTab:
                         opts = opts + [tab._all_song_options[value]]
             else:
                 opts = tab._artist_options
+                option = tab.artist_option(value)
+                if option is not None and not any(o["value"] == value for o in opts):
+                    opts = opts + [option]
             return opts, opts
 
         @app.callback(
@@ -317,6 +375,8 @@ class LookupTab:
             available = {option["value"] for option in options}
             if search_type == "song":
                 available.update(tab._all_song_options)
+            elif tab.artist_option(value) is not None:
+                available.add(value)
             if value not in available:
                 value = None
             if compare_value not in available:
