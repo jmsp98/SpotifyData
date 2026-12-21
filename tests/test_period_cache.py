@@ -27,12 +27,18 @@ def _request(dashboard, output, year, detail=None, period="year"):
     ]
     if detail is not None:
         inputs.insert(0, {"id": detail[0], "property": "data", "value": detail[1]})
+    if output == "albums-results":
+        output = "albums-results-data"
+        inputs.append(
+            {"id": "albums-render-request", "property": "data", "value": "test"}
+        )
+    prop = "data" if output == "albums-results-data" else "children"
     with dashboard.server.test_client() as client:
         response = client.post(
             "/_dash-update-component",
             json={
-                "output": f"{output}.children",
-                "outputs": {"id": output, "property": "children"},
+                "output": f"{output}.{prop}",
+                "outputs": {"id": output, "property": prop},
                 "inputs": inputs,
                 "state": [],
                 "changedPropIds": ["genres-year.value"],

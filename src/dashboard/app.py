@@ -213,6 +213,7 @@ class DashboardApp:
                 dcc.Store(id="ranking-focus-request", storage_type="memory"),
                 dcc.Store(id="ranking-focus-complete", storage_type="memory"),
                 dcc.Store(id="returns-lookup", storage_type="memory"),
+                dcc.Store(id="album-profile-handoff", storage_type="memory"),
                 # Home is already rendered
                 dcc.Store(id="rendered-tabs", data=["home"]),
                 dcc.Location(id="url", refresh=False),
@@ -562,6 +563,7 @@ class DashboardApp:
         self._register_rediscover_navigation()
         self._register_ranking_navigation()
         self._register_returns_navigation()
+        self._register_album_profile_navigation()
         self._register_artwork()
 
         # Let each tab register its own callbacks (e.g. Your Music in Full year picker,
@@ -922,6 +924,36 @@ class DashboardApp:
             State("ranking-focus-complete", "data"),
             prevent_initial_call=True,
         )
+
+    def _register_album_profile_navigation(self) -> None:
+        """Open a validated cross-tab album request without changing the period."""
+
+        @self._app.callback(
+            Output("active-tab", "data", allow_duplicate=True),
+            Output("tab-panel-albums", "children", allow_duplicate=True),
+            Output("rendered-tabs", "data", allow_duplicate=True),
+            Input("album-profile-handoff", "data"),
+            State("rendered-tabs", "data"),
+            prevent_initial_call=True,
+        )
+        def open_album_profile(request_data, rendered):
+            if (
+                not isinstance(request_data, dict)
+                or not isinstance(request_data.get("event"), str)
+                or not request_data["event"]
+            ):
+                raise dash.exceptions.PreventUpdate
+            tab = self._tabs["albums"]
+            option = tab.album_option(
+                request_data.get("albumName"), request_data.get("artistName")
+            )
+            if option is None:
+                raise dash.exceptions.PreventUpdate
+            rendered = list(rendered or [])
+            if "albums" not in rendered:
+                rendered.append("albums")
+            focus = {"value": option["value"], "event": uuid4().hex}
+            return "albums", tab.get_layout(option, focus), rendered
 
     def _register_returns_navigation(self) -> None:
         """Open a validated browser-local return in the all-time song profile."""

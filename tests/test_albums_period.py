@@ -65,20 +65,23 @@ def _albums(client, period, year=None, start=None, end=None):
     response = client.post(
         "/_dash-update-component",
         json={
-            "output": "albums-results.children",
-            "outputs": {"id": "albums-results", "property": "children"},
+            "output": "albums-results-data.data",
+            "outputs": {"id": "albums-results-data", "property": "data"},
             "inputs": [
                 {"id": "genres-period", "property": "value", "value": period},
                 {"id": "genres-year", "property": "value", "value": year},
                 {"id": "genres-dates", "property": "start_date", "value": start},
                 {"id": "genres-dates", "property": "end_date", "value": end},
+                {"id": "albums-render-request", "property": "data", "value": "test"},
             ],
             "state": [],
             "changedPropIds": ["genres-period.value"],
         },
     )
     assert response.status_code == 200
-    return response.get_json()["response"]["albums-results"]["children"]
+    payload = response.get_json()["response"]["albums-results-data"]["data"]
+    assert payload["selection"] == [period, year, start, end, "test"]
+    return payload["children"]
 
 
 def _components(node):
@@ -93,7 +96,11 @@ def _components(node):
 
 def _rows(result):
     return [
-        [cell["props"]["children"] for cell in component["props"]["children"]]
+        [
+            value["props"]["children"] if isinstance(value, dict) else value
+            for cell in component["props"]["children"]
+            for value in [cell["props"]["children"]]
+        ]
         for component in _components(result)
         if component["type"] == "Tr"
         and isinstance(component["props"].get("children"), list)
