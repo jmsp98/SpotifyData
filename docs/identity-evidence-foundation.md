@@ -1,5 +1,8 @@
 # Identity evidence foundation
 
+For standalone inspection of supplied evidence alongside explicit local decisions,
+see `docs/identity-review.md`. It does not wire these foundations into the app.
+
 Status: partial, isolated foundation for #57 and #58, not completion of either
 issue. `src/pipeline/identity_evidence.py` compares caller-supplied recording or
 artist candidates in memory. It does not retrieve candidates, search catalogues,
