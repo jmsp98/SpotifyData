@@ -35,7 +35,9 @@ def build_song_loyalty(records: pd.DataFrame) -> html.Section:
         f"{identified:,} of {total:,} qualifying plays have a song ID. "
         "Only nonblank reported song IDs are used below; plays without one are "
         "excluded from both measures. Each ID is a song, independently of artist "
-        "credits; different IDs are treated as different songs."
+        "credits; different IDs are treated as different songs. Unlike these measures, "
+        "the Songs rankings group by processed song and artist names. Different "
+        "releases of the same song may have different IDs, so the results can differ."
     )
     if not identified:
         measures = [
