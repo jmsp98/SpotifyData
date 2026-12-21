@@ -17,6 +17,10 @@ from src.dashboard.components import (
     format_number,
     rank_top_artists,
 )
+from src.pipeline.discovery_analytics import (
+    calculate_discovery_outcomes_from_plays,
+    prepare_discovery_plays,
+)
 from src.pipeline.period import select_period, select_period_records
 
 _TOP_N = 10
@@ -41,6 +45,7 @@ class ArtistsTab:
         self._artist_year = data["plays_per_artist_year"]
         self._artist_day = data["plays_per_artist_day"]
         self._years = [int(y) for y in sorted(self._expanded["year"].unique())]
+        self._discovery_cache: tuple[pd.DataFrame, pd.DataFrame] | None = None
 
     def get_layout(self) -> html.Div:
         """Build the Artists tab layout.
@@ -90,6 +95,14 @@ class ArtistsTab:
             records["timestamp"] = pd.to_datetime(
                 records["timestamp"], utc=True, format="mixed", errors="coerce"
             )
+            observation_times = pd.to_datetime(
+                self._data["records"]["timestamp"],
+                utc=True,
+                format="mixed",
+                errors="coerce",
+            )
+            observation_start = observation_times.min()
+            observation_end = observation_times.max()
             names = records["artistName"]
             records = records.loc[
                 names.map(lambda name: isinstance(name, str) and bool(name.strip()))
@@ -159,6 +172,9 @@ class ArtistsTab:
                             style={"color": TEXT_SECONDARY},
                         )
                     ),
+                    self._build_discovery_outcomes(
+                        selected, observation_start, observation_end
+                    ),
                 ],
                 style={"marginBottom": "24px"},
             )
@@ -204,6 +220,129 @@ class ArtistsTab:
             return tab._build_results(period)
 
         register_year_controls(app, "artists")
+
+    def _build_discovery_outcomes(
+        self,
+        first: pd.DataFrame,
+        observation_start: pd.Timestamp,
+        observation_end: pd.Timestamp,
+    ) -> html.Div:
+        """Explain outcomes for the selected full-history observation cohort.
+
+        :param first: First observations selected by UTC date
+        :param observation_start: Earliest included record timestamp
+        :param observation_end: Latest included record timestamp
+        :return: Breakthrough and follow-up results and their limitations
+        """
+        source = self._data["records"][
+            ["artistName", "timestamp", "msPlayed", "featuredArtist", "remixArtist"]
+        ]
+        cached = self._discovery_cache
+        if cached is None or not source.equals(cached[0]):
+            snapshot = source.copy(deep=True)
+            plays = prepare_discovery_plays(snapshot)
+            cached = (snapshot, plays)
+            self._discovery_cache = cached
+        outcomes = calculate_discovery_outcomes_from_plays(
+            first, cached[1], observation_end
+        )
+        rows = []
+        for row in outcomes.itertuples(index=False):
+            statuses = [
+                "Insufficient follow-up" if pd.isna(value) else "Yes" if value else "No"
+                for value in (row.return_30, row.return_90)
+            ]
+            rows.append(
+                [
+                    row.artistName,
+                    row.timestamp.strftime("%d %B %Y"),
+                    (
+                        row.breakthrough.strftime("%d %B %Y")
+                        if pd.notna(row.breakthrough)
+                        else "Not observed"
+                    ),
+                    *statuses,
+                ]
+            )
+        summaries = []
+        for label, column in (
+            ("0 to 30 days", "return_30"),
+            ("30 to 90 days", "return_90"),
+        ):
+            eligible = outcomes[column].dropna()
+            returned = int(eligible.sum())
+            summaries.append(
+                f"{label}: {returned} of {len(eligible)} eligible artists returned; "
+                f"{len(outcomes) - len(eligible)} had insufficient follow-up."
+            )
+        window = (
+            f"{observation_start:%d %B %Y %H:%M:%S} to "
+            f"{observation_end:%d %B %Y %H:%M:%S} UTC"
+            if pd.notna(observation_start) and pd.notna(observation_end)
+            else "Unavailable"
+        )
+        return html.Div(
+            [
+                create_section_header("Artist breakthrough and return"),
+                html.P(f"Included record observation window: {window}."),
+                html.P(
+                    "The cohort is the first appearances above, selected by their first "
+                    "dated included record across all imported history, not first-ever listening. "
+                    "A qualifying play is an included record of at least 30 seconds; "
+                    "unknown-duration, overlong and undated records are excluded. "
+                    "Artist credits use the same inferred names described above. Each "
+                    "included source record counts once per artist, even if credited "
+                    "multiple times; overlapping imports can still increase play counts."
+                ),
+                html.P(
+                    "Breakthrough is the first play ending a rolling 30 exact-day window "
+                    "with at least five qualifying plays on at least two UTC dates. "
+                    "The window excludes its start and includes its end. Not observed "
+                    "does not mean it could not occur later."
+                ),
+                html.P(
+                    "A return is at least one qualifying play after the first appearance "
+                    "in the stated window: more than 0 and up to 30 exact days, or more "
+                    "than 30 and up to 90 exact days. The appearance itself does not count. "
+                    "Each denominator includes only cohort artists whose window ends by "
+                    "the last included record; others have insufficient follow-up, even if "
+                    "a return has already been seen. The last record is only an observation "
+                    "limit, not proof of continuous coverage; missing imports can hide plays."
+                ),
+                html.P(
+                    "Outcomes use all imported history, including records after the selected "
+                    "period. They describe what was observed later, not what was known at "
+                    "the time of first appearance."
+                ),
+                *[html.P(summary) for summary in summaries],
+                (
+                    html.Div(
+                        create_ranked_table(
+                            headers=[
+                                "Artist",
+                                "First appearance (UTC)",
+                                "Breakthrough (UTC)",
+                                "Return 0-30 days",
+                                "Return 30-90 days",
+                            ],
+                            rows_data=rows,
+                            title="Outcomes for first appearances in the selected period",
+                        ),
+                        style={
+                            "overflowX": "auto",
+                            "maxHeight": "480px",
+                            "overflowY": "auto",
+                        },
+                        role="region",
+                        tabIndex=0,
+                        **{"aria-label": "Artist breakthrough and return outcomes"},
+                    )
+                    if rows
+                    else html.P("No first appearances in this cohort.")
+                ),
+            ],
+            style={"color": TEXT_SECONDARY, "marginTop": "24px"},
+        )
 
     # ── Table builders ───────────────────────────────────────────────────
 
