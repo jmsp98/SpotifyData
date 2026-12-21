@@ -218,7 +218,51 @@ class SongsTab:
                 day_str = "—"
             yr_val = best_year.get((artist, track))
             yr_str = str(int(yr_val)) if yr_val is not None else "—"
-            rows.append([str(rank), track, artist, plays, day_str, yr_str])
+            valid = (
+                isinstance(artist, str)
+                and isinstance(track, str)
+                and bool(artist.strip())
+                and bool(track.strip())
+                and f"{artist}|||{track}".split("|||") == [artist, track]
+            )
+            button = html.Button(
+                track,
+                id={
+                    "type": "ranking-lookup",
+                    "kind": "song",
+                    "artist": str(artist),
+                    "track": str(track),
+                },
+                n_clicks=0,
+                type="button",
+                disabled=not valid,
+                className="ranking-lookup-button",
+                title="Song profile unavailable" if not valid else "Open in Lookup",
+                **{
+                    "aria-label": (
+                        f"View {track} by {artist} in Lookup"
+                        if valid
+                        else f"Lookup unavailable for {track} by {artist}"
+                    )
+                },
+            )
+            name_cell = (
+                button
+                if valid
+                else html.Span(
+                    [
+                        button,
+                        html.Span(
+                            " Lookup unavailable: this name cannot be represented safely.",
+                            tabIndex=0,
+                            **{
+                                "aria-label": f"{track} by {artist}: Lookup unavailable because this name cannot be represented safely."
+                            },
+                        ),
+                    ]
+                )
+            )
+            rows.append([str(rank), name_cell, artist, plays, day_str, yr_str])
 
         return create_ranked_table(
             headers=[

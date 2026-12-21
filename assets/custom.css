@@ -274,3 +274,26 @@
         padding: 16px !important;
     }
 }
+
+.ranking-lookup-button {
+    color: inherit;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    text-align: left;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.ranking-lookup-button:focus-visible,
+#ranking-lookup-heading:focus-visible,
+.ranking-lookup-button + span:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+}
+
+.ranking-lookup-button:disabled {
+    opacity: 0.6;
+    text-decoration: none;
+    cursor: not-allowed;
+}

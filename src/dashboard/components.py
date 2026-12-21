@@ -8,6 +8,7 @@ from typing import Optional
 
 import dash_bootstrap_components as dbc
 from dash import html
+from dash.development.base_component import Component
 
 from src.dashboard.theme import (
     CARD_BG,
@@ -218,12 +219,12 @@ def format_song_label(track_name: str, artist_name: str) -> str:
 
 def create_ranked_table(
     headers: list[str],
-    rows_data: list[list[str]],
+    rows_data: list[list[str | Component]],
     title: Optional[str] = None,
 ) -> html.Div:
     """Create a styled ranked table with optional title.
 
-    Each row in *rows_data* is a list of cell strings. The first cell is
+    Each row in *rows_data* is a list of cells. The first cell is
     treated as the rank column (cyan, bold).
 
     :param headers: Column header strings
@@ -260,7 +261,12 @@ def create_ranked_table(
                 }
             else:
                 style = {"color": TEXT_SECONDARY, "padding": "8px 12px"}
-            cells.append(html.Td(str(cell_val), style=style))
+            cells.append(
+                html.Td(
+                    cell_val if isinstance(cell_val, Component) else str(cell_val),
+                    style=style,
+                )
+            )
         body_rows.append(
             html.Tr(cells, style={"borderBottom": f"1px solid {CARD_BORDER}"})
         )
