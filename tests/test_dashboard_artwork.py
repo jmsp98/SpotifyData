@@ -207,6 +207,9 @@ def test_opt_in_background_display_and_revocation(pipeline_data):
     assert "IP address" in layout
     assert "artist names" in layout
     assert "remembered" in layout
+    assert "no new requests are scheduled" in layout
+    assert "in-flight request cannot be recalled" in layout
+    assert "browser may remain visible until a later update" in layout
 
     off = update(client, "active-tab.data")
     assert service.calls == []
@@ -223,6 +226,10 @@ def test_opt_in_background_display_and_revocation(pipeline_data):
     revoked = update(client, "artwork-disable.n_clicks", enable=1, disable=1)
     assert not service.consent
     assert "data:image" not in str(revoked)
+    assert "No new requests are scheduled while it is off" in str(revoked)
+    assert "already authorised" in str(revoked)
+    assert "in-flight request cannot be recalled" in str(revoked)
+    assert "browser may remain visible until a later update" in str(revoked)
     calls = len(service.calls)
     update(client, "artwork-poll.n_intervals", enable=1, disable=1)
     assert len(service.calls) == calls

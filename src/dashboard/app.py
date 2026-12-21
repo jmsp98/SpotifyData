@@ -408,8 +408,10 @@ class DashboardApp:
                             "and this section. TheAudioDB can see your IP address. "
                             "Permission is remembered; images and lookup results are stored "
                             "locally for a limited time. Turning artwork off deletes the cache. "
-                            "A request already authorised may still start or finish after "
-                            "you turn it off."
+                            "While artwork is off, no new requests are scheduled. "
+                            "A request already authorised may still start or finish; "
+                            "an in-flight request cannot be recalled. Images already sent "
+                            "to your browser may remain visible until a later update."
                         ),
                         html.Button(
                             "Allow artist artwork", id="artwork-enable", n_clicks=0
@@ -483,7 +485,13 @@ class DashboardApp:
                         [],
                     )
                 if not service.consent:
-                    return "Artwork is off. No artist names are sent.", []
+                    return (
+                        "Artwork is off. No new requests are scheduled while it is off. "
+                        "An already authorised request may still start or finish; "
+                        "an in-flight request cannot be recalled. Images already sent "
+                        "to your browser may remain visible until a later update.",
+                        [],
+                    )
                 if service.cache_failed:
                     return (
                         "Artwork storage failed. Fix the storage problem and restart "
