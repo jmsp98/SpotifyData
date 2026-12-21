@@ -517,13 +517,17 @@ def test_shared_selector_is_persistent_and_scope_is_explicit(pipeline_data):
     assert layout.status_code == 200
     text = json.dumps(layout.get_json())
     assert '"id": "genres-period"' in text
-    assert "Overview, Artists, Songs, Albums, Genres, Lookup and Sessions only" in text
     assert (
-        "Rediscover uses all imported history; Day timeline uses its own date" in text
+        "Overview, Artists, Songs, Albums, Genres, Lookup, Sessions and Platform and shuffle only"
+        in text
+    )
+    assert (
+        "Rediscover and Observed returns use all imported history; Day timeline uses its own date"
+        in text
     )
     assert "Your Music in Full keeps its own year comparison" in text
     assert (
-        "Opening a song profile from Rediscover resets this period to all imported history"
+        "Opening a song profile from Rediscover or Observed returns resets this period to all imported history"
         in text
     )
     assert "All imported history" in text
@@ -545,6 +549,7 @@ def test_shared_selector_is_persistent_and_scope_is_explicit(pipeline_data):
         ("genres", "Genres"),
         ("lookup", "Lookup"),
         ("sessions", "Sessions"),
+        ("platform", "Platform and shuffle"),
     ],
 )
 def test_shared_heading_identifies_active_tab(pipeline_data, tab, title):
@@ -572,8 +577,11 @@ def test_shared_heading_identifies_active_tab(pipeline_data, tab, title):
         ("songs", "block"),
         ("albums", "block"),
         ("lookup", "block"),
+        ("sessions", "block"),
+        ("platform", "block"),
         ("music_in_full", "none"),
         ("rediscover", "none"),
+        ("returns", "none"),
         ("day", "none"),
         ("home", "none"),
     ],

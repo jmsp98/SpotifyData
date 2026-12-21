@@ -111,6 +111,6 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
     interactions = entry["interactions"][0]["interactions"]
     assert interactions["tab:overview:first"]["response_bytes"] > 499
     # Visibility includes one small style result per navigation item.
-    assert interactions["tab:overview:revisit"]["response_bytes"] <= 600
+    assert interactions["tab:overview:revisit"]["response_bytes"] <= 750
     assert "lookup:artist:custom:first" in interactions
     assert repo_cache.exists() == existed_before

@@ -13,7 +13,7 @@ Sections (top to bottom):
 """
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 import numpy as np
@@ -49,7 +49,8 @@ from src.dashboard.components import (
     rank_top_albums,
 )
 from src.pipeline.listening_analytics import calculate_listening_streak
-from src.pipeline.period import select_period
+from src.pipeline.hourly import allocate_hourly_utc, average_hourly_utc
+from src.pipeline.period import select_period, select_period_records
 
 _TOP_N = 20
 _MIN_ALBUM_TRACKS = 5
@@ -304,16 +305,6 @@ class OverviewTab:
                 ),
                 (
                     html.P(
-                        "The original all-time clock is retained, but its hourly aggregation can assign listening "
-                        "to the wrong hour. Its last 12 months includes skips, grouped by UTC end hour and divided by 365 days; "
-                        "its all-time pattern includes skips and averages monthly averages over recorded listening days.",
-                        style={"color": TEXT_SECONDARY},
-                    )
-                    if self._all_time is None
-                    else None
-                ),
-                (
-                    html.P(
                         "Day and week highlights count only records in the selected period, even when the displayed day or week extends beyond it.",
                         style={"color": TEXT_SECONDARY},
                     )
@@ -349,17 +340,20 @@ class OverviewTab:
                 html.Div(id="overview-album-detail", style={"marginTop": "8px"}),
                 create_section_header("Daily Listening Behaviour"),
                 day_highlight_row,
-                (
-                    self._build_listening_clock(
-                        self._data["listeningpattern_hourly"], self._data["records"]
-                    )
-                    if self._all_time is None
-                    else html.P(
-                        "Selected-period clock comparison unavailable: the existing hourly aggregation "
-                        "can assign listening to the wrong hour. The all-time clock is retained for comparison with previous versions.",
-                        style={"color": TEXT_SECONDARY},
-                    )
+                html.P(
+                    "Clocks show average minutes per UTC hour per calendar day, including skips. "
+                    "Each clock divides by the inclusive calendar days in its observed contribution span: "
+                    "the first to last UTC dates containing allocated listening or an included record end, including zero-duration records. "
+                    "Only silent days inside that span count; window edges without observations do not count. "
+                    "Dates are not evidence of complete history or your historical timezone. "
+                    "Records without a usable UTC end date cannot be placed on the clocks and are excluded. "
+                    "Filters select UTC record-end dates and include whole intervals, even before the first selected date. "
+                    "Records ending outside the filter are excluded even if they overlap it. "
+                    "Last 12 Months selects the 12 calendar months ending today in UTC. "
+                    "These corrected clocks replace the previous inconsistent hourly and averaging calculations.",
+                    style={"color": TEXT_SECONDARY},
                 ),
+                self._build_listening_clock(),
                 create_section_header("Weekly Listening Behaviour"),
                 week_highlight_row,
                 (
@@ -1102,46 +1096,63 @@ class OverviewTab:
         )
         return dcc.Graph(figure=fig, config={"displayModeBar": False})
 
-    def _build_listening_clock(
-        self, hourly: pd.DataFrame, all_plays: pd.DataFrame
-    ) -> html.Div:
-        """Build two separate polar charts side by side.
+    def _build_listening_clock(self) -> html.Div:
+        """Compare UTC hourly averages over inclusive contribution date spans.
 
-        Left: Last 12 Months (cyan). Right: All Time (amber).
-
-        :param hourly: Hourly listening pattern DataFrame
-        :param all_plays: Included records, including skips
-        :return: Div containing two side-by-side polar charts
+        :return: Two polar charts, or a message for an empty record set
         """
-        all_time_avg = hourly.groupby("time_of_day")["avg_minutes_listened"].mean()
-        all_time_avg = all_time_avg.reset_index()
-        all_time_avg = (
-            all_time_avg.set_index("time_of_day")
-            .reindex([f"{hour:02d}:00" for hour in range(24)], fill_value=0)
-            .reset_index()
-        )
-        all_time_avg["hour"] = all_time_avg["time_of_day"].str[:2].astype(int)
-        all_time_avg = all_time_avg.sort_values("hour")
+        all_records = (self._all_time or self._data)["records"]
+        if self._all_time is None:
+            comparison = select_period_records(
+                all_records, "rolling", today=datetime.now(timezone.utc).date()
+            )
+            label = "Last 12 Months (UTC)"
+        else:
+            comparison = self._data["records"]
+            label = "Selected period (UTC)"
 
-        cutoff = datetime.now() - timedelta(days=365)
-        l12m_plays = all_plays[pd.to_datetime(all_plays["timestamp"]) >= cutoff].copy()
-        l12m_plays["hour"] = pd.to_datetime(l12m_plays["timestamp"]).dt.hour
-        l12m_by_hour = (
-            l12m_plays.groupby("hour")["msPlayed"]
-            .sum()
-            .reindex(range(24), fill_value=0)
-        )
-        n_days_l12m = max((datetime.now() - cutoff).days, 1)
-        l12m_avg = (l12m_by_hour / 60000 / n_days_l12m).reset_index()
-        l12m_avg.columns = ["hour", "avg_minutes"]
+        averages = []
+        for records in (comparison, all_records):
+            if records.empty:
+                averages.append(
+                    (None, "No included records; no observed span to average.")
+                )
+                continue
+            timestamps = pd.to_datetime(
+                records["timestamp"], utc=True, format="mixed", errors="coerce"
+            )
+            records = records.loc[timestamps.notna()]
+            if records.empty:
+                averages.append(
+                    (None, "No dated included records; no observed span to average.")
+                )
+                continue
+            allocated = allocate_hourly_utc(records)
+            dates = timestamps.loc[timestamps.notna()].dt.date
+            first, last = dates.min(), dates.max()
+            if not allocated.empty:
+                first = min(first, allocated["date"].min())
+                last = max(last, allocated["date"].max())
+            days = (last - first).days + 1
+            averages.append(
+                (
+                    average_hourly_utc(allocated, denominator_days=days),
+                    first,
+                    last,
+                    days,
+                )
+            )
 
-        hours_labels = [f"{h}:00" for h in range(24)]
+        hours_labels = [f"{h:02d}:00 UTC" for h in range(24)]
         theta_vals = [h * 15 for h in range(24)]
-
         shared_r_max = (
             max(
-                float(l12m_avg["avg_minutes"].max()),
-                float(all_time_avg["avg_minutes_listened"].max()),
+                (
+                    float(avg[0]["avg_minutes_listened"].max())
+                    for avg in averages
+                    if avg[0] is not None
+                ),
+                default=0,
             )
             * 1.1
             or 1
@@ -1166,76 +1177,51 @@ class OverviewTab:
             ),
         )
 
-        fig_l12m = go.Figure()
-        fig_l12m.add_trace(
-            go.Barpolar(
-                r=l12m_avg["avg_minutes"].tolist(),
-                theta=theta_vals,
-                width=[12] * 24,
-                name="Last 12 Months",
-                marker_color=ACCENT,
-                opacity=0.75,
-                hovertemplate=(
-                    "%{customdata}<br>%{r:.1f} min/day<extra>Last 12 Months</extra>"
-                ),
-                customdata=hours_labels,
+        charts = []
+        for avg, title, colour in zip(
+            averages, (label, "All Time (UTC)"), (ACCENT, ACCENT_2)
+        ):
+            if avg[0] is None:
+                content = html.P(
+                    f"{title}: {avg[1]}",
+                    style={"color": TEXT_SECONDARY},
+                )
+            else:
+                values, first, last, days = avg
+                fig = go.Figure(
+                    go.Barpolar(
+                        r=values["avg_minutes_listened"].tolist(),
+                        theta=theta_vals,
+                        width=[12] * 24,
+                        name=title,
+                        marker_color=colour,
+                        opacity=0.75,
+                        hovertemplate="%{customdata}<br>%{r:.1f} min/day<extra></extra>",
+                        customdata=hours_labels,
+                    )
+                )
+                fig.update_layout(
+                    **PLOTLY_LAYOUT,
+                    polar=polar_layout,
+                    showlegend=False,
+                    title=dict(
+                        text=(
+                            f"{title}<br><sup>Observed contribution span (UTC)<br>"
+                            f"{first} to {last} ({days} {'day' if days == 1 else 'days'})</sup>"
+                        ),
+                        font=dict(color=WHITE, size=14),
+                        x=0.5,
+                        xanchor="center",
+                    ),
+                    height=400,
+                    margin=dict(l=40, r=40, t=90, b=40),
+                )
+                content = dcc.Graph(figure=fig, config={"displayModeBar": False})
+            charts.append(
+                html.Div(content, style={"flex": "1 1 300px", "minWidth": "0"})
             )
-        )
-        fig_l12m.update_layout(
-            **PLOTLY_LAYOUT,
-            polar=polar_layout,
-            showlegend=False,
-            title=dict(
-                text="Last 12 Months",
-                font=dict(color=WHITE, size=14),
-                x=0.5,
-                xanchor="center",
-            ),
-            height=400,
-            margin=dict(l=40, r=40, t=50, b=40),
-        )
-
-        fig_all = go.Figure()
-        fig_all.add_trace(
-            go.Barpolar(
-                r=all_time_avg["avg_minutes_listened"].tolist(),
-                theta=theta_vals,
-                width=[12] * 24,
-                name="All Time",
-                marker_color=ACCENT_2,
-                opacity=0.6,
-                hovertemplate=(
-                    "%{customdata}<br>%{r:.1f} min/day<extra>All Time</extra>"
-                ),
-                customdata=hours_labels,
-            )
-        )
-        fig_all.update_layout(
-            **PLOTLY_LAYOUT,
-            polar=polar_layout,
-            showlegend=False,
-            title=dict(
-                text="All Time",
-                font=dict(color=WHITE, size=14),
-                x=0.5,
-                xanchor="center",
-            ),
-            height=400,
-            margin=dict(l=40, r=40, t=50, b=40),
-        )
-
         return html.Div(
-            [
-                html.Div(
-                    dcc.Graph(figure=fig_l12m, config={"displayModeBar": False}),
-                    style={"flex": "1", "minWidth": "0"},
-                ),
-                html.Div(
-                    dcc.Graph(figure=fig_all, config={"displayModeBar": False}),
-                    style={"flex": "1", "minWidth": "0"},
-                ),
-            ],
-            style={"display": "flex", "gap": "16px"},
+            charts, style={"display": "flex", "flexWrap": "wrap", "gap": "16px"}
         )
 
     def _build_day_of_week(self, daily: pd.DataFrame) -> dcc.Graph:
