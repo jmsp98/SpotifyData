@@ -113,6 +113,52 @@ def test_selected_rankings_use_utc_dates_plays_and_skip_hours(history_dir):
     assert _rows(one_day)[0][1:4] == ["Alpha", "1", "1.0h"]
 
 
+def test_tied_artists_keep_play_counts_and_listening_time_in_selected_period(
+    history_dir,
+):
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+
+    def record(artist, year, duration, skipped=False):
+        return {
+            **template,
+            "ts": f"{year}-06-01T12:00:00Z",
+            "master_metadata_album_artist_name": artist,
+            "master_metadata_track_name": f"{artist} song",
+            "ms_played": duration,
+            "skipped": skipped,
+        }
+
+    records = [
+        record("Alpha", 2024, 30000, skipped=True),
+        record("Alpha", 2024, 30000),
+        record("Beta", 2024, 30000),
+        record("Beta", 2024, 30000),
+        record("Gamma", 2024, 30000),
+        record("Alpha", 2023, 30000),
+    ] + [record("Alpha", 2024, 29999)] * 120
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    client = DashboardApp(pipeline.get_all_data()).server.test_client()
+
+    selected_rows = _rows(_artists(client, "year", 2024))[:3]
+    selected = {row[1]: row[2:4] for row in selected_rows}
+    assert selected == {
+        "Alpha": ["2", "1.0h"],
+        "Beta": ["2", "0.0h"],
+        "Gamma": ["1", "0.0h"],
+    }
+    assert {row[1] for row in selected_rows[:2]} == {"Alpha", "Beta"}
+
+    all_rows = _rows(_artists(client, "all"))[:3]
+    assert [(row[1], row[2]) for row in all_rows] == [
+        ("Alpha", "3"),
+        ("Beta", "2"),
+        ("Gamma", "1"),
+    ]
+
+
 def test_skip_only_period_has_no_artist_ranking(history_dir):
     path = history_dir / "Streaming_History_Audio_2024.json"
     records = json.loads(path.read_text(encoding="utf-8"))
