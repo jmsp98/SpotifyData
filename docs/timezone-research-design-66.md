@@ -4,10 +4,80 @@ Status: research and proposal, not an implementation or an accepted decision.
 Baseline: `origin/main` at `d063a43a3b44fea82a0dbf9a1863d23cfeb3d684`.
 Scope: [#66](https://github.com/jmsp98/SpotifyData/issues/66), with
 [#21](https://github.com/jmsp98/SpotifyData/issues/21). Reviewed source and
-synthetic fixtures only, not a person's history. Links below refer to this
-baseline unless they are external sources.
+synthetic fixtures only, not a person's history. The original findings refer to
+this baseline; relative source links may open newer code.
 
-## Evidence and current behaviour
+## Current-status reconciliation
+
+Source review at `5ec5b72f85c9a6122f76547b1162dd03f643c755`; this section
+describes the checked-in behaviour, not a feature or product decision. The
+sections below preserve the original baseline research and proposal. In
+particular, their hourly findings, clock cutoff caveat, legacy-compatibility
+assumptions and proposed hourly characterisation tests are historical, not a
+description of today's clocks. Relative source links in the historical text
+may now open newer code; use the baseline revision above for the original code.
+
+- **UTC interval allocation:** [`allocate_hourly_utc`](../src/pipeline/hourly.py#L11-L73)
+  treats each included record as `[end - duration, end)`, interpreting naive
+  timestamps as UTC and converting aware timestamps to UTC. It splits duration
+  across UTC date/hour bins, including midnight and month boundaries. Skips are
+  included, zero-duration records allocate no time, and duplicates and overlaps
+  are summed independently. Inputs must satisfy its documented validation
+  contract. This replaces the historical country-zone fast/slow paths and
+  forward allocation described below; it does not reconstruct local listening
+  time.
+- **Monthly hourly pattern:** [`TimeAggregator`](../src/pipeline/time_aggregation.py#L39-L70)
+  uses that allocator and averages each UTC month over distinct recorded dates
+  containing allocated listening or a zero-duration record, not over all
+  calendar days in the month. This denominator differs from the Overview clock.
+- **Overview clocks:** [`_build_listening_clock`](../src/dashboard/tabs/overview.py#L1104-L1148)
+  uses UTC end-date selection and the same allocator. Each selected or all-time
+  clock divides by the inclusive UTC calendar-day span from the earliest to the
+  latest allocated date or included record-end date, including silent days
+  within that span. A selected record's entire interval contributes even when
+  it starts before the selected date range. Undated records cannot be placed on
+  the clocks. The all-time view's comparison uses the UTC rolling calendar-month
+  selection, not a host-local 365-day cutoff or a fixed 365 denominator
+  ([selection](../src/pipeline/period.py#L12-L35),
+  [Overview disclosure](../src/dashboard/tabs/overview.py#L346-L358)). The
+  independent [year-comparison clock](https://github.com/jmsp98/SpotifyData/blob/5ec5b72f85c9a6122f76547b1162dd03f643c755/src/dashboard/tabs/music_in_full.py#L1170-L1210)
+  also uses UTC end-date selection, interval allocation and contribution spans.
+- **Still mixed for daily and streak results:**
+  [`time_aggregation.py`](../src/pipeline/time_aggregation.py#L22-L37) chooses
+  the first available country time zone; its [daily path](../src/pipeline/time_aggregation.py#L73-L138)
+  falls back to UTC where a zone is unavailable or conversion fails, assigns
+  the whole duration to the estimated local end date and fills intervening
+  dates with zero. Overview [calculates the streak](../src/dashboard/tabs/overview.py#L148-L161)
+  from those daily totals. These are country-based estimates, not a selected
+  display zone or evidence of the listener's historical location.
+- **Weekday cutoff remains:** the all-time Overview's
+  [`_build_day_of_week`](../src/dashboard/tabs/overview.py#L1232-L1267) still
+  compares country-estimated dates at naive midnight to
+  `datetime.now() - timedelta(days=365)` in host-local wall time. A non-midnight
+  cutoff normally excludes its boundary date, and there is no upper bound, so
+  future dates can contribute.
+  It averages the remaining daily values by weekday. The selected-period
+  [weekday comparison](../src/dashboard/tabs/overview.py#L1031-L1040) follows a
+  different path. The historical claim that the *clock* shares this cutoff is
+  superseded; the weekday caveat is not.
+
+**Implications for the proposal:** preserve the current UTC interval clocks,
+not the baseline's faulty hourly algorithm, when evaluating a compatibility
+mode. The proposed whole-record end-hour attribution remains a product choice
+and would now change the corrected interval clocks; its wording and the
+historical hourly test plan require revision before implementation. Country-
+estimated daily and streak results still need an explicit migration decision.
+This research does not implement a time-zone preference or migration.
+
+**Issue #66 research criteria:** the research deliverable covers the affected
+surfaces and disclosures, a proposed default, persistence and conversion model,
+boundary examples, migration, cache and synthetic-test requirements, and
+unresolved decisions. With this reconciliation, the research criteria are
+complete as a documentation assessment, not an implementation or approval;
+the issue's GitHub checkboxes and state have not been changed. Implementation
+should re-audit current code and update the historical proposal and test plan.
+
+## Historical baseline: evidence and behaviour
 
 The provider's first-party [extended streaming history description][provider]
 states that the timestamp is when the stream **ended** in UTC and lists the
@@ -28,7 +98,7 @@ The issue's description of UTC dates is broadly right but not the whole story:
 | --- | --- |
 | Ingest | [`preprocessor.py`](../src/pipeline/preprocessor.py) parses mixed timestamps as UTC, converts to UTC-naive instants, then derives UTC `date`, `month` and `year`. Offset input is normalised, not interpreted in the host zone. [`test_pipeline.py`](../tests/test_pipeline.py) checks a previous-year boundary. Raw exports are not modified. |
 | Global period | [`period.py`](../src/pipeline/period.py) selects inclusive **UTC record-end dates** for all, rolling, year and custom; rolling uses UTC today and starts the day after the corresponding date 12 calendar months earlier. Invalid/undated timestamps appear only in all-time selection. Included, expanded, unknown-duration and overlong records are selected separately; rankings and aggregates are recomputed. |
-| Daily and streak | [`time_aggregation.py`](../src/pipeline/time_aggregation.py) maps each country to the first `pytz.country_timezones` entry, applies that zone's rules, and falls back to UTC for unknown/invalid codes or conversion errors. It assigns the entire duration to that estimated local end date, fills intervening dates with zero, and [`listening_analytics.py`](../src/pipeline/listening_analytics.py) counts consecutive positive days. This is not a single user-selected zone. The synthetic [`test_daily_listening_uses_country_timezone`](../tests/test_pipeline.py#L881-L886) asserts the daily value on 2 July; [`test_utc_selection_retains_local_day_at_boundary`](../tests/test_overview_period.py#L358-L368) separately asserts that a UTC 1 July selection renders both date strings and the local-date disclosure, not the daily numeric value. |
+| Daily and streak | [`time_aggregation.py`](../src/pipeline/time_aggregation.py) maps each country to the first `pytz.country_timezones` entry, applies that zone's rules, and falls back to UTC for unknown/invalid codes or conversion errors. It assigns the entire duration to that estimated local end date, fills intervening dates with zero, and [`listening_analytics.py`](../src/pipeline/listening_analytics.py) counts consecutive positive days. This is not a single user-selected zone. The synthetic [`test_daily_listening_uses_country_timezone`](../tests/test_pipeline.py#L881-L886) asserts the daily value on 2 July; [`test_utc_selection_retains_local_day_at_boundary`](../tests/test_overview_period.py#L605) separately asserts that a UTC 1 July selection renders both date strings and the local-date disclosure, not the daily numeric value. |
 | Hourly | The same time aggregator converts to estimated country zones, but its single-hour fast path converts those timestamps **back to UTC** before deriving month/date/hour; its multi-hour path uses the estimated local timestamp. It treats the record end as a start and allocates duration forwards, retaining the original date/month across hour wrap. Its complete grid uses estimated local months and averages over recorded listening days. These paths can disagree, especially at midnight, month boundaries and DST. [`overview.py`](../src/dashboard/tabs/overview.py) explicitly warns that its original all-time clock can assign the wrong hour; its last-12-month clock instead groups skips by UTC end hour and normally divides by 365. |
 | Play and year views | [`aggregations.py`](../src/pipeline/aggregations.py) uses precomputed UTC date/year for song, artist and album day/year tables. [`music_in_full.py`](../src/dashboard/tabs/music_in_full.py) uses UTC year, date, month and hour in several rankings, calendars, clocks, detail views and discovery calculations; its year and comparison controls are independent of #21's global selector. [`listening_analytics.py`](../src/pipeline/listening_analytics.py) computes monthly comparisons from UTC timestamps but streaks from country-estimated daily data. Changing just the filter would leave the view internally inconsistent. |
 | Lookup and other views | [`lookup_analytics.py`](../src/pipeline/lookup_analytics.py) groups UTC end month, hour and weekday and uses precomputed UTC year; first/last timestamps are UTC instants. Artists, Songs, Albums and Genres use shared period selection; Lookup has its own date-sensitive calculations. [`day.py`](../src/dashboard/tabs/day.py) selects and orders by UTC end date and shows explicit UTC times. [`rediscover.py`](../src/dashboard/tabs/rediscover.py) uses UTC references, cutoffs and last-observed displays. Audit these independently, not only the Overview tab. |
@@ -39,37 +109,41 @@ Import overlap compares instants and reports UTC intersections
 not evidence of a user's zone. Historical import coverage remains partial even
 when a displayed date range changes.
 
-**Overview cutoff caveat.** In the all-time Overview,
-[`_build_listening_clock`](../src/dashboard/tabs/overview.py#L1105-L1135)
-computes `datetime.now() - timedelta(days=365)` in naive host-local wall time,
-then compares it directly with UTC-naive record-end timestamps. Python documents
+**Historical Overview cutoff caveat (baseline `d063a43`; clock finding
+superseded).** The following describes the original baseline, not the current
+clock. The weekday cutoff remains as described in the reconciliation above.
+At that baseline, in the all-time Overview,
+[`_build_listening_clock`](https://github.com/jmsp98/SpotifyData/blob/d063a43a3b44fea82a0dbf9a1863d23cfeb3d684/src/dashboard/tabs/overview.py#L1105-L1135)
+computed `datetime.now() - timedelta(days=365)` in naive host-local wall time,
+then compared it directly with UTC-naive record-end timestamps. Python documents
 that `datetime.now()` without a zone returns local time
 ([Python datetime][datetime-now]). On a host outside UTC, records near the
-cutoff can therefore be included or excluded at the wrong instant. The test is
-lower-bound only, so future-dated records are also included. Its denominator is
+cutoff could therefore be included or excluded at the wrong instant. The test was
+lower-bound only, so future-dated records were also included. Its denominator was
 `max((datetime.now() - cutoff).days, 1)`: normally 365, even for incomplete
 history, not an observed-day count or the #21 calendar-month window; a clock
-jump or unusually delayed second call can change it.
-[`_build_day_of_week`](../src/dashboard/tabs/overview.py#L1241-L1275) separately
-uses the same host-local 365-day cutoff against country-estimated **date** values
+jump or unusually delayed second call could change it.
+[`_build_day_of_week`](https://github.com/jmsp98/SpotifyData/blob/d063a43a3b44fea82a0dbf9a1863d23cfeb3d684/src/dashboard/tabs/overview.py#L1241-L1275) separately
+used the same host-local 365-day cutoff against country-estimated **date** values
 converted to naive midnight timestamps, not against the UTC record instants. A
-non-midnight cutoff normally excludes its boundary date; the chart averages the
-remaining daily values per weekday, rather than dividing by 365. Both use a
-lower bound without an upper bound and can disagree with #21's inclusive UTC
-calendar dates. The existing all-time clock disclosure mentions UTC end-hour
+non-midnight cutoff normally excluded its boundary date; the chart averaged the
+remaining daily values per weekday, rather than dividing by 365. Both used a
+lower bound without an upper bound and could disagree with #21's inclusive UTC
+calendar dates. The baseline all-time clock disclosure mentioned UTC end-hour
 grouping and 365 days, but not the host-local cutoff mismatch or the weekday
-boundary caveat. Selected-period Overview uses different chart paths
-([rendering](../src/dashboard/tabs/overview.py#L350-L369)).
+boundary caveat. At the baseline, selected-period Overview used different chart
+paths ([rendering](https://github.com/jmsp98/SpotifyData/blob/d063a43a3b44fea82a0dbf9a1863d23cfeb3d684/src/dashboard/tabs/overview.py#L350-L369)).
 
 ## Proposed model and migration
 
 1. **Compatibility first.** On upgrade and when there is no preference, retain
    the existing mixed calculations as a clearly labelled **Legacy (UTC dates,
-   estimated country-local daily pattern)** mode. Explain the hourly limitations
-   as well. UTC alone is not a behaviour-preserving default: replacing the
-   country-estimated daily results with UTC would silently change streaks and
-   daily charts. Offer a consistent-zone mode explicitly, with `UTC` as its
-   initial choice and a clear preview/notice that results can change. A later
+   estimated country-local daily pattern)** mode. Explain the current UTC
+   interval clock semantics as well. UTC alone is not a behaviour-preserving
+   default: replacing the country-estimated daily results with UTC would silently
+   change streaks and daily charts. Offer a consistent-zone mode explicitly,
+   with `UTC` as its initial choice and a clear preview/notice that results can
+   change. A later
    default change requires a separate product decision and communication; new
    installs could eventually default to consistent UTC, but this note does not
    recommend silently distinguishing existing users by unreliable cache presence.
@@ -110,12 +184,18 @@ boundary caveat. Selected-period Overview uses different chart paths
 5. In consistent mode, use the same end-date rule for #21 selection, ranking
    groups, daily totals, streaks, monthly/yearly comparisons and the independent
    year-comparison view. Retain the existing policy that an entire record's
-   duration is attributed to its end date, including skips; changing duration
-   allocation would be a separate visible semantic change. Propose the same
+   duration is attributed to its end date, including skips; changing daily
+   duration allocation would be a separate visible semantic change. Maintain
+   existing play/skip thresholds and artist/album identity rules.
+
+   **Superseded hourly recommendation:** The original proposal recommended
    whole-record end-hour attribution for consistent-mode clocks, labelled as
-   such, rather than pretending the duration is a known continuous interval.
-   This is intentionally different from the legacy clock and requires approval.
-   Maintain existing play/skip thresholds and artist/album identity rules.
+   such rather than treating duration as a known continuous interval. It was
+   intentionally different from the then-legacy clock and required approval.
+   It is not the current recommendation: it would also change the corrected UTC
+   interval clocks. **Pending decision:** choose the consistent-zone hourly
+   model and explain any change from the current interval semantics; compatibility
+   mode should preserve the current UTC interval clocks.
 6. Interpret a custom or year range as inclusive selected-zone **calendar end
    dates**. Compare converted record dates to the two calendar dates; this is
    also the reference semantics for unusual skipped or repeated midnights. If
@@ -203,14 +283,20 @@ These are proposed tests, not claims that the feature exists. Use temporary
 synthetic history and the network-blocking fixture in
 [`tests/conftest.py`](../tests/conftest.py); do not inspect real data.
 
-- Characterise legacy default and explicit legacy after restart, including GB
-  July boundary, `ZZ`/missing/invalid country fallback, multi-zone country,
-  fast versus slow hourly path, UTC disclosure and existing warning. Freeze the
-  clock in UTC and non-UTC host zones to cover the hourly cutoff mismatch,
-  weekday midnight exclusion, future records and the usual 365 denominator;
-  test the second clock call separately if preserving the legacy algorithm. Retain
-  tests such as [`test_overview_period.py`](../tests/test_overview_period.py)
-  until the product explicitly changes the legacy contract.
+- Characterise compatibility default and explicit mode after restart, including
+  GB July boundary, `ZZ`/missing/invalid country fallback and multi-zone country.
+  Cover current UTC interval allocation and contribution-span averaging, UTC
+  disclosures and UTC rolling selection; freeze time in UTC and non-UTC host
+  zones to cover the remaining weekday midnight exclusion and future dates.
+  Retain relevant tests such as
+  [`test_overview_period.py`](../tests/test_overview_period.py) until the product
+  explicitly changes the compatibility contract.
+
+  **Superseded baseline test plan:** The original plan called for testing the
+  fast versus slow hourly path, the existing hourly warning, the host-local
+  hourly cutoff mismatch, the usual 365 denominator and the second clock call
+  if preserving that legacy algorithm. These characterise the old clock, not
+  the corrected UTC interval clock, and are not current implementation targets.
 - Test UTC, a DST zone, a non-DST zone and a fractional-offset zone. Cover both
   DST transitions, repeated-hour offsets and stable ordering, a skipped hour,
   midnight/month/year/leap-day changes, and a zone with a skipped civil date or
@@ -222,7 +308,9 @@ synthetic history and the network-blocking fixture in
   skips, expanded credits, album identity and year rollover. Confirm daily
   streaks, monthly/hourly bins, lookup, ranking detail, year options and
   independent year comparison agree on the same selected records and mode.
-  Check whole-record end-hour allocation and repeated-hour bin labelling.
+  Check repeated-hour bin labelling and test whichever hourly model is approved;
+  the original whole-record end-hour allocation test is pending that decision,
+  not an assertion of the current UTC interval behaviour.
 - Exercise zone switches and toggling back in two browser sessions, all-time
   and bounded caches, rolling turnover in each zone, source/schema/tzdb
   changes, invalid keys, missing tzdb and unavailable/cleared browser storage.
@@ -238,10 +326,12 @@ synthetic history and the network-blocking fixture in
 - Approve one display zone across all views versus explicit UTC exceptions,
   particularly diagnostics and Rediscover's calendar cutoffs; decide if the
   zone control remains visible while the global period control is hidden.
-- Approve whole-record end-hour clocks versus a separately specified interval
-  model. If splitting is desired, establish whether a duration can safely be
-  treated as `[end - duration, end)`, how transitions and boundary clipping
-  work, and the denominator for repeated/missing hours and partial months.
+- Decide the consistent-zone hourly model: retain an interval approach or choose
+  whole-record end-hour attribution, which changes today's UTC interval clocks.
+  Establish how any interval model handles transitions and boundary clipping,
+  and the denominator for repeated/missing hours and partial months. The current
+  UTC allocator already treats duration as `[end - duration, end)`; whether that
+  assumption is appropriate for a display-zone model remains a product decision.
 - Choose browser-local versus machine-local persistence, behaviour on invalid
   saved preferences, accessible zone search and the cost of recalculation.
 - Choose tzdb provisioning, update cadence and reproducibility guarantee. Decide
