@@ -13,6 +13,67 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture
+def lookup_observation_history(monkeypatch):
+    """Add a short earlier observation of a song with a later qualifying play."""
+    from src.pipeline.runner import RunPipeline
+
+    run = RunPipeline.run
+
+    def run_with_observation(pipeline):
+        path = pipeline._data_dir / "Streaming_History_Audio_a.json"
+        records = json.loads(path.read_text(encoding="utf-8"))
+        records.append(
+            {
+                **records[0],
+                "ts": "2022-03-01T10:00:00Z",
+                "ms_played": 1000,
+                "master_metadata_track_name": "Synthetic Recent",
+            }
+        )
+        path.write_text(json.dumps(records), encoding="utf-8")
+        return run(pipeline)
+
+    monkeypatch.setattr(RunPipeline, "run", run_with_observation)
+
+
+@pytest.mark.usefixtures("lookup_observation_history")
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_lookup_observation_and_play_scopes(page):
+    from playwright.sync_api import expect
+
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    navigation = page.get_by_role("navigation", name="Main navigation")
+    navigation.get_by_role("button", name="Songs", exact=True).click()
+    page.locator("#genres-period").click()
+    page.get_by_text("Year", exact=True).click()
+    expect(page.locator("#songs-results")).to_contain_text(
+        "Top 10 Songs in Selected Period"
+    )
+    page.locator("#songs-results").get_by_role(
+        "button", name="View Synthetic Recent by Synthetic Artist in Lookup"
+    ).click()
+    profile = page.locator("#lookup-content")
+    expect(profile).to_contain_text("First Observation")
+    expect(profile).to_contain_text("First observation in selected period")
+    expect(profile).to_contain_text(
+        "Earlier observation in imported history: 1 March 2022"
+    )
+    expect(profile).to_contain_text("First play in selected period")
+    expect(profile).not_to_contain_text("Earlier play in imported history")
+    page.locator("#genres-period").click()
+    page.get_by_text("All imported history", exact=True).click()
+    expect(profile).to_contain_text("Earliest observation in included imported history")
+    expect(profile).to_contain_text("1 March 2022")
+    expect(profile).to_contain_text("1 July 2024")
+
+
+@pytest.fixture
 def returns_history(monkeypatch):
     """Add a short observed return followed by a qualifying play."""
     from src.pipeline.runner import RunPipeline
@@ -531,6 +592,63 @@ def test_overview_period_and_details_survive_navigation(page) -> None:
     expect(detail).to_contain_text("1 plays all-time")
     content.get_by_text("Synthetic Sunrise - Synthetic Artist", exact=True).click()
     expect(detail).to_contain_text("26 plays all-time")
+
+
+@pytest.mark.usefixtures("ranking_history")
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_ranked_year_controls_switch_and_reset(page) -> None:
+    from playwright.sync_api import expect
+
+    navigation = page.get_by_role("navigation", name="Main navigation")
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    for tab, old, recent in [
+        ("Artists", "Synthetic Sunrise", "Synthetic Ranked 0"),
+        ("Songs", "Synthetic Sunrise", "Synthetic Ranked 0"),
+        ("Albums", "Synthetic Album", "Synthetic Recent Album"),
+    ]:
+        navigation.get_by_role("button", name=tab, exact=True).click()
+        results = page.locator(f"#{tab.lower()}-results")
+        panels = results.locator(f"#{tab.lower()}-year-container")
+        visible_panels = panels.locator(":scope > div:visible")
+        visible_rows = panels.locator("tbody tr:visible")
+        expect(visible_panels).to_have_count(0)
+        old_button = results.get_by_role("button", name="2020", exact=True)
+        recent_button = results.get_by_role("button", name="2024", exact=True)
+        old_button.focus()
+        page.keyboard.press("Enter")
+        expect(visible_panels).to_have_count(1)
+        expect(visible_rows.first).to_contain_text(old)
+        recent_button.click()
+        expect(visible_rows.first).to_contain_text(recent)
+        expect(visible_panels).to_have_count(1)
+        recent_button.click()
+        expect(visible_rows.first).to_contain_text(recent)
+        expect(visible_panels).to_have_count(1)
+        old_button.click()
+        expect(visible_rows.first).to_contain_text(old)
+        expect(visible_panels).to_have_count(1)
+
+        period = page.locator("#genres-period")
+        period.click()
+        page.get_by_text("Year", exact=True).click()
+        expect(results).to_contain_text(f"Top 10 {tab} in Selected Period")
+        expect(visible_panels).to_have_count(0)
+        expect(results.get_by_role("button", name="2020", exact=True)).to_have_count(0)
+        results.get_by_role("button", name="2024", exact=True).click()
+        expect(visible_rows.first).to_contain_text(recent)
+        expect(visible_panels).to_have_count(1)
+        period.click()
+        page.locator("#shared-period-control").get_by_text(
+            "All imported history", exact=True
+        ).click()
+        expect(results).to_contain_text(f"All-Time Top 10 {tab}")
+        expect(visible_panels).to_have_count(0)
 
 
 @pytest.mark.usefixtures("ranking_history")

@@ -3,14 +3,13 @@
 from typing import Callable
 
 import pandas as pd
-from dash import ALL, Input, Output, State, ctx, html
-from dash.exceptions import PreventUpdate
+from dash import Input, Output, html
 
 from src.dashboard.theme import TEXT_SECONDARY
 from src.dashboard.year_controls import (
-    _ACTIVE_BUTTON_STYLE,
-    _BUTTON_STYLE,
     create_year_buttons,
+    create_year_panels,
+    register_year_controls,
 )
 from src.dashboard.components import (
     create_ranked_table,
@@ -18,7 +17,7 @@ from src.dashboard.components import (
     format_number,
     rank_top_artists,
 )
-from src.pipeline.period import select_period
+from src.pipeline.period import select_period, select_period_records
 
 _TOP_N = 10
 
@@ -48,7 +47,12 @@ class ArtistsTab:
 
         :return: Div containing all artist tables
         """
-        return html.Div(self._build_results(), id="artists-results")
+        return html.Div(
+            [
+                html.Div(id="artist-discoveries"),
+                html.Div(self._build_results(), id="artists-results"),
+            ]
+        )
 
     def _build_results(self, period: str = "all") -> list:
         """Build ranking tables from this instance's selected data.
@@ -56,19 +60,6 @@ class ArtistsTab:
         :param period: Selection type, used to label the overall ranking
         :return: Tables and initially hidden year controls
         """
-        year_buttons = create_year_buttons(self._years, "artists")
-
-        # Pre-build year tables (hidden by default)
-        year_panels = []
-        for year in self._years:
-            year_panels.append(
-                html.Div(
-                    self._build_year_table(year),
-                    id={"type": "artists-year-panel", "index": year},
-                    style={"display": "none"},
-                )
-            )
-
         return [
             create_section_header(
                 "All-Time Top 10 Artists"
@@ -77,8 +68,8 @@ class ArtistsTab:
             ),
             self._build_period_table(),
             create_section_header("Top 10 Artists by Year"),
-            year_buttons,
-            html.Div(year_panels, id="artists-year-container"),
+            create_year_buttons(self._years, "artists"),
+            create_year_panels(self._years, "artists", self._build_year_table),
         ]
 
     def register_callbacks(self, app) -> None:
@@ -86,6 +77,91 @@ class ArtistsTab:
 
         :param app: Dash app instance
         """
+
+        @app.callback(
+            Output("artist-discoveries", "children"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
+        )
+        def update_discoveries(period, year, start_date, end_date):
+            records = self._data["expanded_records"][["artistName", "timestamp"]].copy()
+            records["timestamp"] = pd.to_datetime(
+                records["timestamp"], utc=True, format="mixed", errors="coerce"
+            )
+            names = records["artistName"]
+            records = records.loc[
+                names.map(lambda name: isinstance(name, str) and bool(name.strip()))
+                & records["timestamp"].notna()
+            ]
+            first = records.groupby("artistName", as_index=False)["timestamp"].min()
+            try:
+                selected = select_period_records(
+                    first, period, year=year, start_date=start_date, end_date=end_date
+                ).sort_values(["timestamp", "artistName"])
+            except ValueError:
+                return html.Div(
+                    "Choose a valid date range.", style={"color": TEXT_SECONDARY}
+                )
+            rows = [
+                [str(index), row.artistName, row.timestamp.strftime("%d %B %Y")]
+                for index, row in enumerate(selected.itertuples(index=False), 1)
+            ]
+            return html.Div(
+                [
+                    create_section_header(
+                        "Artist first appearances in imported history"
+                    ),
+                    html.P(
+                        "First dated appearance across all included imported history, shown "
+                        "when its UTC record end date falls in the selected period. "
+                        "Imported history may be incomplete, so earlier listening may be missing. "
+                        "Includes short and zero-duration records, not just plays; records "
+                        "with unknown duration, overlong records and undated records are excluded. "
+                        "An artist may have appeared earlier in an excluded record. "
+                        "The main name comes from the record's album-artist field. "
+                        "Featured and remix credits are inferred from song titles and can be "
+                        "missing or mistaken: featured group names may be split, and remix "
+                        "artists are only recognised when a main artist name from the imported "
+                        "history matches part of the remix description. Names that match exactly are grouped, "
+                        "which can combine different artists with the same name; different "
+                        "spellings can appear separately.",
+                        style={"color": TEXT_SECONDARY},
+                    ),
+                    (
+                        html.Div(
+                            create_ranked_table(
+                                headers=["#", "Artist", "First appearance (UTC)"],
+                                rows_data=rows,
+                                title=(
+                                    "First appearances across all imported history"
+                                    if period == "all"
+                                    else "First appearances in selected period"
+                                ),
+                            ),
+                            style={
+                                "overflowX": "auto",
+                                "maxHeight": "480px",
+                                "overflowY": "auto",
+                            },
+                            role="region",
+                            tabIndex=0,
+                            **{"aria-label": "Artist first appearances"},
+                        )
+                        if rows
+                        else html.P(
+                            (
+                                "No artist first appearances in imported history."
+                                if period == "all"
+                                else "No artist first appearances in this period."
+                            ),
+                            style={"color": TEXT_SECONDARY},
+                        )
+                    ),
+                ],
+                style={"marginBottom": "24px"},
+            )
 
         @app.callback(
             Output("artists-results", "children"),
@@ -127,31 +203,7 @@ class ArtistsTab:
                 )
             return tab._build_results(period)
 
-        @app.callback(
-            Output({"type": "artists-year-panel", "index": ALL}, "style"),
-            Output({"type": "artists-year-btn", "index": ALL}, "style"),
-            Input({"type": "artists-year-btn", "index": ALL}, "n_clicks"),
-            State({"type": "artists-year-panel", "index": ALL}, "id"),
-            State({"type": "artists-year-btn", "index": ALL}, "id"),
-            prevent_initial_call=True,
-        )
-        def select_year(
-            clicks: list[int], panels: list[dict], buttons: list[dict]
-        ) -> tuple[list[dict], list[dict]]:
-            selected = ctx.triggered_id
-            if not isinstance(selected, dict) or not any(clicks or []):
-                raise PreventUpdate
-            year = selected["index"]
-            return (
-                [
-                    {"display": "block" if panel["index"] == year else "none"}
-                    for panel in panels
-                ],
-                [
-                    _ACTIVE_BUTTON_STYLE if button["index"] == year else _BUTTON_STYLE
-                    for button in buttons
-                ],
-            )
+        register_year_controls(app, "artists")
 
     # ── Table builders ───────────────────────────────────────────────────
 

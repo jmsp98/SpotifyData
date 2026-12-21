@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from dash import html
+from dash import Dash, html
 from dash.development.base_component import Component
 from plotly.utils import PlotlyJSONEncoder
 
@@ -19,6 +19,11 @@ from src.dashboard.tabs.music_in_full import YourMusicInFullTab
 from src.dashboard.tabs.overview import OverviewTab
 from src.dashboard.tabs.songs import SongsTab
 from src.dashboard.theme import ACCENT, BLACK, CARD_BG, CARD_BORDER, TEXT_SECONDARY
+from src.dashboard.year_controls import (
+    create_year_buttons,
+    create_year_panels,
+    register_year_controls,
+)
 from src.pipeline.runner import RunPipeline
 
 
@@ -58,11 +63,24 @@ def test_songs_layout_displays_rankings_and_year_controls(pipeline_data: dict) -
 def test_album_layout_explains_when_no_albums_qualify(pipeline_data: dict) -> None:
     """Albums with fewer than five distinct tracks show the empty state."""
     layout = html.Div(AlbumsTab(pipeline_data)._build_results())
-    assert "No album data available." in [
+    assert "No albums qualify for the rankings." in [
         c.children
         for c in _components(layout)
         if isinstance(getattr(c, "children", None), str)
     ]
+
+
+def test_album_layout_reports_no_album_play_data(pipeline_data: dict) -> None:
+    data = {**pipeline_data, "plays_per_album": pd.DataFrame()}
+    layout = html.Div(AlbumsTab(data)._build_results())
+    text = [
+        c.children
+        for c in _components(layout)
+        if isinstance(getattr(c, "children", None), str)
+    ]
+    assert "No album play data available." in text
+    assert "No albums qualify for the rankings." not in text
+    assert any("at least five different track names" in item for item in text)
 
 
 def test_album_layout_shows_qualifying_albums_by_artist(history_dir: Path) -> None:
@@ -275,6 +293,44 @@ def test_year_controls_preserve_layout_and_exclusive_selection(
             assert result[id_string("btn", year)]["style"] == (
                 active_style if year == selected else base_style
             )
+
+
+@pytest.mark.parametrize("name", ["artists", "songs", "albums"])
+def test_empty_year_controls_have_no_buttons_or_panels(name: str) -> None:
+    """No year means no table is built and no selection update is emitted."""
+
+    def unexpected_table(year: int) -> html.Div:
+        pytest.fail(f"Unexpected table for {year}")
+
+    buttons = create_year_buttons([], name)
+    panels = create_year_panels([], name, unexpected_table)
+    assert buttons.children == []
+    assert panels.children == []
+    app = Dash(__name__)
+    app.layout = html.Div([buttons, panels])
+    register_year_controls(app, name)
+
+    def pattern(kind: str) -> str:
+        return json.dumps(
+            {"index": ["ALL"], "type": f"{name}-year-{kind}"},
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+
+    response = app.server.test_client().post(
+        "/_dash-update-component",
+        json={
+            "output": f"..{pattern('panel')}.style...{pattern('btn')}.style..",
+            "outputs": [[], []],
+            "inputs": [{"id": pattern("btn"), "property": "n_clicks", "value": []}],
+            "state": [
+                {"id": pattern(kind), "property": "id", "value": []}
+                for kind in ("panel", "btn")
+            ],
+            "changedPropIds": [],
+        },
+    )
+    assert response.status_code == 204
 
 
 def _json_components(node: object) -> list[dict]:

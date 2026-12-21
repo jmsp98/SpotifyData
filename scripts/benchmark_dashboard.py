@@ -30,6 +30,7 @@ import os
 import platform
 import random
 import resource
+import secrets
 import shutil
 import socket
 import statistics
@@ -55,6 +56,8 @@ RAW_DIR = Path("data/raw/SpotifyExtendedStreamingHistory")
 CACHE_DIR = Path("data/cache")
 CACHE_FILE = "pipeline_cache.pkl"
 RESULT_MARKER = "BENCHMARK_RESULT "
+WORKER_TOKEN = "DASHBOARD_BENCHMARK_TOKEN"
+WORKER_MARKER = ".dashboard-benchmark-worker"
 WORKER_KINDS = ("cold", "warm", "interactions")
 PACKAGES = ("dash", "pandas", "numpy", "flask", "plotly", "dash-bootstrap-components")
 # Custom range inside the synthetic history, which spans 2019 to 2024.
@@ -626,6 +629,13 @@ def _worker_main(kind: str) -> int:
     :param kind: One of ``cold``, ``warm`` or ``interactions``
     :return: Process exit status
     """
+    token = os.environ.get(WORKER_TOKEN)
+    try:
+        marker = Path(WORKER_MARKER).read_text(encoding="utf-8")
+    except OSError:
+        marker = None
+    if not token or marker != token:
+        raise RuntimeError("Benchmark workers must be started by the orchestrator")
     logging.basicConfig(level=logging.WARNING)
     _disable_network()
     runners = {
@@ -740,6 +750,9 @@ def _run_worker(kind: str, root: Path, timeout: float) -> dict[str, Any]:
     :raises RuntimeError: If the worker exits with an error or prints no result
     """
     command = [sys.executable, str(Path(__file__).resolve()), "--worker", kind]
+    token = secrets.token_hex(32)
+    marker = root / WORKER_MARKER
+    marker.write_text(token, encoding="utf-8")
     completed = subprocess.run(
         command,
         cwd=root,
@@ -747,6 +760,7 @@ def _run_worker(kind: str, root: Path, timeout: float) -> dict[str, Any]:
         text=True,
         timeout=timeout,
         check=False,
+        env={**os.environ, WORKER_TOKEN: token},
     )
     if completed.returncode != 0:
         tail = completed.stderr.strip().splitlines()[-5:]
@@ -896,6 +910,9 @@ def render_markdown(results: dict[str, Any]) -> str:
         f"{machine['memory_gib']} GiB RAM), {machine['platform']}, Python {machine['python']}.",
         f"Packages: " + ", ".join(f"{k} {v}" for k, v in machine["packages"].items()),
         f"Repeats per measurement: {results['config']['repeats']} (fresh process each).",
+        "Startup phase sums exclude imports, final source recheck, server binding and browser work; "
+        "they are not end-to-end startup times.",
+        "Cold means no application cache, not a cold operating-system cache.",
         "",
     ]
     for size, entry in results["sizes"].items():
