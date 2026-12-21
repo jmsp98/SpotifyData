@@ -28,6 +28,7 @@ def _handoff(dashboard, identity, period="all", year=2024, clicks=1):
                 _prop("active-tab", "data", None),
                 _prop("tab-panel-lookup", "children", None),
                 _prop("rendered-tabs", "data", None),
+                _prop("ranking-focus-request", "data", None),
             ],
             "inputs": [_prop(pattern, "n_clicks", [clicks])],
             "state": [

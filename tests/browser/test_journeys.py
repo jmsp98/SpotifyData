@@ -2,6 +2,7 @@
 
 import json
 import os
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -61,10 +62,161 @@ def duplicate_ranking_history(monkeypatch):
             }
             for artist in ("Artist One", "Artist Two")
         )
+        records.extend(
+            {
+                **template,
+                "master_metadata_track_name": "Shared title",
+                "master_metadata_album_artist_name": "Artist Two",
+            }
+            for _ in range(3)
+        )
         path.write_text(json.dumps(records), encoding="utf-8")
         return run(pipeline)
 
     monkeypatch.setattr(RunPipeline, "run", run_with_duplicates)
+
+
+@pytest.fixture
+def rolling_ranking_history(monkeypatch):
+    """Use current UTC dates for the rolling-window journey."""
+    from src.pipeline.runner import RunPipeline
+
+    run = RunPipeline.run
+
+    def run_with_recent_songs(pipeline):
+        path = pipeline._data_dir / "Streaming_History_Audio_a.json"
+        records = json.loads(path.read_text(encoding="utf-8"))
+        template = records[0]
+        today = datetime.now(timezone.utc)
+        records.extend(
+            {
+                **template,
+                "ts": (today - timedelta(days=age)).isoformat(),
+                "master_metadata_track_name": "Rolling shared",
+                "master_metadata_album_artist_name": artist,
+            }
+            for artist, age in (("Rolling One", 5), ("Rolling Two", 2))
+        )
+        path.write_text(json.dumps(records), encoding="utf-8")
+        return run(pipeline)
+
+    monkeypatch.setattr(RunPipeline, "run", run_with_recent_songs)
+
+
+@pytest.fixture
+def unavailable_ranking_history(monkeypatch):
+    """Include a song whose artist cannot be encoded in Lookup's key."""
+    from src.pipeline.runner import RunPipeline
+
+    run = RunPipeline.run
+
+    def run_with_unavailable_song(pipeline):
+        path = pipeline._data_dir / "Streaming_History_Audio_a.json"
+        records = json.loads(path.read_text(encoding="utf-8"))
+        records.append(
+            {
+                **records[0],
+                "master_metadata_track_name": "Boundary song",
+                "master_metadata_album_artist_name": "Artist|",
+            }
+        )
+        path.write_text(json.dumps(records), encoding="utf-8")
+        return run(pipeline)
+
+    monkeypatch.setattr(RunPipeline, "run", run_with_unavailable_song)
+
+
+@pytest.mark.usefixtures("unavailable_ranking_history")
+@pytest.mark.parametrize("page", [{"width": 1440, "height": 900}], indirect=True)
+def test_unavailable_ranking_explanation_is_keyboard_reachable(page) -> None:
+    from playwright.sync_api import expect
+
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "button", name="Songs", exact=True
+    ).click()
+    row = page.locator("#songs-results tbody tr").filter(has_text="Boundary song").first
+    expect(
+        row.get_by_role(
+            "button", name="Lookup unavailable for Boundary song by Artist|"
+        )
+    ).to_be_disabled()
+    explanation = row.get_by_text(
+        "Lookup unavailable: this name cannot be represented safely."
+    )
+    expect(explanation).to_be_visible()
+    page.get_by_role("button", name="Optional artist artwork").focus()
+    # Navigate in document order until the explanation, without activating the disabled button.
+    for _ in range(20):
+        if explanation.evaluate("node => node === document.activeElement"):
+            break
+        page.keyboard.press("Tab")
+    expect(explanation).to_be_focused()
+
+
+@pytest.mark.usefixtures("rolling_ranking_history")
+@pytest.mark.parametrize("page", [{"width": 1440, "height": 900}], indirect=True)
+def test_ranking_lookup_preserves_rolling_period(page) -> None:
+    from playwright.sync_api import expect
+
+    navigation = page.get_by_role("navigation", name="Main navigation")
+    navigation.get_by_role("button", name="Songs", exact=True).click()
+    page.locator("#genres-period").click()
+    page.get_by_text("Last 12 months", exact=True).click()
+    songs = page.locator("#songs-results")
+    expect(songs).to_contain_text("Top 10 Songs in Selected Period")
+    button = songs.get_by_role(
+        "button", name="View Rolling shared by Rolling Two in Lookup"
+    )
+    expect(button).to_be_visible()
+    button.focus()
+    page.keyboard.press("Space")
+    expect(page.locator("#ranking-lookup-heading")).to_be_focused()
+    profile = page.locator("#lookup-content")
+    expect(profile.get_by_role("heading", name="Rolling shared")).to_be_visible()
+    expect(profile).to_contain_text("Rolling Two")
+    expect(profile.get_by_text("Total Plays").locator("..")).to_contain_text("1")
+    expect(page.locator("#lookup-search")).to_contain_text(
+        "Rolling shared - Rolling Two"
+    )
+    expect(page.locator("#genres-period")).to_contain_text("Last 12 months")
+    navigation.get_by_role("button", name="Songs", exact=True).click()
+    expect(songs).to_contain_text("Rolling Two")
+
+
+@pytest.mark.usefixtures("duplicate_ranking_history")
+@pytest.mark.parametrize("page", [{"width": 1440, "height": 900}], indirect=True)
+def test_ranking_lookup_preserves_custom_dates(page) -> None:
+    from playwright.sync_api import expect
+
+    navigation = page.get_by_role("navigation", name="Main navigation")
+    navigation.get_by_role("button", name="Songs", exact=True).click()
+    page.locator("#genres-period").click()
+    page.get_by_text("Custom dates", exact=True).click()
+    start = page.locator("#genres-date-control input").nth(0)
+    end = page.locator("#genres-date-control input").nth(1)
+    start.fill("30 June 2024")
+    start.press("Tab")
+    end.fill("1 July 2024")
+    end.press("Tab")
+    songs = page.locator("#songs-results")
+    expect(songs).to_contain_text("Top 10 Songs in Selected Period")
+    button = songs.get_by_role(
+        "button", name="View Shared title by Artist Two in Lookup"
+    )
+    expect(button).to_be_visible()
+    button.focus()
+    page.keyboard.press("Enter")
+    expect(page.locator("#ranking-lookup-heading")).to_be_focused()
+    profile = page.locator("#lookup-content")
+    expect(profile.get_by_role("heading", name="Shared title")).to_be_visible()
+    expect(profile).to_contain_text("Artist Two")
+    expect(profile.get_by_text("Total Plays").locator("..")).to_contain_text("1")
+    expect(page.locator("#lookup-search")).to_contain_text("Shared title - Artist Two")
+    expect(page.locator("#genres-period")).to_contain_text("Custom dates")
+    expect(start).to_have_value("30 June 2024")
+    expect(end).to_have_value("1 July 2024")
+    navigation.get_by_role("button", name="Songs", exact=True).click()
+    expect(songs).to_contain_text("Artist Two")
 
 
 @pytest.mark.usefixtures("duplicate_ranking_history")
@@ -94,6 +246,7 @@ def test_rankings_open_exact_profiles_and_return(page) -> None:
     profile = page.locator("#lookup-content")
     expect(profile.get_by_role("heading", name="Shared title")).to_be_visible()
     expect(profile).to_contain_text("Artist Two")
+    expect(page.locator("#ranking-lookup-heading")).to_be_focused()
     page.locator("#lookup-compare").click()
     page.get_by_text("Shared title - Artist One", exact=True).click()
     expect(page.locator("#lookup-compare")).to_contain_text("Artist One")
@@ -102,6 +255,10 @@ def test_rankings_open_exact_profiles_and_return(page) -> None:
     expect(page.locator("#genres-year")).to_contain_text("2024")
     navigation.get_by_role("button", name="Songs", exact=True).click()
     expect(songs).to_contain_text("Top 10 Songs in Selected Period")
+    lookup_nav = navigation.get_by_role("button", name="Lookup", exact=True)
+    lookup_nav.click()
+    expect(lookup_nav).to_be_focused()
+    navigation.get_by_role("button", name="Songs", exact=True).click()
     button.click()
     expect(profile).to_contain_text("Artist Two")
     navigation.get_by_role("button", name="Songs", exact=True).click()
@@ -111,6 +268,7 @@ def test_rankings_open_exact_profiles_and_return(page) -> None:
     )
     artist_button.click()
     expect(profile.get_by_role("heading", name="Artist One")).to_be_visible()
+    expect(page.locator("#ranking-lookup-heading")).to_be_focused()
     expect(page.locator("#genres-period")).to_contain_text("Year")
     navigation.get_by_role("button", name="Artists", exact=True).click()
     expect(page.locator("#artists-results")).to_contain_text(

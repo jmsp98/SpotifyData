@@ -240,7 +240,23 @@ class ArtistsTab:
                     )
                 },
             )
-            rows.append([str(rank), button, plays, hours, song_name, yr_str])
+            name_cell = (
+                button
+                if valid
+                else html.Span(
+                    [
+                        button,
+                        html.Span(
+                            " Lookup unavailable: artist name is missing.",
+                            tabIndex=0,
+                            **{
+                                "aria-label": "Lookup unavailable: artist name is missing."
+                            },
+                        ),
+                    ]
+                )
+            )
+            rows.append([str(rank), name_cell, plays, hours, song_name, yr_str])
 
         return create_ranked_table(
             headers=[

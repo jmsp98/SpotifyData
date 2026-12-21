@@ -246,7 +246,23 @@ class SongsTab:
                     )
                 },
             )
-            rows.append([str(rank), button, artist, plays, day_str, yr_str])
+            name_cell = (
+                button
+                if valid
+                else html.Span(
+                    [
+                        button,
+                        html.Span(
+                            " Lookup unavailable: this name cannot be represented safely.",
+                            tabIndex=0,
+                            **{
+                                "aria-label": f"{track} by {artist}: Lookup unavailable because this name cannot be represented safely."
+                            },
+                        ),
+                    ]
+                )
+            )
+            rows.append([str(rank), name_cell, artist, plays, day_str, yr_str])
 
         return create_ranked_table(
             headers=[

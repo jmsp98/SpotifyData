@@ -285,7 +285,9 @@
     cursor: pointer;
 }
 
-.ranking-lookup-button:focus-visible {
+.ranking-lookup-button:focus-visible,
+#ranking-lookup-heading:focus-visible,
+.ranking-lookup-button + span:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 3px;
 }

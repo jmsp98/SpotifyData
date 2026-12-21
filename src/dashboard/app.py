@@ -11,6 +11,7 @@ import ipaddress
 import logging
 from decimal import Decimal
 from typing import Optional
+from uuid import uuid4
 
 import dash
 import dash_bootstrap_components as dbc
@@ -187,6 +188,8 @@ class DashboardApp:
                 dcc.Store(id="sidebar-collapsed", data=False),
                 dcc.Store(id="active-tab", data="home"),
                 dcc.Store(id="rediscover-lookup", storage_type="memory"),
+                dcc.Store(id="ranking-focus-request", storage_type="memory"),
+                dcc.Store(id="ranking-focus-complete", storage_type="memory"),
                 # Home is already rendered
                 dcc.Store(id="rendered-tabs", data=["home"]),
                 dcc.Location(id="url", refresh=False),
@@ -800,6 +803,7 @@ class DashboardApp:
             Output("active-tab", "data", allow_duplicate=True),
             Output("tab-panel-lookup", "children", allow_duplicate=True),
             Output("rendered-tabs", "data", allow_duplicate=True),
+            Output("ranking-focus-request", "data"),
             Input(pattern, "n_clicks"),
             State(pattern, "id"),
             State("rendered-tabs", "data"),
@@ -832,12 +836,55 @@ class DashboardApp:
             rendered = list(rendered or [])
             if "lookup" not in rendered:
                 rendered.append("lookup")
-            layout = (
+            profile = (
                 lookup.get_layout(option)
                 if kind == "song"
                 else lookup.get_layout(artist=option)
             )
-            return "lookup", layout, rendered
+            event = uuid4().hex
+            layout = html.Div(
+                [
+                    html.H3(
+                        f"Lookup profile: {option['label']}",
+                        id="ranking-lookup-heading",
+                        tabIndex=-1,
+                        **{"data-focus-event": event},
+                    ),
+                    profile,
+                ]
+            )
+            return "lookup", layout, rendered, event
+
+        self._app.clientside_callback(
+            """
+            function(event, style, children, completed) {
+                if (!event || event === completed || !style || style.display !== 'block') {
+                    return window.dash_clientside.no_update;
+                }
+                return new Promise(resolve => requestAnimationFrame(() => {
+                    const heading = document.getElementById('ranking-lookup-heading');
+                    const panel = document.getElementById('tab-panel-lookup');
+                    const active = document.activeElement;
+                    if (!heading || !panel || panel.offsetParent === null ||
+                        heading.dataset.focusEvent !== event) {
+                        resolve(window.dash_clientside.no_update);
+                        return;
+                    }
+                    if (active === document.body ||
+                        (active && active.classList.contains('ranking-lookup-button'))) {
+                        heading.focus();
+                    }
+                    resolve(event);
+                }));
+            }
+            """,
+            Output("ranking-focus-complete", "data"),
+            Input("ranking-focus-request", "data"),
+            Input("tab-panel-lookup", "style"),
+            Input("tab-panel-lookup", "children"),
+            State("ranking-focus-complete", "data"),
+            prevent_initial_call=True,
+        )
 
     # ── Landing page ───────────────────────────────────────────────────────
 
