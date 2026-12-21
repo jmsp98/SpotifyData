@@ -1,4 +1,4 @@
-# Short records and reported skips (issue #67)
+# Short records and the provider-reported skip flag (issue #67)
 
 Status: investigation and proposal, not an accepted decision or implementation.
 Baseline: `origin/main` at `a766df169221e460c4f97ce6b859300c68b3f201`.
@@ -8,10 +8,11 @@ provider documentation only; no personal history, export readme or API responses
 
 ## Evidence and limits
 
-The provider's [public description of extended history][provider] lists
-milliseconds played, reason for ending and information on whether the user
-skipped to the next song as separate details. It says timestamps are stream-end
-times in UTC and refers readers to the export's own readme for technical field
+The provider's [Understanding your data: Extended streaming history][provider]
+(checked 21 December 2026) lists milliseconds played, reason for ending and
+“Information whether the user skipped to the next song” as separate details.
+It says timestamps are stream-end times in UTC and refers readers to the
+export's own readme for technical field
 details. The public page does not specify a complete value schema, coverage,
 how the flag is generated, or whether absence means false. We have not verified
 those details against a private export or its readme. The repository maps
@@ -27,6 +28,10 @@ is a play, and listening time includes skips. This investigation does not change
 that definition. A very short track can finish within 30 seconds and still be a
 duration skip; that label is an analytical convention, not a claim that someone
 pressed next. Song length and completion statistics are out of scope in #5.
+The provider-reported skip **flag** is a distinct source field, not a second
+definition of the glossary term **Skip**. Avoid the unqualified label “reported
+skips”, which could imply that the two counts describe the same thing. This
+document does not change the glossary or settle future terminology.
 
 ## Current pipeline behaviour
 
@@ -63,8 +68,16 @@ pressed next. Song length and completion statistics are out of scope in #5.
 
 ## Proposed measures for the shared #17 view
 
-Use the same selected population **E** for the two headline measures: each
-unexpanded imported music record retained by the existing pipeline with a
+Present #17's duration-based skip measure first and as the primary view; any
+provider-reported skip flag detail is secondary, clearly labelled and separately
+explained in that same experience. #17 can ship the duration view independently
+before the flag detail is designed or implemented. It must not wait for #67.
+As checked on 21 December 2026, [#14][issue14] is closed as completed, although
+[#17][issue17] still lists #14 under “Blocked by”. That status does not by
+itself establish that #17 or the flag detail is implemented or released.
+
+If the flag detail is added, propose the same selected population **E** for both
+measures: each unexpanded imported music record retained by the pipeline with a
 validated duration from 0 through 3,600,000 ms inclusive, after the same global
 period and any applicable filters. This intentionally excludes unknown
 durations and overlong records even when their reported flags are known; disclose
@@ -80,17 +93,17 @@ surviving the current music/identity filter, not all export rows.
 | Measure and suggested label | Numerator | Denominator | Disclosure |
 | --- | --- | --- | --- |
 | **Records under 30 seconds** (the existing duration-based skips) | Count in E with `0 <= msPlayed < 30000` | All records in E, including short records and plays | “Short records are counted as skips by duration, not necessarily deliberate skips. A short track may have finished.” |
-| **Reported skips** | Count in E with an explicitly true export `skipped` flag | Records in E with an explicitly true or false flag | “The export reports a skip to the next song for X of Y records with a known flag; Z of N flags are unknown. This is separate from the under-30-second measure.” |
+| **Provider-reported skip flag: true** | Count in E with an explicitly true export `skipped` flag | Records in E with an explicitly true or false flag | “The export's skip flag is true for X of Y records with a known flag; Z of N flags are unknown. The provider describes this field as information about skipping to the next song. It is separate from skips defined by duration and does not establish intent.” |
 
-For the second measure, classify exact JSON boolean `true` as reported, exact
-JSON boolean `false` as not reported, and absent, null, malformed or unsupported
+For the second measure, classify exact JSON boolean `true` as flag true, exact
+JSON boolean `false` as flag false, and absent, null, malformed or unsupported
 values as **unknown**. This conservative policy is a proposal, not a claim
 about all provider export versions. Do not use truthiness, coerce strings or
 numeric 0/1 to booleans, fill missing values with false, or infer a value from
 other fields. Normalize before pandas conversions can conflate booleans and
 numbers; preserve nullable boolean semantics. Show known-flag coverage
 `Y / N`, where `N = |E|` and `Y = true + false`, alongside `Z = N - Y`.
-Unknown is not a third outcome in the reported-skip rate denominator. Missing
+Unknown is not a third outcome in the flag-true rate denominator. Missing
 flags can be non-random; the known-flag rate is not necessarily representative
 of all E or of the listener's complete history. If E is empty, both rates and
 coverage are unavailable, not 0%; if E is nonempty but Y is zero, the flag
@@ -115,15 +128,15 @@ fixture assumption, not something inferred by the proposed calculation.
 
 | Record | Duration ms | Export flag | Duration classification | Flag classification |
 | --- | ---: | --- | --- | --- |
-| A | 0 | false | skip | not reported |
-| B, short completed track | 29,999 | false | skip | not reported |
-| C | 30,000 | true | play | reported |
+| A | 0 | false | skip | flag false |
+| B, short completed track | 29,999 | false | skip | flag false |
+| C | 30,000 | true | play | flag true |
 | D | 30,001 | absent | play | unknown |
 | E | 15,000 | null | skip | unknown |
 | F | unknown | true | outside E | outside E |
 | G | 3,600,001 | true | outside E | outside E |
 
-The five eligible records give 3/5 short records, 1/3 reported skips among
+The five eligible records give 3/5 short records, 1/3 true flags among
 known flags, and 3/5 known-flag coverage, with two unknown flags. The flag on F
 is known but excluded from this particular measure because its duration is
 unknown; G is overlong. F and G are not false flags and are not in either rate.
@@ -132,10 +145,11 @@ move values across a boundary.
 
 ## Implementation implications for later work
 
-1. #17 owns the duration statistic and its view. #67 proposes a separately
-   labelled flag measure within that same experience, not a competing dashboard.
-   Agree the shared population, wording and placement with #17 before shipping;
-   #17 remains independently implementable if the flag proposal is deferred.
+1. #17 owns the primary duration statistic and its view. #67 proposes a secondary,
+   separately labelled flag measure within that same experience, not a competing
+   dashboard. Ship the #17 duration view first or together with an agreed flag
+   detail, never make #17 depend on #67. Agree the shared population, wording
+   and placement before shipping the flag detail.
 2. Preserve a minimal validated nullable flag on the unexpanded eligible record
    frame before the runner's output projection. Explicitly handle a completely
    absent input column. Do not alter the threshold, time totals, rankings or raw
@@ -168,7 +182,8 @@ network and isolates history. Test the proposal only once implemented:
   30,000, and 3,600,001; unknown, negative, nonfinite, boolean and invalid
   timestamp durations remain outside the appropriate population. Assert a
   hypothetical completed 29,999 ms track stays a duration skip even with a false
-  flag, while a 30,000 ms true flag is a play and a reported skip.
+  flag, while a 30,000 ms true flag is a play with a true provider-reported
+  skip flag, not a duration-based skip.
 - Test true, false, absent per row, null, entire column absent, strings, numbers,
   and malformed values, including mixed pandas types. Verify unknown is never
   false and no reason-end value fills it. Check exact numerators, denominators,
@@ -193,8 +208,14 @@ network and isolates history. Test the proposal only once implemented:
   authoritative documentation without exposing private data before broadening
   accepted input types. This document does not establish that the flag measures
   a person's motivation or that every provider version reports it consistently.
+- Before adopting the flag in product language, make a separate terminology
+  decision and record an ADR if warranted. Decide how to distinguish the flag
+  from the existing glossary's duration-defined Skip and whether the glossary
+  needs an approved update. This proposal does not amend that glossary or imply
+  such a decision has already been made.
 
 [provider]: https://support.spotify.com/us/article/understanding-my-data/
 [issue5]: https://github.com/jmsp98/SpotifyData/issues/5
+[issue14]: https://github.com/jmsp98/SpotifyData/issues/14
 [issue17]: https://github.com/jmsp98/SpotifyData/issues/17
 [issue67]: https://github.com/jmsp98/SpotifyData/issues/67

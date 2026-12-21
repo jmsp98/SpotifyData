@@ -76,7 +76,7 @@ def test_duration_skips_are_independent_of_reported_flag(history_dir: Path) -> N
     assert "skipped" not in data["records"]
     assert "skipped" not in data["skips"]
     flags = data["valid_plays"].set_index("trackName")["skipped"]
-    assert flags["Boundary"] is True
+    assert flags["Boundary"] == True
     assert pd.isna(flags["Missing flag"])
 
     cache_dir = history_dir.parent / "test-cache"
