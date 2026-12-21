@@ -21,13 +21,11 @@ class PlatformTab:
         self._records = data["records"]
 
     def get_layout(self) -> html.Div:
-        """Build the initial all-history view.
+        """Build a placeholder until the current period has been selected.
 
         :return: Tab content
         """
-        return html.Div(
-            html.Div(self._build_results(self._records), id="platform-results")
-        )
+        return html.Div(html.Div("Loading listening data...", id="platform-results"))
 
     def register_callbacks(self, app) -> None:
         """Refresh the view when the shared date selection changes.
