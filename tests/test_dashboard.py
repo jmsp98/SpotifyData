@@ -58,11 +58,24 @@ def test_songs_layout_displays_rankings_and_year_controls(pipeline_data: dict) -
 def test_album_layout_explains_when_no_albums_qualify(pipeline_data: dict) -> None:
     """Albums with fewer than five distinct tracks show the empty state."""
     layout = AlbumsTab(pipeline_data).get_layout()
-    assert "No album data available." in [
+    assert "No albums qualify for the rankings." in [
         c.children
         for c in _components(layout)
         if isinstance(getattr(c, "children", None), str)
     ]
+
+
+def test_album_layout_reports_no_album_play_data(pipeline_data: dict) -> None:
+    data = {**pipeline_data, "plays_per_album": pd.DataFrame()}
+    layout = AlbumsTab(data).get_layout()
+    text = [
+        c.children
+        for c in _components(layout)
+        if isinstance(getattr(c, "children", None), str)
+    ]
+    assert "No album play data available." in text
+    assert "No albums qualify for the rankings." not in text
+    assert any("at least five different track names" in item for item in text)
 
 
 def test_album_layout_shows_qualifying_albums_by_artist(history_dir: Path) -> None:

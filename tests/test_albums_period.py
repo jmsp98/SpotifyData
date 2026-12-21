@@ -147,10 +147,68 @@ def test_empty_and_skip_only_selections_have_no_rankings(albums_app):
     client = albums_app.server.test_client()
     for start, end in [("2022-01-01", "2022-12-31"), ("2024-01-02", "2024-01-02")]:
         result = _albums(client, "custom", start=start, end=end)
-        assert "No" in json.dumps(result)
+        assert "No album play data available in this period." in json.dumps(result)
+        assert "No albums qualify for the rankings." not in json.dumps(result)
         assert not _rows(result)
     result = _albums(client, "custom", start="2024-01-01", end="2024-01-01")
     assert _rows(result)[0][1:6] == ["Shared", "Alpha", "5", "0.1h", "5"]
+
+
+def test_short_only_history_reports_no_album_play_data(history_dir):
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    short_record = json.loads(path.read_text(encoding="utf-8"))[0]
+    path.write_text(json.dumps([short_record] * 8), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    app = Dash(__name__)
+    tab = AlbumsTab(pipeline.get_all_data())
+    app.layout = tab.get_layout()
+    tab.register_callbacks(app)
+    result = _albums(app.server.test_client(), "all")
+    assert "No album play data available." in json.dumps(result)
+    assert "No albums qualify for the rankings." not in json.dumps(result)
+    assert not _rows(result)
+
+
+@pytest.mark.parametrize("count", [1, 4, 5])
+def test_distinct_qualifying_track_boundaries(history_dir, count):
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = [
+        {
+            **template,
+            "ts": "2024-01-01T10:00:00Z",
+            "master_metadata_album_album_name": "Boundary",
+            "master_metadata_album_artist_name": "Artist",
+            "master_metadata_track_name": f"Track {track}",
+            "ms_played": 30000,
+        }
+        for track in range(count)
+    ]
+    records += [records[0]] * 3
+    records += [
+        {**records[0], "master_metadata_track_name": "Short", "ms_played": 29999}
+    ] * 8
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    app = Dash(__name__)
+    tab = AlbumsTab(pipeline.get_all_data())
+    app.layout = tab.get_layout()
+    tab.register_callbacks(app)
+    client = app.server.test_client()
+
+    for result in (_albums(client, "all"), _albums(client, "year", 2024)):
+        if count < 5:
+            assert "No albums qualify for the rankings." in json.dumps(result)
+            assert "No album play data available" not in json.dumps(result)
+            assert not _rows(result)
+        else:
+            assert [row[1:4] for row in _rows(result)] == [
+                ["Boundary", "Artist", "8"],
+                ["Boundary", "Artist", "8"],
+            ]
+            assert all(row[5] == "5" for row in _rows(result))
 
 
 def test_five_tracks_across_years_qualify_only_for_the_period(albums_app):
@@ -163,6 +221,58 @@ def test_five_tracks_across_years_qualify_only_for_the_period(albums_app):
     split = [row for row in _rows(result) if row[1:3] == ["Split", "Delta"]]
     assert len(split) == 1
     assert split[0][3:6] == ["5", "0.1h", "5"]
+
+
+def test_album_eligibility_is_explained_for_rankings_and_empty_results(albums_app):
+    client = albums_app.server.test_client()
+    for result in (
+        _albums(client, "all"),
+        _albums(client, "custom", start="2024-07-01", end="2024-07-01"),
+    ):
+        text = json.dumps(result)
+        assert "at least five different track names" in text
+        assert "30 seconds or more" in text
+        assert "Yearly rankings use only plays in that year" in text
+    assert "No albums qualify for the rankings." in json.dumps(
+        _albums(client, "custom", start="2024-07-01", end="2024-07-01")
+    )
+
+
+def test_repeated_plays_and_short_records_do_not_add_distinct_tracks(history_dir):
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = []
+    for artist, count, repeats in (("Alpha", 4, 25), ("Beta", 5, 1)):
+        for track in range(count):
+            records.extend(
+                [
+                    {
+                        **template,
+                        "ts": "2024-01-01T10:00:00Z",
+                        "master_metadata_album_album_name": "Shared",
+                        "master_metadata_album_artist_name": artist,
+                        "master_metadata_track_name": f"Track {track}",
+                        "ms_played": 60000,
+                    }
+                ]
+                * repeats
+            )
+    records.append(
+        {**records[0], "master_metadata_track_name": "Short", "ms_played": 29999}
+    )
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(data_dir=history_dir)
+    pipeline.run()
+    app = Dash(__name__)
+    tab = AlbumsTab(pipeline.get_all_data())
+    app.layout = tab.get_layout()
+    tab.register_callbacks(app)
+
+    result = _albums(app.server.test_client(), "year", 2024)
+    assert [row[1:4] for row in _rows(result)] == [
+        ["Shared", "Beta", "5"],
+        ["Shared", "Beta", "5"],
+    ]
 
 
 def test_missing_dates_reported_by_callback(pipeline_data):
