@@ -65,6 +65,19 @@ def test_album_layout_explains_when_no_albums_qualify(pipeline_data: dict) -> No
     ]
 
 
+def test_album_layout_reports_no_album_play_data(pipeline_data: dict) -> None:
+    data = {**pipeline_data, "plays_per_album": pd.DataFrame()}
+    layout = AlbumsTab(data).get_layout()
+    text = [
+        c.children
+        for c in _components(layout)
+        if isinstance(getattr(c, "children", None), str)
+    ]
+    assert "No album play data available." in text
+    assert "No albums qualify for the rankings." not in text
+    assert any("at least five different track names" in item for item in text)
+
+
 def test_album_layout_shows_qualifying_albums_by_artist(history_dir: Path) -> None:
     """Two qualifying albums with the same title remain distinct in the ranking."""
     history_file = history_dir / "Streaming_History_Audio_2024.json"

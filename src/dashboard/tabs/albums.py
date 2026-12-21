@@ -71,8 +71,16 @@ class AlbumsTab:
             self._albums_df.empty
             or not (self._albums_df["unique_tracks"] >= _MIN_ALBUM_TRACKS).any()
         ):
+            if self._albums_df.empty:
+                message = (
+                    "No album play data available."
+                    if period == "all"
+                    else "No album play data available in this period."
+                )
+            else:
+                message = "No albums qualify for the rankings."
             return html.Div(
-                [html.Div("No albums qualify for the rankings."), explanation],
+                [html.Div(message), explanation],
                 style={"color": TEXT_SECONDARY},
             )
 
