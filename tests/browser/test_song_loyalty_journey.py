@@ -24,6 +24,16 @@ def identified_history(monkeypatch):
                 record["spotify_track_uri"] = (
                     "spotify:track:synthetic-" + record["master_metadata_track_name"]
                 )
+            if any(
+                record["master_metadata_track_name"] == "Synthetic Recent"
+                for record in records
+            ):
+                recent = next(
+                    record
+                    for record in records
+                    if record["master_metadata_track_name"] == "Synthetic Recent"
+                )
+                records.append({**recent, "ms_played": 29999})
             path.write_text(json.dumps(records), encoding="utf-8")
         return run(pipeline)
 
@@ -54,6 +64,20 @@ def test_direct_first_songs_visit_loads_all_history(page):
     expect(result).to_contain_text("releases of the same song may have different IDs")
     expect(result).not_to_contain_text("Loading listening data")
     expect(result).not_to_contain_text("spotify:track:synthetic-")
+    table = page.locator("#song-loyalty table")
+    expect(table.get_by_role("columnheader", name="Listening minutes")).to_be_visible()
+    recent = table.get_by_role("row").filter(has_text="Synthetic Recent")
+    expect(recent.locator("td")).to_have_text(
+        [
+            "Synthetic Recent",
+            "Synthetic Artist",
+            "1",
+            "1.50",
+            "1",
+            "1",
+            "July 2024: 1 play",
+        ]
+    )
 
 
 @pytest.mark.usefixtures("identified_history")
@@ -95,6 +119,19 @@ def test_song_measures_follow_shared_period(page):
     expect(result).to_contain_text("0 of 1 songs were played at least twice")
     expect(result).to_contain_text("1 of 1 identified qualifying plays")
     expect(result).not_to_contain_text("spotify:track:synthetic-")
+    table = result.locator("table")
+    expect(table.locator("tbody tr")).to_have_count(1)
+    expect(table.locator("tbody tr td")).to_have_text(
+        [
+            "Synthetic Recent",
+            "Synthetic Artist",
+            "1",
+            "1.50",
+            "1",
+            "1",
+            "July 2024: 1 play",
+        ]
+    )
     snapshots = page.evaluate("window.songSnapshots")
     assert not any(
         "52 of 52" in text or "All-Time Top 10" in text for text in snapshots
@@ -108,6 +145,8 @@ def test_song_measures_follow_shared_period(page):
     ).click()
     expect(result).to_contain_text("2 of 3 songs were played at least twice")
     expect(result).to_contain_text("52 of 52 identified qualifying plays")
+    expect(table.locator("tbody tr")).to_have_count(3)
     page.locator("#genres-period").click()
     page.get_by_text("Year", exact=True).click()
     expect(result).to_contain_text("0 of 1 songs were played at least twice")
+    expect(table.locator("tbody tr")).to_have_count(1)

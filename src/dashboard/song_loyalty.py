@@ -15,20 +15,21 @@ def build_song_loyalty(records: pd.DataFrame) -> html.Section:
     """
     durations = pd.to_numeric(records["msPlayed"], errors="coerce")
     plays = records.loc[durations.between(MIN_PLAY_MS, MAX_PLAY_MS)]
-    identifiers = plays.get("spotifyTrackURI", pd.Series(None, index=plays.index))
+    identifiers = records.get("spotifyTrackURI", pd.Series(None, index=records.index))
     identifiers = identifiers.map(
         lambda value: (
             value.strip() if isinstance(value, str) and value.strip() else None
         )
     )
-    counts = identifiers.dropna().value_counts()
+    play_identifiers = identifiers.loc[plays.index]
+    counts = play_identifiers.dropna().value_counts()
     identified, total = int(counts.sum()), len(plays)
     explanation = html.P(
         "A qualifying play is an included record from 30 seconds to one hour, "
-        "regardless of the export's skip flag. These are play counts, not listening "
-        "time, which also includes skips. Unknown durations and overlong records "
-        "are excluded. Dates use UTC record ends. Imported history may be incomplete "
-        "or contain duplicates.",
+        "regardless of the export's skip flag. Repeat and concentration use play "
+        "counts; listening time also includes skips. Unknown durations and overlong "
+        "records are excluded. Dates use UTC record ends. Imported history may be "
+        "incomplete or contain duplicates.",
         style={"color": TEXT_SECONDARY},
     )
     coverage = html.P(
@@ -88,7 +89,7 @@ def _build_song_returns(
 
     :param records: Included records in the selected period
     :param plays: Qualifying plays in the same period
-    :param identifiers: Cleaned song IDs aligned to qualifying plays
+    :param identifiers: Cleaned song IDs aligned to included records
     :param counts: Qualifying play counts per identified song
     :return: Observation span, definitions and comparison table
     """
@@ -115,7 +116,7 @@ def _build_song_returns(
         return [html.H3("Returning and peak listening"), html.P(span)]
 
     selected = plays.copy()
-    selected["_song_id"] = identifiers
+    selected["_song_id"] = identifiers.loc[plays.index]
     selected["_date"] = pd.to_datetime(
         selected.get("timestamp", pd.Series(pd.NaT, index=selected.index)),
         utc=True,
@@ -126,6 +127,10 @@ def _build_song_returns(
     leading_ids = sorted(counts.index, key=lambda song_id: (-counts[song_id], song_id))[
         :10
     ]
+    durations = pd.to_numeric(records["msPlayed"], errors="coerce")
+    time_by_song = (
+        durations.where(durations.between(0, MAX_PLAY_MS)).groupby(identifiers).sum()
+    )
     rows = []
     for song_id in leading_ids:
         song = selected.loc[selected["_song_id"] == song_id]
@@ -165,6 +170,7 @@ def _build_song_returns(
                         track,
                         artist,
                         f"{len(song):,}",
+                        f"{time_by_song.get(song_id, 0) / 60000:,.2f}",
                         active_days,
                         active_months,
                         peak,
@@ -185,6 +191,11 @@ def _build_song_returns(
             "The observation span is not a guarantee of complete history."
         ),
         html.P(
+            "Listening minutes sum included records for the same song ID from zero "
+            "to one hour, including skips under 30 seconds; unknown durations and "
+            "overlong records are excluded. Minutes are rounded to two decimal places."
+        ),
+        html.P(
             "Showing up to 10 identified songs with the most qualifying plays; "
             "ties at the limit are ordered by song ID. Names and artists are the "
             "first nonblank values in qualifying records for each ID, possibly from "
@@ -201,6 +212,7 @@ def _build_song_returns(
                                     "Song",
                                     "Artist",
                                     "Qualifying plays",
+                                    "Listening minutes",
                                     "Active days",
                                     "Active months",
                                     "Peak month",
