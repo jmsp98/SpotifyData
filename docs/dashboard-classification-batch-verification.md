@@ -22,8 +22,8 @@ included these PR branch commits:
 | Catalogue | `25e857f131008d37054ae8a8daad2b771065dd69` |
 
 The two skips are part of the reported result; this record does not identify
-their reasons. The result does not cover later additions or a combined browser
-check.
+their reasons. The result does not cover later additions or the later combined
+browser run.
 
 ## Browser journeys
 
@@ -36,8 +36,13 @@ worktrees, with synthetic or mocked inputs:
 | Comparisons | `5d39fb230d605eb33d860f2f43a035b37c4cdf84` | 2 passed |
 | Artwork | `c4b1b81e9717c8fd64fa29c10ebc4b0c2aa1dc42` | 2 passed |
 
-These are separate branch-level journeys, not evidence that the combined
-integration was checked in a browser.
+These are separate branch-level journeys. A later combined browser run on
+integration commit `a327437abcfd3600dfdd1fe4fb8160f65bde2b41` reported
+**10 passed**, using synthetic data and a mocked provider:
+
+```sh
+RUN_BROWSER_TESTS=1 PYTHONDONTWRITEBYTECODE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 /Users/jackpalmer/Repos/SpotifyData/.venv/bin/python -m pytest -p no:cacheprovider -v tests/browser/test_discovery_journey.py tests/browser/test_discovery_outcomes_journey.py tests/browser/test_year_comparison_journey.py tests/browser/test_period_artwork_journey.py
+```
 
 ## Later additions
 
@@ -55,9 +60,10 @@ The discovery pagination cases exercised desktop and mobile Chromium using
 synthetic artists and blocked external traffic. The later integration and its
 focused results do not extend the earlier 1023-passed full-suite result.
 
-The latest benchmark browser commit,
-`87fd167cadbe3021986b2d0542aed55814f07c31`, is **not included** in either
-integration commit above or the combined non-browser run. Its browser campaign
+The subsequent benchmark browser commits
+`87fd167cadbe3021986b2d0542aed55814f07c31` and
+`9c575c234b271c1532bd237a5a5dffcdf529c707` are **not included** in either
+integration commit above or the combined non-browser run. Their browser campaign
 is separate evidence and must not be attributed to those integrations.
 
 ## Remaining limits
