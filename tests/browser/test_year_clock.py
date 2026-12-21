@@ -32,7 +32,9 @@ def test_year_clocks_keep_independent_controls_and_fit(page) -> None:
     compare = page.locator("#music-in-full-compare")
     compare.click()
     page.get_by_text("All-time Average", exact=True).click()
-    expect(content).to_contain_text("01 January 2020 to 01 July 2024 UTC")
+    expect(content).to_contain_text(
+        "Observed contribution span: 31 December 2019 to 01 July 2024 UTC"
+    )
     page.wait_for_function(
         """() => [...document.querySelectorAll('#music-in-full-content .js-plotly-plot')]
         .filter(node => node.data?.[0]?.type === 'barpolar').length === 2"""
@@ -48,4 +50,6 @@ def test_year_clocks_keep_independent_controls_and_fit(page) -> None:
     assert all(clock["width"] <= page.viewport_size["width"] for clock in clocks)
     compare.click()
     page.get_by_text("2020", exact=True).click()
-    expect(content).to_contain_text("01 January 2020 to 25 January 2020 UTC")
+    expect(content).to_contain_text(
+        "Observed contribution span: 31 December 2019 to 25 January 2020 UTC"
+    )

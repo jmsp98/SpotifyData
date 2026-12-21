@@ -997,8 +997,8 @@ def test_year_clocks_compare_utc_intervals_over_observed_calendar_days(
     ]
     assert len(clocks) == 2
     year, all_time = (figure["data"][0] for figure in clocks)
-    assert year["r"][23] == pytest.approx(20 / 60 / 3)
-    assert year["r"][0] == pytest.approx(85 / 60 / 3)
+    assert year["r"][23] == pytest.approx(20 / 60 / 4)
+    assert year["r"][0] == pytest.approx(85 / 60 / 4)
     assert all_time["r"][23] == pytest.approx(80 / 60 / 4)
     assert all_time["r"][0] == pytest.approx(85 / 60 / 4)
     assert "UTC" in year["customdata"][23]
@@ -1037,11 +1037,88 @@ def test_year_clocks_use_utc_end_dates_offsets_and_zero_duration_days(
         and c["props"]["figure"]["data"][0]["type"] == "barpolar"
     ]
     assert len(clocks) == 2
-    assert clocks[0]["data"][0]["r"][23] == pytest.approx(40 / 60 / 3)
-    assert clocks[0]["data"][0]["r"][0] == pytest.approx(20 / 60 / 3)
+    assert clocks[0]["data"][0]["r"][23] == pytest.approx(40 / 60 / 4)
+    assert clocks[0]["data"][0]["r"][0] == pytest.approx(20 / 60 / 4)
     assert clocks[1]["data"][0]["r"][23] == pytest.approx(1)
-    assert "01 January 2024 to 03 January 2024 UTC (3 days)" in json.dumps(response)
-    assert "31 December 2023 to 31 December 2023 UTC (1 day)" in json.dumps(response)
+    assert (
+        "Observed contribution span: 31 December 2023 to 03 January 2024 UTC (4 days)"
+        in json.dumps(response)
+    )
+    assert (
+        "Observed contribution span: 31 December 2023 to 31 December 2023 UTC (1 day)"
+        in json.dumps(response)
+    )
+
+
+def test_year_and_all_time_clocks_include_midnight_spill_and_zero_endpoints(
+    history_dir: Path,
+) -> None:
+    """The span includes allocated dates, silent days and zero-duration endpoints."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = [
+        {**template, "ts": "2024-01-01T00:00:00Z", "ms_played": 60000},
+        {**template, "ts": "2024-01-04T12:00:00Z", "ms_played": 0},
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline()
+    pipeline.run()
+    response = _year_comparison_response(pipeline.get_all_data(), 2024, "avg")
+    components = _json_components(response)
+    clocks = [
+        c["props"]["figure"]["data"][0]
+        for c in components
+        if c["type"] == "Graph"
+        and c["props"]["figure"]["data"]
+        and c["props"]["figure"]["data"][0]["type"] == "barpolar"
+    ]
+    assert len(clocks) == 2
+    assert all(clock["r"][23] == pytest.approx(1 / 5) for clock in clocks)
+    assert all(sum(clock["r"]) == pytest.approx(1 / 5) for clock in clocks)
+    spans = [c["props"].get("children") for c in components if c["type"] == "P"]
+    assert (
+        spans.count(
+            "Observed contribution span: 31 December 2023 to 04 January 2024 UTC (5 days)"
+        )
+        == 2
+    )
+
+
+def test_zero_duration_endpoints_extend_the_start_of_comparison_spans(
+    history_dir: Path,
+) -> None:
+    """Zero-only early dates and silent intervening days count in both clocks."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    path.write_text(
+        json.dumps(
+            [
+                {**template, "ts": "2024-02-01T10:00:00Z", "ms_played": 0},
+                {**template, "ts": "2024-02-04T10:00:00Z", "ms_played": 60000},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    pipeline = RunPipeline()
+    pipeline.run()
+    response = _year_comparison_response(pipeline.get_all_data(), 2024, "avg")
+    components = _json_components(response)
+    clocks = [
+        c["props"]["figure"]["data"][0]
+        for c in components
+        if c["type"] == "Graph"
+        and c["props"]["figure"]["data"]
+        and c["props"]["figure"]["data"][0]["type"] == "barpolar"
+    ]
+    assert len(clocks) == 2
+    assert all(clock["r"][9] == pytest.approx(1 / 4) for clock in clocks)
+    spans = [c["props"].get("children") for c in components if c["type"] == "P"]
+    assert (
+        spans.count(
+            "Observed contribution span: 01 February 2024 to 04 February 2024 UTC (4 days)"
+        )
+        == 2
+    )
 
 
 def test_year_clock_no_comparison_and_missing_or_zero_only_year(
@@ -1069,6 +1146,10 @@ def test_year_clock_no_comparison_and_missing_or_zero_only_year(
         assert len(clocks) == 1
         assert clocks[0]["data"][0]["r"] == [0] * 24
         assert clocks[0]["layout"]["polar"]["radialaxis"]["range"] == [0, 1]
+        assert (
+            "Observed contribution span: 01 January 2024 to 01 January 2024 UTC (1 day)"
+            in json.dumps(response)
+        )
         assert ("2023: No included records for a clock." in json.dumps(response)) == (
             compare == 2023
         )

@@ -1166,7 +1166,7 @@ class YourMusicInFullTab:
         year: int,
         compare: int | str | None = None,
     ) -> html.Div:
-        """Compare UTC hourly averages over inclusive observed end-date spans.
+        """Compare UTC hourly averages over inclusive contribution spans.
 
         :param year: Selected year
         :param compare: Comparison year, all-time average, or None
@@ -1186,12 +1186,16 @@ class YourMusicInFullTab:
                 selected["timestamp"], utc=True, format="mixed"
             ).dt.date
             first, last = dates.min(), dates.max()
+            allocated = allocate_hourly_utc(selected)
+            if not allocated.empty:
+                first = min(first, allocated["date"].min())
+                last = max(last, allocated["date"].max())
             days = (last - first).days + 1
-            averages = average_hourly_utc(
-                allocate_hourly_utc(selected), denominator_days=days
-            )["avg_minutes_listened"]
+            averages = average_hourly_utc(allocated, denominator_days=days)[
+                "avg_minutes_listened"
+            ]
             day_label = "day" if days == 1 else "days"
-            span = f"{first.strftime('%d %B %Y')} to {last.strftime('%d %B %Y')} UTC ({days} {day_label})"
+            span = f"Observed contribution span: {first.strftime('%d %B %Y')} to {last.strftime('%d %B %Y')} UTC ({days} {day_label})"
             return averages, span
 
         year_data = clock_data(year)
@@ -1271,9 +1275,10 @@ class YourMusicInFullTab:
         return html.Div(
             [
                 html.P(
-                    "Clocks show average minutes per calendar day in UTC, from the first "
-                    "to the last included record end date for each selection, including "
-                    "silent days. Years include records ending on either UTC boundary date; "
+                    "Clocks show average minutes per UTC calendar day over each observed "
+                    "contribution span, from the earliest to the latest included record end "
+                    "date or date with allocated listening time, including silent days in "
+                    "between. Years include records ending on either UTC boundary date; "
                     "each selected record's whole listening interval counts, even before "
                     "the year begins. Records ending outside the year are excluded. "
                     "Skips and zero-duration records are included; unknown and overlong "
