@@ -518,7 +518,7 @@ def test_shared_selector_is_persistent_and_scope_is_explicit(pipeline_data):
     text = json.dumps(layout.get_json())
     assert '"id": "genres-period"' in text
     assert (
-        "Overview, Artists, Songs, Albums, Genres, Lookup, Sessions and Platform and shuffle only"
+        "Overview, Artists, Songs, Albums, Library, Genres, Lookup, Sessions and Platform and shuffle only"
         in text
     )
     assert (

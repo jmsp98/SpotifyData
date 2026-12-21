@@ -110,8 +110,9 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
     assert entry["interactions"][0]["errors"] == {}
     interactions = entry["interactions"][0]["interactions"]
     assert interactions["tab:overview:first"]["response_bytes"] > 499
-    # The 693-byte baseline includes the Sessions navigation panel; retain
-    # the existing 56-byte headroom for the visibility response.
-    assert interactions["tab:overview:revisit"]["response_bytes"] <= 749
+    # Library adds 48 bytes to the 693-byte visibility baseline.
+    # Preserve the original 56-byte headroom; do not allow tab layouts here.
+    assert interactions["tab:overview:revisit"]["response_bytes"] <= 741 + 56
     assert "lookup:artist:custom:first" in interactions
+    assert "library:songs:custom-period" in interactions
     assert repo_cache.exists() == existed_before

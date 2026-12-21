@@ -41,6 +41,7 @@ from src.dashboard.tabs.returns import ReturnsTab
 from src.dashboard.tabs.day import DayTab
 from src.dashboard.tabs.sessions import SessionsTab
 from src.dashboard.tabs.platform import PlatformTab
+from src.dashboard.tabs.library import LibraryTab
 from src.dashboard.components import rank_top_artists
 from src.dashboard.history_coverage import history_coverage
 from src.dashboard.import_warning import has_identical_files, import_warning
@@ -104,6 +105,7 @@ NAV_ITEMS = [
         "short": "Rt",
     },
     {"id": "albums", "label": "Albums", "icon": "bi bi-disc-fill", "short": "Al"},
+    {"id": "library", "label": "Library", "icon": "bi bi-search", "short": "Li"},
     {"id": "genres", "label": "Genres", "icon": "bi bi-collection-fill", "short": "G"},
     {"id": "lookup", "label": "Lookup", "icon": "bi bi-search", "short": "L"},
 ]
@@ -177,6 +179,7 @@ class DashboardApp:
             "day": DayTab(data),
             "sessions": SessionsTab(data),
             "platform": PlatformTab(data),
+            "library": LibraryTab(data),
         }
 
         self._setup_layout()
@@ -559,6 +562,8 @@ class DashboardApp:
         self._register_lazy_rendering()
         self._register_rediscover_navigation()
         self._register_ranking_navigation()
+        self._register_ranking_navigation("library-lookup")
+        self._register_library_album_navigation()
         self._register_returns_navigation()
         self._register_album_profile_navigation()
         self._register_artwork()
@@ -726,6 +731,7 @@ class DashboardApp:
                         "lookup",
                         "sessions",
                         "platform",
+                        "library",
                     )
                     else "none"
                 ),
@@ -745,6 +751,7 @@ class DashboardApp:
                 "lookup": "Lookup",
                 "sessions": "Sessions",
                 "platform": "Platform and shuffle",
+                "library": "Library",
             }.get(active_tab, "")
 
     def _register_lazy_rendering(self) -> None:
@@ -829,15 +836,19 @@ class DashboardApp:
                 rendered.append("lookup")
             return "lookup", self._tabs["lookup"].get_layout(option), rendered, "all"
 
-    def _register_ranking_navigation(self) -> None:
+    def _register_ranking_navigation(self, button_type: str = "ranking-lookup") -> None:
         """Open a ranked identity in Lookup without changing the shared period."""
-        pattern = {"type": "ranking-lookup", "kind": ALL, "artist": ALL, "track": ALL}
+        pattern = {"type": button_type, "kind": ALL, "artist": ALL, "track": ALL}
 
         @self._app.callback(
             Output("active-tab", "data", allow_duplicate=True),
             Output("tab-panel-lookup", "children", allow_duplicate=True),
             Output("rendered-tabs", "data", allow_duplicate=True),
-            Output("ranking-focus-request", "data"),
+            Output(
+                "ranking-focus-request",
+                "data",
+                allow_duplicate=button_type != "ranking-lookup",
+            ),
             Input(pattern, "n_clicks"),
             State(pattern, "id"),
             State("rendered-tabs", "data"),
@@ -889,6 +900,9 @@ class DashboardApp:
             )
             return "lookup", layout, rendered, event
 
+        if button_type != "ranking-lookup":
+            return
+
         self._app.clientside_callback(
             """
             function(event, style, children, completed) {
@@ -919,6 +933,29 @@ class DashboardApp:
             State("ranking-focus-complete", "data"),
             prevent_initial_call=True,
         )
+
+    def _register_library_album_navigation(self) -> None:
+        """Request an exact observed album without changing the shared period."""
+        pattern = {"type": "library-album-open", "album": ALL, "artist": ALL}
+
+        @self._app.callback(
+            Output("album-profile-handoff", "data"),
+            Input(pattern, "n_clicks"),
+            State(pattern, "id"),
+            prevent_initial_call=True,
+        )
+        def open_album(clicks, ids):
+            identity = dash.ctx.triggered_id
+            if not isinstance(identity, dict) or not any(
+                item == identity and count
+                for item, count in zip(ids or [], clicks or [])
+            ):
+                raise dash.exceptions.PreventUpdate
+            return {
+                "albumName": identity.get("album"),
+                "artistName": identity.get("artist"),
+                "event": uuid4().hex,
+            }
 
     def _register_album_profile_navigation(self) -> None:
         """Open a validated cross-tab album request without changing the period."""
