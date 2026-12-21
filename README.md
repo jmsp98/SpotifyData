@@ -94,9 +94,13 @@ afterwards. If a warning says revocation failed, fix the storage problem and
 retry; it may not have been saved. If artwork is unavailable because another
 artwork process holds the cache, close it, restart and retry revocation.
 
-Yearly and other dashboard views, albums, custom ranges and a pre-download
-launcher are not yet supported. Missing images use placeholders; the rest of
-the dashboard works offline.
+To prepare artist images in advance, close the dashboard and double-click
+**`predownload-artwork.command`**. It explains what it sends and asks for your
+permission before reading history or contacting TheAudioDB. It checks the
+all-time top 10 artists, reuses cached results and reports progress. It also lets
+you turn permission off and delete the cache. Artwork in yearly and other views,
+albums and custom ranges is not yet supported. Missing images use placeholders;
+the rest of the dashboard works offline.
 
 ## How listening is counted
 

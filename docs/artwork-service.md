@@ -1,8 +1,15 @@
 # Artwork service
 
 `src.artwork.ArtworkService` powers optional artwork for the dashboard's all-time
-top 10 artists only. There is no pre-download launcher yet. A nonblocking,
-advisory operating-system lock permits
+top 10 artists only. Double-click `predownload-artwork.command` to pre-download
+artwork for those artists, or to turn permission off and delete the cache. It
+explains the data sent to TheAudioDB and asks for permission before reading
+history or making requests. The command
+reuses cached results, reports progress without printing artist names and uses the
+same pacing as the dashboard. It does not pre-download yearly or rolling rankings,
+albums or custom ranges.
+Close the dashboard before running it: the cache cannot be shared concurrently.
+A nonblocking, advisory operating-system lock permits
 only one service instance per cache directory, across processes. A second instance
 raises `RuntimeError` rather than independently using the cache or consent. The
 lock remains held after `close()` until any running worker exits; try again later
