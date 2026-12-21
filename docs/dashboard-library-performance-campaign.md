@@ -5,7 +5,7 @@
 The saved baseline described below measures the synthetic baseline profile
 before the pagination review fixes. A separate frozen-source catalogue rerun is
 reported below; the earlier catalogue run mixed implementations and is not a
-clean baseline. Browser performance has not been measured here. Existing earlier
+clean baseline. A bounded browser campaign is reported below. Existing earlier
 server results and their limitations are in
 `docs/dashboard-benchmark-68.md`. Do not select targets or claim a root cause
 until further observations and profiles support them.
@@ -260,17 +260,103 @@ Markdown; absence of a measurement is not a zero. Response byte counts are in
 individual JSON samples, not the Markdown summary. Library profile handoffs
 are not simulated by the server harness.
 
-## Browser follow-up (coordinator)
+## Bounded Browser Campaign
+
+On 21 December 2026 between 16:01:57 and 16:03:49 UTC, ran:
+
+```sh
+uv run --no-sync python scripts/benchmark_dashboard_browser.py --sizes 10000,100000 --repeats 3 --json-out /tmp/dashboard-browser-150-final.json
+```
+
+The synthetic raw output is at that path (SHA-256
+`d40d4e61852d1878a5929cbf530b009768d237b917437a2610f7043e83ec525f`);
+it includes every sample and machine information. Base HEAD was `86acd46`;
+the new browser script's Git blob was `85480053271e7a81d5027851559be11790a9ed90`
+and the generator's was `577543400d18054a434142a3fabf330ec4abd99d`, checked
+before and after. This is not continuous source monitoring. The prior smoke and
+exploratory campaign are not included. Other machine activity, power and OS
+caches were uncontrolled. Apple M4, 16 GiB, macOS 15.5 arm64, Python 3.12.14,
+Playwright 1.66.1, headless Chromium 161.0.8219.4; application package
+versions match the frozen server campaign above.
+
+Seed 68, catalogue profile: 10k generated records yielded 9,799 included,
+8,783 valid, 1,016 skips and 201 overlong; 100k yielded 98,011, 87,935,
+10,076 and 1,989 respectively. Valid-play artist/song/album counts were
+100/799/200 and 1,000/7,992/2,000, not Library identity counts. Three
+sequential cold/warm pairs per viewport and size, 24 independent server
+workers and Chromium launches in total. Cold removes the synthetic application
+cache; warm validates and loads the cache produced by the immediately preceding
+cold worker. All use fresh browser contexts and processes; OS cache is not
+cleared. Desktop 1440x900; mobile viewport 390x844 on the same desktop
+machine, not a physical mobile device or mobile CPU emulation. Mobile sidebar
+collapse is performed outside the timed journey.
+
+Seconds below are all three samples in execution order; median and range can be
+reconstructed from them. Server-ready starts just before process launch and ends
+after the loopback server thread starts. It includes imports, pipeline/cache,
+app construction and binding, but not browser launch or browser rendering; it
+is not a full launcher measurement. First Library starts at the browser click
+and ends after the expected artist status and 20 rows appear and two animation
+frames run, including automatic scrolling to the status. The status is checked
+inside the viewport. The browser verifies the expected text and count, not the
+correctness of all 20 identities.
+
+| Records / viewport / application cache | Server ready, s (3 samples) | First Library, s (3 samples) | Worker peak RSS, MiB (3 samples) |
+| --- | --- | --- | --- |
+| 10k desktop cold | 0.792 / 0.757 / 0.765 | 0.130 / 0.147 / 0.147 | 143.7 / 144.1 / 140.0 |
+| 10k desktop warm | 0.395 / 0.402 / 0.398 | 0.130 / 0.131 / 0.131 | 135.6 / 139.5 / 138.0 |
+| 10k mobile cold | 0.767 / 0.768 / 0.799 | 0.099 / 0.100 / 0.130 | 141.9 / 143.3 / 145.2 |
+| 10k mobile warm | 0.403 / 0.398 / 0.403 | 0.114 / 0.115 / 0.099 | 135.7 / 136.6 / 141.4 |
+| 100k desktop cold | 4.616 / 4.569 / 4.201 | 0.984 / 0.815 / 0.828 | 446.4 / 444.8 / 434.6 |
+| 100k desktop warm | 1.889 / 0.967 / 1.004 | 0.875 / 0.857 / 0.800 | 339.3 / 364.3 / 340.0 |
+| 100k mobile cold | 4.209 / 4.134 / 4.270 | 0.833 / 0.811 / 0.877 | 424.5 / 435.2 / 434.9 |
+| 100k mobile warm | 1.036 / 0.984 / 0.959 | 0.819 / 0.798 / 0.815 | 320.9 / 342.5 / 359.9 |
+
+Each worker subsequently switches to songs, moves to page 2 and back, and
+submits a no-match search. For example, 100k desktop warm medians (min-max,
+n=3) were 0.173 (0.171-0.210) s for songs, 0.189 (0.178-0.191) s for next,
+0.182 (0.180-0.182) s for previous, and 0.147 (0.147-0.147) s for no-match.
+The complete 10k and 100k action samples, and navigation-to-home samples, are
+in the JSON. Home navigation uses Playwright wall time from `goto` through a
+visible home tile and two subsequent frames; it includes assertion polling and
+is not equivalent to the in-browser event timing. It excludes browser launch.
+
+For Library actions, a capture-phase event listener starts `performance.now()`
+at click or Enter; a mutation observer waits for the expected status, row count,
+synthetic row text and, where applicable, a changed first row. It scrolls the
+status into view and waits for two `requestAnimationFrame` callbacks, checking
+again afterwards. Search input filling is excluded; Enter is timed. These are
+frame-bound *paint opportunities*, not proof pixels reached a display, complete
+visual stability, network idle, or completion of unrelated callbacks. The
+checks do not validate all row identities, pixel visibility or all ranking
+correctness. Automation, instrumentation, scrolling and frame cadence add
+overhead; do not compare directly with Flask-only callbacks.
+
+Python connections allow only loopback; Chromium uses request routing, blocked
+service workers and WebSockets, a bound unlistening proxy and restricted DNS.
+These are layered controls, not an OS firewall. All 24 runs blocked the two
+external Bootstrap resources and no unexpected external requests were observed;
+local dashboard CSS was checked. The missing Bootstrap and icons change layout
+and appearance from an online installation. Real history, metadata, artwork and
+network services were not used. Worker high-water RSS includes the server,
+imports, controller and journey through the last measurement but excludes Chromium subprocesses; it is
+not incremental memory or total system memory. Browser memory was **not
+measured**. Three samples, fixed ordering, synthetic identities and uncontrolled
+load preclude tail estimates or conclusions about real-world performance. Lookup,
+date/ranking changes, album browsing, profile handoff, catalogue refresh and
+other tabs remain unmeasured by this browser campaign.
+
+## Further Browser Follow-up (coordinator)
 
 Existing `tests/browser/test_library_journey.py` exercises synthetic desktop and
 mobile functionality, not performance or these dataset sizes. Its commands and
 network restrictions are in `tests/browser/README.md`. Do not interpret pytest
-duration as a performance result. A browser campaign still needs an instrumented
-runner using `generate_history` with the same profile, seed and sizes, temporary
-isolated working directory, no personal configuration, the real pipeline and
-app, and loopback-only server/browser network restrictions. Existing browser
+duration as a performance result. Future campaigns should retain the synthetic
+generator, isolated working directory, real pipeline and app, and loopback-only
+server/browser network restrictions used above. Existing browser
 fixtures use a different tiny dataset and bypass launcher/cache, so their times
-are not comparable to the server startup numbers.
+are not comparable to the server startup numbers. The bounded campaign above
+covers only a subset of the following proposed protocol.
 
 Before running, agree on the browser runner and capture Chromium/Playwright
 versions, viewport, headless mode, server revision, machine, generated counts,
@@ -303,8 +389,7 @@ which are included and avoid calling one renderer's RSS total browser memory.
 Browser APIs, platform tools and profiling overhead can change measurements.
 The available opt-in correctness fixtures intentionally block external
 Bootstrap stylesheets; report this visual limitation, and do not weaken network
-isolation to approximate production. This protocol is not yet an automated
-browser benchmark or a measured browser baseline.
+isolation to approximate production. The broader protocol remains incomplete.
 
 ## Interpretation
 
