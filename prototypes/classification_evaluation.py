@@ -6,6 +6,7 @@ Callers must supply fabricated inputs, including independently specified reviews
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from math import log, sqrt
 from random import Random
 from typing import Literal
 
@@ -404,3 +405,97 @@ def compare_paired(before: dict, after: dict) -> dict:
             new[k]["false_negative"] > old[k]["false_negative"] for k in paired
         ),
     }
+
+
+def _uniform_interval(
+    values: list[int], population: int, low: int, high: int
+) -> list[float] | None:
+    """Return a conservative 95% finite-population bound for a bounded mean."""
+    n = len(values)
+    if not n:
+        return None
+    mean = sum(values) / n
+    if n == population:
+        return [mean, mean]
+    radius = (high - low) * sqrt((1 - (n - 1) / population) * log(40) / (2 * n))
+    return [max(low, mean - radius), min(high, mean + radius)]
+
+
+def evaluate_uniform_sample(
+    records: list[Record],
+    reviews: dict[SongKey, SongReview],
+    kind: LabelType,
+    seed: int,
+    draws: int = 100,
+) -> dict:
+    """Evaluate exact song-union label agreement in a uniform synthetic sample.
+
+    :param records: Full unexpanded fabricated frame, including unreviewed songs.
+    :param reviews: Independent reviews only for drawn songs.
+    :param kind: Genre or style.
+    :param seed: Sampling seed.
+    :param draws: Maximum number of uniformly sampled songs.
+    :return: Sample details, descriptive review metrics and conservative interval.
+    """
+    sample = sample_songs(records, seed, draws)
+    selected = set(sample["uniform_draws"])
+    if set(reviews) - selected:
+        raise ValueError("review contains a song outside the uniform sample")
+    songs, _ = _group(records)
+    evaluation = evaluate_reviews(
+        [record for key in sample["uniform_draws"] for record in songs[key]],
+        reviews,
+        kind,
+    )
+    values = [
+        int(result["false_positive"] == 0 and result["false_negative"] == 0)
+        for result in evaluation["per_song"].values()
+    ]
+    accuracy = _ratio(sum(values), len(values))
+    accuracy["interval_95"] = (
+        _uniform_interval(values, len(songs), 0, 1)
+        if len(values) == len(selected)
+        else None
+    )
+    return {
+        "seed": seed,
+        "draws_requested": draws,
+        "sampled_songs": len(selected),
+        "sample_keys": sample["uniform_draws"],
+        "population_songs": len(songs),
+        "population_frame": evaluate_reviews(records, {}, kind)["comparison_frame"],
+        "evaluation": evaluation,
+        "exact_label_set_accuracy": accuracy,
+    }
+
+
+def compare_uniform_samples(before: dict, after: dict) -> dict:
+    """Compare paired synthetic samples, retaining clustering by song.
+
+    :param before: Output of evaluate_uniform_sample before a change.
+    :param after: Output after a change with identical frame, seed and reviews.
+    :return: Descriptive paired errors and bounded exact-agreement change.
+    """
+    if any(
+        before[field] != after[field]
+        for field in ("seed", "draws_requested", "sample_keys", "population_frame")
+    ):
+        raise ValueError("paired comparison requires the same uniform sample and frame")
+    result = compare_paired(before["evaluation"], after["evaluation"])
+    old = before["evaluation"]["per_song"]
+    new = after["evaluation"]["per_song"]
+    keys = sorted(set(old) & set(new))
+    changes = [
+        int(new[key]["false_positive"] == 0 and new[key]["false_negative"] == 0)
+        - int(old[key]["false_positive"] == 0 and old[key]["false_negative"] == 0)
+        for key in keys
+    ]
+    result["exact_label_set_accuracy_change"] = {
+        "value": sum(changes) / len(changes) if changes else None,
+        "interval_95": (
+            _uniform_interval(changes, before["population_songs"], -1, 1)
+            if len(keys) == before["sampled_songs"]
+            else None
+        ),
+    }
+    return result

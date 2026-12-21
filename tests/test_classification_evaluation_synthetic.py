@@ -9,7 +9,9 @@ from prototypes.classification_evaluation import (
     SongReview,
     calculate_coverage,
     compare_paired,
+    compare_uniform_samples,
     evaluate_reviews,
+    evaluate_uniform_sample,
     sample_songs,
 )
 
@@ -306,3 +308,127 @@ def test_paired_error_counts_describe_count_increases_not_changed_labels() -> No
     )
     assert result["net_changes"]["false_positive"] == 0
     assert result["songs_with_increased_false_positive_count"] == 0
+
+
+def test_uniform_sample_accuracy_census_and_missing_reviews() -> None:
+    records = [
+        Record(
+            "A", "T", 30_000, Context("one", match="matched", genres=frozenset({"x"}))
+        ),
+        Record("B", "T", 1, Context("two", match="matched", genres=frozenset({"y"}))),
+    ]
+    reviews = {
+        ("A", "T"): SongReview(
+            {"one": Reference("confirmed", frozenset({"x"}), frozenset())}, True
+        ),
+        ("B", "T"): SongReview(
+            {"two": Reference("confirmed", frozenset({"z"}), frozenset())}, True
+        ),
+    }
+    complete = evaluate_uniform_sample(records, reviews, "genre", seed=7, draws=2)
+    assert complete["exact_label_set_accuracy"] == {
+        "numerator": 1,
+        "denominator": 2,
+        "value": 0.5,
+        "interval_95": [0.5, 0.5],
+    }
+    incomplete = evaluate_uniform_sample(
+        records, {("A", "T"): reviews[("A", "T")]}, "genre", seed=7, draws=2
+    )
+    assert incomplete["sampled_songs"] == 2
+    assert incomplete["exact_label_set_accuracy"]["denominator"] == 1
+    assert incomplete["exact_label_set_accuracy"]["interval_95"] is None
+    with pytest.raises(ValueError, match="outside the uniform sample"):
+        evaluate_uniform_sample(records, reviews, "genre", seed=7, draws=0)
+
+
+def test_uniform_paired_comparison_keeps_errors_and_requires_same_sample() -> None:
+    records = [
+        Record("A", "T", 30_000, Context("c", match="matched", genres=frozenset({"x"})))
+    ]
+    changed = [
+        Record(
+            "A", "T", 30_000, Context("c", match="matched", genres=frozenset({"wrong"}))
+        )
+    ]
+    reviews = {
+        ("A", "T"): SongReview(
+            {"c": Reference("confirmed", frozenset({"x"}), frozenset())}, True
+        )
+    }
+    before = evaluate_uniform_sample(records, reviews, "genre", seed=8, draws=1)
+    after = evaluate_uniform_sample(changed, reviews, "genre", seed=8, draws=1)
+    comparison = compare_uniform_samples(before, after)
+    assert comparison["paired_songs"] == 1
+    assert comparison["exact_label_set_accuracy_change"] == {
+        "value": -1.0,
+        "interval_95": [-1.0, -1.0],
+    }
+    assert comparison["songs_with_increased_false_positive_count"] == 1
+    different_sample = evaluate_uniform_sample(
+        changed, reviews, "genre", seed=9, draws=1
+    )
+    with pytest.raises(ValueError, match="same uniform sample"):
+        compare_uniform_samples(before, different_sample)
+
+
+def test_uniform_non_census_bound_and_unresolved_identity() -> None:
+    records = [
+        Record("A", str(i), 30_000, Context(str(i), match="matched")) for i in range(10)
+    ]
+    selected = sample_songs(records, 3, draws=5)["uniform_draws"]
+    reviews = {
+        key: SongReview(
+            {key[1]: Reference("confirmed", frozenset(), frozenset())}, True
+        )
+        for key in selected
+    }
+    result = evaluate_uniform_sample(records, reviews, "genre", 3, draws=5)
+    interval = result["exact_label_set_accuracy"]["interval_95"]
+    assert interval[0] == pytest.approx(0.52954, abs=0.0001)
+    assert interval[1] == 1
+    unsampled = next(
+        record for record in records if (record.artist, record.track) not in selected
+    )
+    changed_frame = [
+        (
+            Record(record.artist, record.track, 30_001, record.context)
+            if record == unsampled
+            else record
+        )
+        for record in records
+    ]
+    other = evaluate_uniform_sample(changed_frame, reviews, "genre", 3, draws=5)
+    with pytest.raises(ValueError, match="same uniform sample"):
+        compare_uniform_samples(result, other)
+    reviews[selected[0]] = SongReview(reviews[selected[0]].contexts, False)
+    incomplete = evaluate_uniform_sample(records, reviews, "genre", 3, draws=5)
+    assert incomplete["evaluation"]["counts"]["unresolved_reference_songs"] == 1
+    assert incomplete["exact_label_set_accuracy"]["interval_95"] is None
+    assert (
+        evaluate_uniform_sample([], {}, "genre", 3)["exact_label_set_accuracy"][
+            "interval_95"
+        ]
+        is None
+    )
+
+
+def test_synthetic_report_is_executable_and_aggregate_only() -> None:
+    import json
+    import subprocess
+    import sys
+
+    output = subprocess.check_output(
+        [sys.executable, "-m", "prototypes.classification_report"], text=True
+    )
+    report = json.loads(output)
+    assert report["scope"] == "fabricated demonstration only"
+    assert report["coverage"]["genre"]["songs"]["denominator"] == 4
+    assert report["coverage"]["style"]["plays"]["denominator"] == 3
+    assert report["coverage"]["genre"]["context_states"]["candidates_unresolved"] == 1
+    assert report["accuracy"]["genre"]["exact_label_set_accuracy"]["denominator"] == 3
+    assert (
+        report["accuracy"]["genre"]["exact_label_set_accuracy"]["interval_95"] is None
+    )
+    assert "sample_keys" not in output
+    assert "comparison_frame" not in output
