@@ -939,7 +939,7 @@ def test_dashboard_opens_with_only_skips(history_dir: Path) -> None:
 
 
 def _year_comparison_response(
-    data: dict, year: int, compare: str | int = "avg"
+    data: dict, year: int, compare: str | int | None = "avg"
 ) -> dict:
     """Request the real year comparison callback from the Dash server."""
     response = (
@@ -968,6 +968,110 @@ def _year_comparison_response(
     )
     assert response.status_code == 200
     return response.get_json()
+
+
+def test_year_clocks_compare_utc_intervals_over_observed_calendar_days(
+    history_dir: Path,
+) -> None:
+    """Both clocks include silent days and whole selected record intervals."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = [
+        {**template, "ts": "2023-12-31T23:59:50Z", "ms_played": 60000},
+        {**template, "ts": "2024-01-01T00:00:10Z", "ms_played": 30000},
+        {**template, "ts": "2024-01-03T01:00:00Z", "ms_played": 60000},
+        {**template, "ts": "2024-01-03T01:00:00Z", "ms_played": 15000},
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline()
+    pipeline.run()
+    data = pipeline.get_all_data()
+    response = _year_comparison_response(data, 2024, "avg")
+    components = _json_components(response)
+    clocks = [
+        c["props"]["figure"]
+        for c in components
+        if c["type"] == "Graph"
+        and c["props"]["figure"]["data"]
+        and c["props"]["figure"]["data"][0]["type"] == "barpolar"
+    ]
+    assert len(clocks) == 2
+    year, all_time = (figure["data"][0] for figure in clocks)
+    assert year["r"][23] == pytest.approx(20 / 60 / 3)
+    assert year["r"][0] == pytest.approx(85 / 60 / 3)
+    assert all_time["r"][23] == pytest.approx(80 / 60 / 4)
+    assert all_time["r"][0] == pytest.approx(85 / 60 / 4)
+    assert "UTC" in year["customdata"][23]
+    assert (
+        clocks[0]["layout"]["polar"]["radialaxis"]["range"]
+        == clocks[1]["layout"]["polar"]["radialaxis"]["range"]
+    )
+    text = json.dumps(response)
+    assert "silent days" in text
+    assert "end date" in text
+    assert "incomplete" in text
+
+
+def test_year_clocks_use_utc_end_dates_offsets_and_zero_duration_days(
+    history_dir: Path,
+) -> None:
+    """Year comparisons use each selection's own UTC observed span."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    records = [
+        {**template, "ts": "2023-12-31T23:30:00Z", "ms_played": 60000},
+        {**template, "ts": "2024-01-01T00:00:10Z", "ms_played": 30000},
+        {**template, "ts": "2024-01-01T01:00:10+01:00", "ms_played": 30000},
+        {**template, "ts": "2024-01-03T08:00:00Z", "ms_played": 0},
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline()
+    pipeline.run()
+    data = pipeline.get_all_data()
+    response = _year_comparison_response(data, 2024, 2023)
+    clocks = [
+        c["props"]["figure"]
+        for c in _json_components(response)
+        if c["type"] == "Graph"
+        and c["props"]["figure"]["data"]
+        and c["props"]["figure"]["data"][0]["type"] == "barpolar"
+    ]
+    assert len(clocks) == 2
+    assert clocks[0]["data"][0]["r"][23] == pytest.approx(40 / 60 / 3)
+    assert clocks[0]["data"][0]["r"][0] == pytest.approx(20 / 60 / 3)
+    assert clocks[1]["data"][0]["r"][23] == pytest.approx(1)
+    assert "01 January 2024 to 03 January 2024 UTC (3 days)" in json.dumps(response)
+    assert "31 December 2023 to 31 December 2023 UTC (1 day)" in json.dumps(response)
+
+
+def test_year_clock_no_comparison_and_missing_or_zero_only_year(
+    history_dir: Path,
+) -> None:
+    """Zero-only years get zeroes; years without records have no average."""
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+    path.write_text(
+        json.dumps([{**template, "ts": "2024-01-01T12:00:00Z", "ms_played": 0}]),
+        encoding="utf-8",
+    )
+    pipeline = RunPipeline()
+    pipeline.run()
+    data = pipeline.get_all_data()
+    for compare in (None, 2023):
+        response = _year_comparison_response(data, 2024, compare)
+        clocks = [
+            c["props"]["figure"]
+            for c in _json_components(response)
+            if c["type"] == "Graph"
+            and c["props"]["figure"]["data"]
+            and c["props"]["figure"]["data"][0]["type"] == "barpolar"
+        ]
+        assert len(clocks) == 1
+        assert clocks[0]["data"][0]["r"] == [0] * 24
+        assert clocks[0]["layout"]["polar"]["radialaxis"]["range"] == [0, 1]
+        assert ("2023: No included records for a clock." in json.dumps(response)) == (
+            compare == 2023
+        )
 
 
 def test_average_comparison_handles_skip_only_history(history_dir: Path) -> None:
