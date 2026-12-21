@@ -1,9 +1,10 @@
 """Artists rankings for the shared period and its constituent years."""
 
+import pickle
 from typing import Callable
 
 import pandas as pd
-from dash import Input, Output, html
+from dash import Input, Output, dcc, html
 
 from src.dashboard.theme import TEXT_SECONDARY
 from src.dashboard.year_controls import (
@@ -24,6 +25,7 @@ from src.pipeline.discovery_analytics import (
 from src.pipeline.period import select_period, select_period_records
 
 _TOP_N = 10
+_DISCOVERY_ROW_LIMIT = 100
 
 
 class ArtistsTab:
@@ -45,7 +47,9 @@ class ArtistsTab:
         self._artist_year = data["plays_per_artist_year"]
         self._artist_day = data["plays_per_artist_day"]
         self._years = [int(y) for y in sorted(self._expanded["year"].unique())]
-        self._discovery_cache: tuple[pd.DataFrame, pd.DataFrame] | None = None
+        self._discovery_cache: (
+            tuple[bytes, tuple, pd.Timestamp, pd.Timestamp] | None
+        ) = None
 
     def get_layout(self) -> html.Div:
         """Build the Artists tab layout.
@@ -54,6 +58,17 @@ class ArtistsTab:
         """
         return html.Div(
             [
+                html.Label(
+                    "Search first appearances by artist",
+                    htmlFor="artist-discovery-search",
+                ),
+                dcc.Input(
+                    id="artist-discovery-search",
+                    type="search",
+                    value="",
+                    debounce=True,
+                    placeholder="Artist name",
+                ),
                 html.Div(id="artist-discoveries"),
                 html.Div(self._build_results(), id="artists-results"),
             ]
@@ -89,37 +104,33 @@ class ArtistsTab:
             Input("genres-year", "value"),
             Input("genres-dates", "start_date"),
             Input("genres-dates", "end_date"),
+            Input("artist-discovery-search", "value"),
         )
-        def update_discoveries(period, year, start_date, end_date):
-            records = self._data["expanded_records"][["artistName", "timestamp"]].copy()
-            records["timestamp"] = pd.to_datetime(
-                records["timestamp"], utc=True, format="mixed", errors="coerce"
-            )
-            observation_times = pd.to_datetime(
-                self._data["records"]["timestamp"],
-                utc=True,
-                format="mixed",
-                errors="coerce",
-            )
-            observation_start = observation_times.min()
-            observation_end = observation_times.max()
-            names = records["artistName"]
-            records = records.loc[
-                names.map(lambda name: isinstance(name, str) and bool(name.strip()))
-                & records["timestamp"].notna()
-            ]
-            first = records.groupby("artistName", as_index=False)["timestamp"].min()
+        def update_discoveries(period, year, start_date, end_date, search):
+            outcomes, observation_start, observation_end = self._discovery_results()
             try:
                 selected = select_period_records(
-                    first, period, year=year, start_date=start_date, end_date=end_date
+                    outcomes,
+                    period,
+                    year=year,
+                    start_date=start_date,
+                    end_date=end_date,
                 ).sort_values(["timestamp", "artistName"])
             except ValueError:
                 return html.Div(
                     "Choose a valid date range.", style={"color": TEXT_SECONDARY}
                 )
+            query = search.strip().casefold() if isinstance(search, str) else ""
+            matching = selected.loc[
+                selected["artistName"]
+                .map(lambda name: query in name.casefold())
+                .astype(bool)
+            ]
             rows = [
                 [str(index), row.artistName, row.timestamp.strftime("%d %B %Y")]
-                for index, row in enumerate(selected.itertuples(index=False), 1)
+                for index, row in enumerate(
+                    matching.head(_DISCOVERY_ROW_LIMIT).itertuples(index=False), 1
+                )
             ]
             return html.Div(
                 [
@@ -142,6 +153,7 @@ class ArtistsTab:
                         "spellings can appear separately.",
                         style={"color": TEXT_SECONDARY},
                     ),
+                    self._discovery_limit_notice(len(matching), len(selected)),
                     (
                         html.Div(
                             create_ranked_table(
@@ -165,15 +177,19 @@ class ArtistsTab:
                         if rows
                         else html.P(
                             (
-                                "No artist first appearances in imported history."
-                                if period == "all"
-                                else "No artist first appearances in this period."
+                                "No artist names match this search."
+                                if len(selected) and query
+                                else (
+                                    "No artist first appearances in imported history."
+                                    if period == "all"
+                                    else "No artist first appearances in this period."
+                                )
                             ),
                             style={"color": TEXT_SECONDARY},
                         )
                     ),
                     self._build_discovery_outcomes(
-                        selected, observation_start, observation_end
+                        selected, observation_start, observation_end, matching
                     ),
                 ],
                 style={"marginBottom": "24px"},
@@ -221,33 +237,95 @@ class ArtistsTab:
 
         register_year_controls(app, "artists")
 
-    def _build_discovery_outcomes(
-        self,
-        first: pd.DataFrame,
-        observation_start: pd.Timestamp,
-        observation_end: pd.Timestamp,
-    ) -> html.Div:
-        """Explain outcomes for the selected full-history observation cohort.
+    def _discovery_results(self) -> tuple[pd.DataFrame, pd.Timestamp, pd.Timestamp]:
+        """Calculate full-history results once per exact input snapshot.
 
-        :param first: First observations selected by UTC date
-        :param observation_start: Earliest included record timestamp
-        :param observation_end: Latest included record timestamp
-        :return: Breakthrough and follow-up results and their limitations
+        :return: Independent outcome frame and included-record observation bounds
         """
         source = self._data["records"][
             ["artistName", "timestamp", "msPlayed", "featuredArtist", "remixArtist"]
         ]
+        expanded = self._data["expanded_records"][["artistName", "timestamp"]]
+        # Shared DataFrames have no mutation version; identity cannot detect in-place edits.
+        key = pickle.dumps((source, expanded), protocol=5)
         cached = self._discovery_cache
-        if cached is None or not source.equals(cached[0]):
-            snapshot = source.copy(deep=True)
-            plays = prepare_discovery_plays(snapshot)
-            cached = (snapshot, plays)
+        if cached is None or cached[0] != key:
+            records = expanded.copy()
+            records["timestamp"] = pd.to_datetime(
+                records["timestamp"], utc=True, format="mixed", errors="coerce"
+            )
+            names = records["artistName"]
+            records = records.loc[
+                names.map(lambda name: isinstance(name, str) and bool(name.strip()))
+                & records["timestamp"].notna()
+            ]
+            first = records.groupby("artistName", as_index=False)["timestamp"].min()
+            times = pd.to_datetime(
+                source["timestamp"], utc=True, format="mixed", errors="coerce"
+            )
+            start, end = times.min(), times.max()
+            outcomes = calculate_discovery_outcomes_from_plays(
+                first, prepare_discovery_plays(source), end
+            )
+            cached = (
+                key,
+                tuple(outcomes.itertuples(index=False, name=None)),
+                start,
+                end,
+            )
             self._discovery_cache = cached
-        outcomes = calculate_discovery_outcomes_from_plays(
-            first, cached[1], observation_end
+        return (
+            pd.DataFrame(
+                cached[1],
+                columns=[
+                    "artistName",
+                    "timestamp",
+                    "breakthrough",
+                    "return_30",
+                    "return_90",
+                ],
+            ),
+            cached[2],
+            cached[3],
         )
+
+    @staticmethod
+    def _discovery_limit_notice(matches: int, total: int) -> html.P:
+        """Describe the displayed search results and any truncation.
+
+        :param matches: Number of matching artists
+        :param total: Number of artists in the selected cohort
+        :return: Search result and truncation notice
+        """
+        return html.P(
+            f"Showing {min(matches, _DISCOVERY_ROW_LIMIT)} of {matches} matching "
+            f"artists ({total} in the cohort), ordered by first appearance and name."
+            + (
+                " Search for a more specific artist name to see other matches."
+                if matches > _DISCOVERY_ROW_LIMIT
+                else ""
+            )
+        )
+
+    def _build_discovery_outcomes(
+        self,
+        outcomes: pd.DataFrame,
+        observation_start: pd.Timestamp,
+        observation_end: pd.Timestamp,
+        matching: pd.DataFrame | None = None,
+    ) -> html.Div:
+        """Explain outcomes for the selected full-history observation cohort.
+
+        :param outcomes: Full-history outcomes selected by first observation UTC date
+        :param observation_start: Earliest included record timestamp
+        :param observation_end: Latest included record timestamp
+        :param matching: Search matches, or None to display the full cohort
+        :return: Breakthrough and follow-up results and their limitations
+        """
+        if matching is None:
+            matching = outcomes
         rows = []
-        for row in outcomes.itertuples(index=False):
+        for row in matching.head(_DISCOVERY_ROW_LIMIT).itertuples(index=False):
             statuses = [
                 "Insufficient follow-up" if pd.isna(value) else "Yes" if value else "No"
                 for value in (row.return_30, row.return_90)
@@ -259,7 +337,13 @@ class ArtistsTab:
                     (
                         row.breakthrough.strftime("%d %B %Y")
                         if pd.notna(row.breakthrough)
-                        else "Not observed"
+                        else (
+                            "Insufficient observation"
+                            if pd.isna(row.timestamp)
+                            or pd.isna(observation_end)
+                            or observation_end < row.timestamp + pd.Timedelta(days=30)
+                            else "Not observed"
+                        )
                     ),
                     *statuses,
                 ]
@@ -286,8 +370,8 @@ class ArtistsTab:
                 create_section_header("Artist breakthrough and return"),
                 html.P(f"Included record observation window: {window}."),
                 html.P(
-                    "The cohort is the first appearances above, selected by their first "
-                    "dated included record across all imported history, not first-ever listening. "
+                    "The cohort contains all artists whose first dated included record "
+                    "across imported history falls in the selected period, not first-ever listening. "
                     "A qualifying play is an included record of at least 30 seconds; "
                     "unknown-duration, overlong and undated records are excluded. "
                     "Artist credits use the same inferred names described above. Each "
@@ -295,15 +379,19 @@ class ArtistsTab:
                     "multiple times; overlapping imports can still increase play counts."
                 ),
                 html.P(
-                    "Breakthrough is the first play ending a rolling 30 exact-day window "
-                    "with at least five qualifying plays on at least two UTC dates. "
-                    "The window excludes its start and includes its end. Not observed "
-                    "does not mean it could not occur later."
+                    "Breakthrough is the first qualifying play on or after first appearance "
+                    "ending a rolling 30 exact-day window with at least five qualifying plays "
+                    "on at least two UTC dates, counting plays from first appearance onwards. "
+                    "The window excludes its start and includes its end. If no breakthrough "
+                    "is seen, less than 30 exact days from first appearance to the last "
+                    "included record is labelled insufficient observation; otherwise it is "
+                    "not observed. It could still occur later."
                 ),
                 html.P(
                     "A return is at least one qualifying play after the first appearance "
                     "in the stated window: more than 0 and up to 30 exact days, or more "
                     "than 30 and up to 90 exact days. The appearance itself does not count. "
+                    "Summaries cover the full cohort, regardless of search or table limits. "
                     "Each denominator includes only cohort artists whose window ends by "
                     "the last included record; others have insufficient follow-up, even if "
                     "a return has already been seen. The last record is only an observation "
@@ -315,6 +403,7 @@ class ArtistsTab:
                     "the time of first appearance."
                 ),
                 *[html.P(summary) for summary in summaries],
+                self._discovery_limit_notice(len(matching), len(outcomes)),
                 (
                     html.Div(
                         create_ranked_table(
@@ -338,7 +427,11 @@ class ArtistsTab:
                         **{"aria-label": "Artist breakthrough and return outcomes"},
                     )
                     if rows
-                    else html.P("No first appearances in this cohort.")
+                    else html.P(
+                        "No artist names match this search."
+                        if len(outcomes)
+                        else "No first appearances in this cohort."
+                    )
                 ),
             ],
             style={"color": TEXT_SECONDARY, "marginTop": "24px"},

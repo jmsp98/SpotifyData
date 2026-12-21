@@ -82,9 +82,7 @@ def test_breakthrough_and_return_follow_selected_cohort(page):
     expect(discoveries).to_contain_text(
         "Each included source record counts once per artist"
     )
-    expect(discoveries).to_contain_text(
-        "at least five qualifying plays on at least two UTC dates"
-    )
+    expect(discoveries).to_contain_text("on at least two UTC dates")
     expect(discoveries).to_contain_text(
         "The window excludes its start and includes its end"
     )
@@ -131,6 +129,17 @@ def test_breakthrough_and_return_follow_selected_cohort(page):
     expect(discoveries).to_contain_text(
         "30 to 90 days: 1 of 2 eligible artists returned; 0 had insufficient follow-up."
     )
+    search = page.get_by_label("Search first appearances by artist")
+    search.fill("no return")
+    search.press("Enter")
+    expect(outcomes.locator("tbody tr")).to_have_count(1)
+    expect(outcomes).to_contain_text("Synthetic No Return")
+    expect(discoveries).to_contain_text(
+        "0 to 30 days: 1 of 2 eligible artists returned; 0 had insufficient follow-up."
+    )
+    search.fill("")
+    search.press("Enter")
+    expect(outcomes.locator("tbody tr")).to_have_count(2)
 
     page.locator("#genres-year").click()
     page.get_by_text("2024", exact=True).click()
@@ -156,7 +165,7 @@ def test_breakthrough_and_return_follow_selected_cohort(page):
         [
             "Synthetic Recent Follow-up",
             "20 June 2024",
-            "Not observed",
+            "Insufficient observation",
             "Insufficient follow-up",
             "Insufficient follow-up",
         ]

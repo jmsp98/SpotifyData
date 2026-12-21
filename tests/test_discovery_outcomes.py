@@ -4,12 +4,16 @@ import json
 
 import pandas as pd
 from pandas.testing import assert_frame_equal
+from plotly.utils import PlotlyJSONEncoder
 
 from src.dashboard.app import DashboardApp
 from src.dashboard.tabs import artists as artists_module
 from src.dashboard.tabs.artists import ArtistsTab
 from src.pipeline.aggregations import Aggregator
-from src.pipeline.discovery_analytics import calculate_discovery_outcomes
+from src.pipeline.discovery_analytics import (
+    calculate_discovery_outcomes,
+    prepare_discovery_plays,
+)
 from src.pipeline.period import select_period_records
 from src.pipeline.runner import RunPipeline
 
@@ -72,6 +76,18 @@ def test_independent_identical_time_records_count_as_distinct_plays() -> None:
     assert pd.isna(_outcome(same_day, "2024-05-01T10:00:00Z")["breakthrough"])
 
 
+def test_each_source_record_credits_main_featured_and_remix_artists_once() -> None:
+    records = pd.DataFrame(
+        [_record("2024-01-01T10:00:00Z")] * 4 + [_record("2024-01-02T10:00:00Z")]
+    )
+    plays = prepare_discovery_plays(records)
+    assert plays.groupby("artistName").size().to_dict() == {
+        "Guest": 5,
+        "Host": 5,
+        "Mixer": 5,
+    }
+
+
 def test_breakthrough_window_excludes_exactly_thirty_days() -> None:
     first = _first("Mixer", "2024-01-01T10:00:00Z")
     records = pd.DataFrame(
@@ -108,6 +124,23 @@ def test_followup_boundaries_and_insufficient_observation() -> None:
     assert pd.isna(result["return_30"]) and pd.isna(result["return_90"])
     result = _outcome([base, at_30], "2024-01-31T10:00:00Z")
     assert bool(result["return_30"]) and pd.isna(result["return_90"])
+
+
+def test_breakthrough_at_followup_end_counts_on_that_boundary() -> None:
+    first = _first("Mixer", "2024-01-01T10:00:00Z")
+    for ending in ("2024-01-31T10:00:00Z", "2024-03-31T10:00:00Z"):
+        end = pd.Timestamp(ending)
+        records = pd.DataFrame(
+            [_record((end - pd.Timedelta(days=1)).isoformat())] * 4 + [_record(ending)]
+        )
+        outcome = calculate_discovery_outcomes(first, records, end).iloc[0]
+        assert outcome["breakthrough"] == end
+        if end.month == 1:
+            assert bool(outcome["return_30"])
+            assert pd.isna(outcome["return_90"])
+        else:
+            assert not bool(outcome["return_30"])
+            assert bool(outcome["return_90"])
 
 
 def test_short_first_record_does_not_count_as_play_and_sparse_history_is_unknown() -> (
@@ -158,9 +191,6 @@ def test_discovery_cache_reuses_and_invalidates_source_snapshot(
     pipeline_data, monkeypatch
 ) -> None:
     tab = ArtistsTab(pipeline_data)
-    first = _first("Artist A", "2023-12-31T23:30:00Z")
-    start = pd.Timestamp("2023-12-31T23:30:00Z")
-    end = pd.Timestamp("2025-01-01T00:00:00Z")
     original = artists_module.prepare_discovery_plays
     prepared = []
 
@@ -170,13 +200,121 @@ def test_discovery_cache_reuses_and_invalidates_source_snapshot(
         return result
 
     monkeypatch.setattr(artists_module, "prepare_discovery_plays", track_preparation)
-    tab._build_discovery_outcomes(first, start, end)
-    tab._build_discovery_outcomes(first, start, end)
+    result, _, _ = tab._discovery_results()
+    result.loc[:, "artistName"] = "Changed by caller"
+    again, _, _ = tab._discovery_results()
     assert len(prepared) == 1
+    assert "Changed by caller" not in again["artistName"].tolist()
     pipeline_data["records"].loc[:, "msPlayed"] = 0
-    tab._build_discovery_outcomes(first, start, end)
+    tab._discovery_results()
     assert len(prepared) == 2
     assert prepared[1].empty
+    pipeline_data["expanded_records"].loc[:, "artistName"] = "New credit"
+    changed, _, _ = tab._discovery_results()
+    assert len(prepared) == 3
+    assert changed["artistName"].tolist() == ["New credit"]
+
+
+def test_breakthrough_observation_labels_respect_exact_boundary(pipeline_data) -> None:
+    tab = ArtistsTab(pipeline_data)
+    first = pd.Timestamp("2024-01-01T10:00:00Z")
+    outcomes = pd.DataFrame(
+        [
+            ["Early breakthrough", first, first + pd.Timedelta(days=1), None, None],
+            ["No breakthrough", first, pd.NaT, None, None],
+        ],
+        columns=["artistName", "timestamp", "breakthrough", "return_30", "return_90"],
+    )
+    before = json.dumps(
+        tab._build_discovery_outcomes(
+            outcomes, first, first + pd.Timedelta(days=30) - pd.Timedelta(seconds=1)
+        ),
+        cls=PlotlyJSONEncoder,
+    )
+    assert "02 January 2024" in before
+    assert "Insufficient observation" in before
+    at_boundary = json.dumps(
+        tab._build_discovery_outcomes(outcomes, first, first + pd.Timedelta(days=30)),
+        cls=PlotlyJSONEncoder,
+    )
+    assert "Not observed" in at_boundary
+    assert "Insufficient observation" not in at_boundary
+
+
+def test_discovery_tables_are_bounded_but_summaries_cover_full_cohort(
+    pipeline_data,
+) -> None:
+    data = pipeline_data.copy()
+    source = data["records"].iloc[[0]].copy()
+    source["timestamp"] = pd.Timestamp("2024-01-01T00:00:00Z")
+    source["msPlayed"] = 60000
+    source["featuredArtist"] = None
+    source["remixArtist"] = None
+    data["records"] = pd.concat(
+        [source.assign(artistName=f"Artist {i:03d}") for i in range(105)],
+        ignore_index=True,
+    )
+    last = source.assign(
+        artistName="Later", timestamp=pd.Timestamp("2024-05-01T00:00:00Z")
+    )
+    data["records"] = pd.concat([data["records"], last], ignore_index=True)
+    data["expanded_records"] = data["records"].copy()
+    client = DashboardApp(data).server.test_client()
+
+    def search(query):
+        response = client.post(
+            "/_dash-update-component",
+            json={
+                "output": "artist-discoveries.children",
+                "outputs": {"id": "artist-discoveries", "property": "children"},
+                "inputs": [
+                    {"id": "genres-period", "property": "value", "value": "all"},
+                    {"id": "genres-year", "property": "value", "value": None},
+                    {"id": "genres-dates", "property": "start_date", "value": None},
+                    {"id": "genres-dates", "property": "end_date", "value": None},
+                    {
+                        "id": "artist-discovery-search",
+                        "property": "value",
+                        "value": query,
+                    },
+                ],
+                "state": [],
+                "changedPropIds": ["artist-discovery-search.value"],
+            },
+        )
+        assert response.status_code == 200
+        return response.get_json()["response"]["artist-discoveries"]
+
+    content = search("")
+    text = json.dumps(content)
+    assert text.count("Showing 100 of 106 matching artists") == 2
+    assert "Artist 099" in text and "Artist 100" not in text
+    assert "0 of 105 eligible artists returned; 1 had insufficient follow-up" in text
+
+    def table_rows(node):
+        if isinstance(node, dict):
+            if node.get("type") == "Tr":
+                cells = node["props"]["children"]
+                if isinstance(cells, list) and all(
+                    c.get("type") == "Td" for c in cells
+                ):
+                    yield cells
+            for value in node.values():
+                yield from table_rows(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from table_rows(value)
+
+    rows = list(table_rows(content))
+    assert sum(len(row) == 3 for row in rows) == 100
+    assert sum(len(row) == 5 for row in rows) == 100
+    searched = search("  artist 104  ")
+    text = json.dumps(searched)
+    assert text.count("Showing 1 of 1 matching artists (106 in the cohort)") == 2
+    assert "Artist 104" in text and "Artist 099" not in text
+    assert "0 of 105 eligible artists returned; 1 had insufficient follow-up" in text
+    assert [len(row) for row in table_rows(searched)] == [3, 5]
+    assert "No artist names match this search" in json.dumps(search("["))
 
 
 def test_imported_first_observation_and_period_cohort_use_full_history(
@@ -229,6 +367,7 @@ def test_imported_first_observation_and_period_cohort_use_full_history(
                 {"id": "genres-year", "property": "value", "value": 2023},
                 {"id": "genres-dates", "property": "start_date", "value": None},
                 {"id": "genres-dates", "property": "end_date", "value": None},
+                {"id": "artist-discovery-search", "property": "value", "value": ""},
             ],
             "state": [],
             "changedPropIds": ["genres-year.value"],
