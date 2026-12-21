@@ -53,6 +53,86 @@ def outcome_history(monkeypatch):
     monkeypatch.setattr(RunPipeline, "run", run_with_outcomes)
 
 
+@pytest.fixture
+def pagination_history(monkeypatch):
+    """Add enough synthetic first appearances to span multiple pages."""
+    from src.pipeline.runner import RunPipeline
+
+    run = RunPipeline.run
+
+    def run_with_pagination(pipeline):
+        path = pipeline._data_dir / "Streaming_History_Audio_a.json"
+        records = json.loads(path.read_text(encoding="utf-8"))
+        template = records[0]
+        records.extend(
+            {
+                **template,
+                "ts": "2024-01-01T00:00:00Z",
+                "master_metadata_album_artist_name": f"Synthetic Cohort {i:03d}",
+            }
+            for i in range(105)
+        )
+        path.write_text(json.dumps(records), encoding="utf-8")
+        return run(pipeline)
+
+    monkeypatch.setattr(RunPipeline, "run", run_with_pagination)
+
+
+@pytest.mark.usefixtures("pagination_history")
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_discovery_pagination_clamps_after_search(page):
+    from playwright.sync_api import expect
+
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "button", name="Artists", exact=True
+    ).click()
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+
+    discoveries = page.locator("#artist-discoveries")
+    first = discoveries.get_by_role("region", name="Artist first appearances")
+    outcomes = discoveries.get_by_role(
+        "region", name="Artist breakthrough and return outcomes"
+    )
+    page_input = page.get_by_label("Results page")
+    expect(page_input).to_be_visible()
+    expect(page_input).to_have_value("1")
+    expect(first.locator("tbody tr")).to_have_count(100)
+    expect(outcomes.locator("tbody tr")).to_have_count(100)
+    expect(discoveries.get_by_text("Page 1 of 2", exact=False)).to_have_count(2)
+
+    page_input.fill("2.0")
+    page_input.press("Enter")
+    expect(page_input).to_have_value("2.0")
+    expect(discoveries.get_by_text("Page 2 of 2", exact=False)).to_have_count(2)
+    expect(
+        discoveries.get_by_text("Showing 6 of 106 matching artists", exact=False)
+    ).to_have_count(2)
+    expect(first.locator("tbody tr")).to_have_count(6)
+    expect(outcomes.locator("tbody tr")).to_have_count(6)
+    expect(first).to_contain_text("Synthetic Cohort 104")
+    expect(outcomes).to_contain_text("Synthetic Cohort 104")
+    expect(first).not_to_contain_text("Synthetic Cohort 000")
+
+    search = page.get_by_label("Search first appearances by artist")
+    search.fill("Synthetic Cohort 104")
+    search.press("Enter")
+    expect(page_input).to_have_value("1")
+    expect(discoveries.get_by_text("Page 1 of 1", exact=False)).to_have_count(2)
+    expect(
+        discoveries.get_by_text("Showing 1 of 1 matching artists", exact=False)
+    ).to_have_count(2)
+    expect(first.locator("tbody tr")).to_have_count(1)
+    expect(outcomes.locator("tbody tr")).to_have_count(1)
+    expect(first).to_contain_text("Synthetic Cohort 104")
+    expect(outcomes).to_contain_text("Synthetic Cohort 104")
+
+
 @pytest.mark.usefixtures("outcome_history")
 @pytest.mark.parametrize(
     "page",
