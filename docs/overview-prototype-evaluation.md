@@ -67,6 +67,11 @@ do not remove Home, Overview or any existing capability based on this mock-up.
 
 ## Existing functionality
 
+For a source-based view-by-view control and handoff inventory at main
+`51cf59b`, including missing mock routes, see the
+[capability inventory](overview-prototype-capability-inventory.md). It is not a
+live production navigation audit.
+
 The current `NAV_ITEMS` contains Home, Overview, Your Music in Full, Artists,
 Songs, Day timeline, Sessions, Skips, Platform and shuffle, Rediscover, Observed
 returns, Albums, Library, Genres and Lookup. The prototype inventories these in
@@ -85,8 +90,10 @@ ranking, lookup, cross-tab navigation or control is implemented here.
 
 ## Evaluation protocol
 
-Not yet performed; these are tasks and observation criteria, not results. Use
-synthetic fixtures only. Record browser, version, operating system, viewport,
+These are tasks and observation criteria, not results. The separate
+[browser evaluation](overview-prototype-browser-evaluation.md) records a bounded
+execution and retest, not the entire protocol. Use synthetic fixtures only.
+Record browser, version, operating system, viewport,
 zoom, option, fixture, task, outcome, obstacle and whether a facilitator helped.
 Compare layouts on the same scenarios and task order; note reading order and
 how much must be scrolled, rather than asserting a density improvement.
