@@ -1,6 +1,9 @@
 """Shared exclusive year buttons for the ranking tabs."""
 
-from dash import html
+from collections.abc import Callable
+
+from dash import ALL, Dash, Input, Output, State, ctx, html
+from dash.exceptions import PreventUpdate
 
 from src.dashboard.theme import ACCENT, BLACK, CARD_BG, CARD_BORDER, TEXT_SECONDARY
 
@@ -48,3 +51,60 @@ def create_year_buttons(years: list[int], prefix: str) -> html.Div:
             "marginTop": "8px",
         },
     )
+
+
+def create_year_panels(
+    years: list[int], prefix: str, build_table: Callable[[int], html.Div]
+) -> html.Div:
+    """Build hidden year panels around the view's own ranked tables.
+
+    :param years: Years to display, in order
+    :param prefix: Tab-specific prefix for panel IDs
+    :param build_table: Builder for one year's table
+    :return: Container of initially hidden panels
+    """
+    return html.Div(
+        [
+            html.Div(
+                build_table(year),
+                id={"type": f"{prefix}-year-panel", "index": year},
+                style={"display": "none"},
+            )
+            for year in years
+        ],
+        id=f"{prefix}-year-container",
+    )
+
+
+def register_year_controls(app: Dash, prefix: str) -> None:
+    """Register exclusive year selection for a ranking view.
+
+    :param app: Dash app instance
+    :param prefix: Tab-specific prefix for button and panel IDs
+    """
+
+    @app.callback(
+        Output({"type": f"{prefix}-year-panel", "index": ALL}, "style"),
+        Output({"type": f"{prefix}-year-btn", "index": ALL}, "style"),
+        Input({"type": f"{prefix}-year-btn", "index": ALL}, "n_clicks"),
+        State({"type": f"{prefix}-year-panel", "index": ALL}, "id"),
+        State({"type": f"{prefix}-year-btn", "index": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def select_year(
+        clicks: list[int], panels: list[dict], buttons: list[dict]
+    ) -> tuple[list[dict], list[dict]]:
+        selected = ctx.triggered_id
+        if not isinstance(selected, dict) or not any(clicks or []):
+            raise PreventUpdate
+        year = selected["index"]
+        return (
+            [
+                {"display": "block" if panel["index"] == year else "none"}
+                for panel in panels
+            ],
+            [
+                _ACTIVE_BUTTON_STYLE if button["index"] == year else _BUTTON_STYLE
+                for button in buttons
+            ],
+        )

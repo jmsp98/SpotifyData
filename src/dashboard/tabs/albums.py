@@ -17,9 +17,9 @@ from src.dashboard.components import (
 from src.dashboard.theme import CARD_BG, TEXT_SECONDARY, WHITE
 from src.dashboard.tabs.album_profile import render_album_profile
 from src.dashboard.year_controls import (
-    _ACTIVE_BUTTON_STYLE,
-    _BUTTON_STYLE,
     create_year_buttons,
+    create_year_panels,
+    register_year_controls,
 )
 from src.pipeline.period import select_period
 
@@ -125,32 +125,36 @@ class AlbumsTab:
         :param period: Selection type, used to label the overall ranking
         :return: Album tables or an empty-state message
         """
+        explanation = html.P(
+            "Rankings require at least five different track names with a play of "
+            "30 seconds or more in the displayed period. Yearly rankings use only "
+            "plays in that year. The Tracks column counts observed names, not a "
+            "complete tracklist.",
+            style={"color": TEXT_SECONDARY},
+        )
         if (
             self._albums_df.empty
             or not (self._albums_df["unique_tracks"] >= _MIN_ALBUM_TRACKS).any()
         ):
-            return html.Div(
-                (
-                    "No album data available."
+            if self._albums_df.empty:
+                message = (
+                    "No album play data available."
                     if period == "all"
-                    else "No qualifying albums in this period."
-                ),
+                    else "No album play data available in this period."
+                )
+            else:
+                message = "No albums qualify for the rankings."
+            return html.Div(
+                [html.Div(message), explanation],
                 style={"color": TEXT_SECONDARY},
             )
 
-        panels = [
-            html.Div(
-                self._build_table(year),
-                id={"type": "albums-year-panel", "index": year},
-                style={"display": "none"},
-            )
-            for year in self._years
-        ]
         return [
             html.H2(
                 "Albums",
                 style={"color": WHITE, "marginBottom": "20px", "fontWeight": "700"},
             ),
+            explanation,
             create_section_header(
                 "All-Time Top 10 Albums"
                 if period == "all"
@@ -159,7 +163,7 @@ class AlbumsTab:
             self._build_table(),
             create_section_header("Top 10 Albums by Year"),
             create_year_buttons(self._years, "albums"),
-            html.Div(panels, id="albums-year-container"),
+            create_year_panels(self._years, "albums", self._build_table),
         ]
 
     def register_callbacks(self, app) -> None:
@@ -410,31 +414,7 @@ class AlbumsTab:
             Input("albums-render-request", "data"),
         )
 
-        @app.callback(
-            Output({"type": "albums-year-panel", "index": ALL}, "style"),
-            Output({"type": "albums-year-btn", "index": ALL}, "style"),
-            Input({"type": "albums-year-btn", "index": ALL}, "n_clicks"),
-            State({"type": "albums-year-panel", "index": ALL}, "id"),
-            State({"type": "albums-year-btn", "index": ALL}, "id"),
-            prevent_initial_call=True,
-        )
-        def select_year(
-            clicks: list[int], panels: list[dict], buttons: list[dict]
-        ) -> tuple[list[dict], list[dict]]:
-            selected = ctx.triggered_id
-            if not isinstance(selected, dict) or not any(clicks or []):
-                raise PreventUpdate
-            year = selected["index"]
-            return (
-                [
-                    {"display": "block" if panel["index"] == year else "none"}
-                    for panel in panels
-                ],
-                [
-                    _ACTIVE_BUTTON_STYLE if button["index"] == year else _BUTTON_STYLE
-                    for button in buttons
-                ],
-            )
+        register_year_controls(app, "albums")
 
     def _build_table(self, year: int | None = None) -> html.Div:
         """Build a period or year table using matching album and artist pairs.
