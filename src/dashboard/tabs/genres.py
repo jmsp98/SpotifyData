@@ -154,7 +154,7 @@ class GenresTab:
         return html.Div(
             [
                 html.P(
-                    "This period applies to Overview, Artists, Songs, Albums, Genres and Lookup only. "
+                    "This period applies to Overview, Artists, Songs, Albums, Genres, Lookup and Platform and shuffle only. "
                     "Rediscover uses all imported history; Day timeline uses its own date. "
                     "Your Music in Full keeps its own year comparison. "
                     "Opening a song profile from Rediscover resets this period to all imported history. "
