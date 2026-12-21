@@ -23,7 +23,7 @@ The total milliseconds played across included records, including skips.
 _Avoid_: Hours played, play time
 
 **Session**:
-A run of included records where each starts within 30 minutes of the previous one ending.
+A run of eligible included music records, including skips and zero-duration records, with usable UTC end timestamps and valid durations from zero through one hour. Each start is estimated as end minus duration. A record joins the session if it starts at most 30 minutes after the maximum end seen so far; a longer gap starts a new session. Elapsed session span runs from the earliest estimated start to the latest end, including gaps. Listening time sums record durations, including overlaps. Sessions inferred after selecting UTC record-end dates may be truncated at the selection edges; missing, invalid and excluded records can also affect them.
 _Avoid_: Sitting
 
 **Overlong record**:

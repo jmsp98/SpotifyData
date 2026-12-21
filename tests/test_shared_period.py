@@ -517,7 +517,7 @@ def test_shared_selector_is_persistent_and_scope_is_explicit(pipeline_data):
     assert layout.status_code == 200
     text = json.dumps(layout.get_json())
     assert '"id": "genres-period"' in text
-    assert "Overview, Artists, Songs, Albums, Genres and Lookup only" in text
+    assert "Overview, Artists, Songs, Albums, Genres, Lookup and Sessions only" in text
     assert (
         "Rediscover uses all imported history; Day timeline uses its own date" in text
     )
@@ -544,6 +544,7 @@ def test_shared_selector_is_persistent_and_scope_is_explicit(pipeline_data):
         ("albums", "Albums"),
         ("genres", "Genres"),
         ("lookup", "Lookup"),
+        ("sessions", "Sessions"),
     ],
 )
 def test_shared_heading_identifies_active_tab(pipeline_data, tab, title):
