@@ -21,6 +21,7 @@
     h1, h2, h3, p { margin-top: 0; }
     h1 { font-size: clamp(2.1rem, 5vw, 3.8rem); line-height: 1.08; letter-spacing: -.04em; margin-bottom: .7rem; }
     h2 { font-size: 1.35rem; letter-spacing: -.02em; }
+    h2[tabindex="-1"] { scroll-margin-top: 1rem; }
     h3 { font-size: 1rem; }
     .skip { position: absolute; left: 1rem; top: -5rem; background: #14181f; padding: .7rem; z-index: 3; }
     .skip:focus { top: 1rem; }
@@ -59,14 +60,14 @@
     .c .changes { order: 2; }
     .c .preferences { order: 3; }
     .c .panel:not(.coverage) { display: grid; grid-template-columns: minmax(10rem, 1fr) minmax(0, 2fr); column-gap: 2rem; }
-    .c .panel:not(.coverage) > h2 { grid-column: 1; grid-row: 1 / span 5; }
+    .c .panel:not(.coverage) > h2 { grid-column: 1; grid-row: 1 / span 5; align-self: start; }
     .c .panel:not(.coverage) > :not(h2) { grid-column: 2; }
     @media (max-width: 700px) {
-      body { padding-bottom: 8rem; }
+      body { padding-bottom: 0; }
       .a .layout, .b .layout { display: flex; flex-direction: column; }
       .b .coverage { position: static; }
       .c .panel:not(.coverage) { display: block; }
-      .switcher { font-size: .78rem; }
+      .switcher { position: static; transform: none; margin: 1rem auto; font-size: .78rem; }
     }
     @media (max-width: 350px) { .switcher { flex-wrap: wrap; justify-content: center; } .switcher span { order: -1; width: 100%; } }
   </style>
@@ -149,9 +150,9 @@
     document.getElementById('prototype').innerHTML = `
       <div class="layout">
         <section class="panel coverage" aria-labelledby="coverage-heading"><p class="eyebrow">01 / Coverage</p><h2 id="coverage-heading">The history in view</h2><p>Observed record-end dates: <strong>${f.span}</strong>.</p><div class="statline"><div class="stat"><span class="number">${f.time}</span><span class="label">Listening time</span></div><div class="stat"><span class="number">${f.plays}</span><span class="label">Qualifying plays</span></div><div class="stat"><span class="number">${f.artists}</span><span class="label">Artists</span></div></div><p class="muted">Listening time includes skips; plays exclude records shorter than 30 seconds. All figures are fictional.</p></section>
-        <section class="panel preferences" aria-labelledby="preferences-heading"><p class="eyebrow">02 / Preferences</p><h2 id="preferences-heading">What you return to</h2>${f.preferences}</section>
-        <section class="panel changes" aria-labelledby="changes-heading"><p class="eyebrow">03 / Changes</p><h2 id="changes-heading">Across time</h2>${f.changes}</section>
-        <section class="panel insights" aria-labelledby="insights-heading"><p class="eyebrow">04 / Explainable insights</p><h2 id="insights-heading">A closer look</h2>${f.insights}</section>
+        <section class="panel preferences" aria-labelledby="preferences-heading"><p class="eyebrow">02 / Preferences</p><h2 id="preferences-heading" tabindex="-1">What you return to</h2>${f.preferences}</section>
+        <section class="panel changes" aria-labelledby="changes-heading"><p class="eyebrow">03 / Changes</p><h2 id="changes-heading" tabindex="-1">Across time</h2>${f.changes}</section>
+        <section class="panel insights" aria-labelledby="insights-heading"><p class="eyebrow">04 / Explainable insights</p><h2 id="insights-heading" tabindex="-1">A closer look</h2>${f.insights}</section>
       </div>`;
     if (variant === 'c') {
       const layout = document.querySelector('.layout');
