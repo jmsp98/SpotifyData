@@ -177,6 +177,7 @@ class AlbumsTab:
                     if (!window.albumSearchKeyboardInstalled) {
                         window.albumSearchKeyboardInstalled = true;
                         document.addEventListener('keydown', event => {
+                            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
                             const control = document.getElementById('album-search');
                             const popup = control && document.getElementById(control.getAttribute('aria-controls'));
                             if (!popup || control.getAttribute('aria-expanded') !== 'true' || !popup.contains(event.target)) return;

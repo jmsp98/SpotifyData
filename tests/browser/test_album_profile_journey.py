@@ -201,6 +201,82 @@ def test_keyboard_selects_focused_same_title_artist(page):
     indirect=True,
     ids=["desktop", "mobile"],
 )
+def test_modified_and_composing_keys_are_not_intercepted(page):
+    from playwright.sync_api import expect
+
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "button", name="Albums", exact=True
+    ).click()
+    search = page.get_by_role("button", name="Search observed albums", exact=False)
+    expect(search).to_be_visible()
+    search.focus()
+    page.keyboard.press("Enter")
+    field = page.get_by_role("searchbox", name="Search observed albums", exact=True)
+    expect(field).to_be_focused()
+    page.keyboard.type("Shared Album")
+    expect(page.get_by_role("option")).to_have_count(2)
+
+    def probe(target, key, flags):
+        return target.evaluate(
+            """(target, {key, flags}) => {
+                let reached = false, prevented = null;
+                target.addEventListener('keydown', event => {
+                    reached = true;
+                    prevented = event.defaultPrevented;
+                    event.stopImmediatePropagation();
+                }, {capture: true, once: true});
+                const event = new KeyboardEvent('keydown', {
+                    key, bubbles: true, cancelable: true, ...flags
+                });
+                const accepted = target.dispatchEvent(event);
+                return {reached, prevented, accepted, focused: document.activeElement === target};
+            }""",
+            {"key": key, "flags": flags},
+        )
+
+    for key in ("ArrowDown", "ArrowUp", "Enter", " "):
+        for flag in ("altKey", "ctrlKey", "metaKey", "shiftKey", "isComposing"):
+            assert probe(field, key, {flag: True}) == {
+                "reached": True,
+                "prevented": False,
+                "accepted": True,
+                "focused": True,
+            }
+    page.keyboard.press("ArrowDown")
+    first = page.get_by_role("radio", name="Shared Album - Artist One")
+    expect(first).to_be_focused()
+    for key in ("ArrowDown", "ArrowUp", "Enter", " "):
+        for flag in ("altKey", "ctrlKey", "metaKey", "shiftKey", "isComposing"):
+            assert probe(first, key, {flag: True}) == {
+                "reached": True,
+                "prevented": False,
+                "accepted": True,
+                "focused": True,
+            }
+    page.keyboard.press("Escape")
+    expect(search).to_be_focused()
+    period = page.locator("#genres-period")
+    period.focus()
+    assert probe(period, "ArrowDown", {}) == {
+        "reached": True,
+        "prevented": False,
+        "accepted": True,
+        "focused": True,
+    }
+    period.click()
+    page.get_by_text("Year", exact=True).click()
+    expect(page.locator("#genres-year")).to_contain_text("2024")
+
+
+@pytest.mark.usefixtures("album_history")
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
 def test_keyboard_filter_no_results_escape_and_other_dropdowns(page):
     from playwright.sync_api import expect
 
