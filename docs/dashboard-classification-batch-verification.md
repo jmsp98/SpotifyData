@@ -60,11 +60,11 @@ The discovery pagination cases exercised desktop and mobile Chromium using
 synthetic artists and blocked external traffic. The later integration and its
 focused results do not extend the earlier 1023-passed full-suite result.
 
-The subsequent benchmark browser commits
-`87fd167cadbe3021986b2d0542aed55814f07c31` and
-`9c575c234b271c1532bd237a5a5dffcdf529c707` are **not included** in either
-integration commit above or the combined non-browser run. Their browser campaign
-is separate evidence and must not be attributed to those integrations.
+The subsequent benchmark commit `9c575c234b271c1532bd237a5a5dffcdf529c707`
+was merged at integration HEAD `71eaa849e72372e74507beba3439b64e12a365d6`
+after the combined non-browser run. Focused tests reported **33 passed**,
+including Chromium smoke tests. This benchmark commit is not covered by the
+combined full suite or the combined 10-journey browser run.
 
 ## Remaining limits
 
