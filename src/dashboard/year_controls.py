@@ -41,6 +41,8 @@ def create_year_buttons(years: list[int], prefix: str) -> html.Div:
                 id={"type": f"{prefix}-year-btn", "index": year},
                 n_clicks=0,
                 style=_BUTTON_STYLE,
+                type="button",
+                **{"aria-pressed": "false"},
             )
             for year in years
         ],
@@ -50,6 +52,8 @@ def create_year_buttons(years: list[int], prefix: str) -> html.Div:
             "marginBottom": "16px",
             "marginTop": "8px",
         },
+        role="group",
+        **{"aria-label": f"{prefix.capitalize()} rankings by year"},
     )
 
 
@@ -86,6 +90,7 @@ def register_year_controls(app: Dash, prefix: str) -> None:
     @app.callback(
         Output({"type": f"{prefix}-year-panel", "index": ALL}, "style"),
         Output({"type": f"{prefix}-year-btn", "index": ALL}, "style"),
+        Output({"type": f"{prefix}-year-btn", "index": ALL}, "aria-pressed"),
         Input({"type": f"{prefix}-year-btn", "index": ALL}, "n_clicks"),
         State({"type": f"{prefix}-year-panel", "index": ALL}, "id"),
         State({"type": f"{prefix}-year-btn", "index": ALL}, "id"),
@@ -93,7 +98,7 @@ def register_year_controls(app: Dash, prefix: str) -> None:
     )
     def select_year(
         clicks: list[int], panels: list[dict], buttons: list[dict]
-    ) -> tuple[list[dict], list[dict]]:
+    ) -> tuple[list[dict], list[dict], list[str]]:
         selected = ctx.triggered_id
         if not isinstance(selected, dict) or not any(clicks or []):
             raise PreventUpdate
@@ -107,4 +112,5 @@ def register_year_controls(app: Dash, prefix: str) -> None:
                 _ACTIVE_BUTTON_STYLE if button["index"] == year else _BUTTON_STYLE
                 for button in buttons
             ],
+            ["true" if button["index"] == year else "false" for button in buttons],
         )

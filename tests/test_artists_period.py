@@ -193,7 +193,10 @@ def test_dynamic_year_controls_only_target_present_years(pipeline_data):
     def identity(kind, year):
         return {"index": year, "type": f"artists-year-{kind}"}
 
-    output = f"..{pattern('panel')}.style...{pattern('btn')}.style.."
+    output = (
+        f"..{pattern('panel')}.style...{pattern('btn')}.style..."
+        f"{pattern('btn')}.aria-pressed.."
+    )
     for years, selected in [
         ([2023, 2024], 2023),
         ([2024], 2024),
@@ -210,6 +213,10 @@ def test_dynamic_year_controls_only_target_present_years(pipeline_data):
                 "outputs": [
                     [{"id": identity("panel", y), "property": "style"} for y in years],
                     [{"id": identity("btn", y), "property": "style"} for y in years],
+                    [
+                        {"id": identity("btn", y), "property": "aria-pressed"}
+                        for y in years
+                    ],
                 ],
                 "inputs": [
                     {
@@ -247,6 +254,9 @@ def test_dynamic_year_controls_only_target_present_years(pipeline_data):
             )
             assert result[button_key]["style"]["backgroundColor"] == (
                 ACCENT if year == selected else CARD_BG
+            )
+            assert result[button_key]["aria-pressed"] == (
+                "true" if year == selected else "false"
             )
         assert len(result) == len(years) * 2
 
