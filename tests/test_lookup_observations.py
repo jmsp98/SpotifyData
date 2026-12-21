@@ -12,11 +12,13 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from dash import Dash, html
 from dash.development.base_component import Component
 
 from src.dashboard.app import DashboardApp
 from src.dashboard.tabs.lookup import LookupTab
 from src.pipeline.lookup_analytics import calculate_lookup_data
+from src.pipeline.period import select_period
 from src.pipeline.runner import RunPipeline
 
 ARTIST = "Artist Q"
@@ -380,6 +382,20 @@ def test_callback_all_time_explains_observation_scope(observation_data: dict) ->
     assert "first-ever" not in body.lower()
 
 
+def test_observation_credit_note_is_only_in_artist_profiles(
+    observation_data: dict,
+) -> None:
+    client = DashboardApp(observation_data).server.test_client()
+    artist = _lookup(client, ARTIST, "all")
+    song = _lookup(client, f"{ARTIST}|||{LATER_TRACK}", "all", kind="song")
+
+    credit_note = "Artist credits include featured and remix artists."
+    assert credit_note in artist
+    assert credit_note not in song
+    assert "earliest dated included record, including skips" in artist
+    assert "earliest dated included record, including skips" in song
+
+
 def test_missing_observation_is_not_formatted_as_a_date(observation_data: dict) -> None:
     data = observation_data.copy()
     data["expanded_records"] = (
@@ -392,6 +408,27 @@ def test_missing_observation_is_not_formatted_as_a_date(observation_data: dict) 
 
     assert "First Observation" in body
     assert "Unavailable" in body
+    assert "NaT" not in body
+
+
+def test_missing_bounded_observation_does_not_claim_an_earlier_date(
+    observation_data: dict,
+) -> None:
+    """Incomplete selected records must not imply a comparison with a missing date."""
+    selected = select_period(observation_data, "year", year=2024)
+    selected["expanded_records"] = selected["expanded_records"].loc[
+        selected["expanded_records"]["artistName"] != ARTIST
+    ]
+    tab = LookupTab(selected, all_time=LookupTab(observation_data))
+    app = Dash(__name__)
+    app.layout = html.Div()
+    tab.register_callbacks(app)
+    body = _lookup(app.server.test_client(), ARTIST, "all")
+
+    assert "First Observation" in body
+    assert "Unavailable" in body
+    assert "First observation in imported history: 1 March 2023" in body
+    assert "Earlier observation in imported history" not in body
     assert "NaT" not in body
 
 

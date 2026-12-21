@@ -466,7 +466,7 @@ class LookupTab:
             ),
             stat_cards,
             self._build_first_play_note(artist=True),
-            self._build_first_observation_note(),
+            self._build_first_observation_note(artist=True),
             create_section_header("Monthly Plays"),
             self._build_monthly_area_chart(artist_monthly, artist_name, compare_with),
             create_section_header("Listening Heatmap (Hour x Day)"),
@@ -581,7 +581,7 @@ class LookupTab:
             ),
             stat_cards,
             self._build_first_play_note(artist=False),
-            self._build_first_observation_note(),
+            self._build_first_observation_note(artist=False),
             create_section_header("Monthly Plays"),
             self._build_monthly_area_chart_song(
                 song_monthly, artist_name, track_name, compare_with
@@ -630,7 +630,12 @@ class LookupTab:
         """
         if self._all_time is None:
             subtitle = "Earliest observation in included imported history"
-        elif imported_first is not None and (pd.isna(first) or imported_first < first):
+        elif imported_first is not None and pd.isna(first):
+            subtitle = (
+                "First observation in selected period. First observation in imported history: "
+                f"{_full_date(imported_first)}"
+            )
+        elif imported_first is not None and imported_first < first:
             subtitle = (
                 "First observation in selected period. Earlier observation in imported history: "
                 f"{_full_date(imported_first)}"
@@ -643,17 +648,20 @@ class LookupTab:
             subtitle,
         )
 
-    def _build_first_observation_note(self) -> html.P:
+    def _build_first_observation_note(self, *, artist: bool) -> html.P:
         """Explain record-based observations and their limitations.
 
+        :param artist: True for an artist profile, which counts featured and remix credits
         :return: Small explanatory paragraph
         """
+        credits = (
+            " Artist credits include featured and remix artists." if artist else ""
+        )
         return html.P(
             "First Observation is the earliest dated included record, including skips; "
             "it is not necessarily a qualifying play. Records with unknown duration, "
             "over one hour or no valid timestamp are excluded. Earlier listening outside "
-            "the imported history is not included. Artist credits include featured "
-            "and remix artists.",
+            "the imported history is not included." + credits,
             style={"color": TEXT_SECONDARY, "fontSize": "12px"},
         )
 
