@@ -8,6 +8,7 @@ from dash import html
 
 from src.dashboard.components import create_ranked_table, create_section_header
 from src.dashboard.theme import TEXT_SECONDARY
+from src.pipeline.album_runs import calculate_album_runs
 from src.pipeline.constants import MIN_PLAY_MS
 
 
@@ -60,9 +61,9 @@ def render_album_profile(data: dict, value: str) -> html.Div:
     :return: Profile with observed tracks and monthly listening history
     """
     album, artist = json.loads(value)
-    records = data["records"]
-    records = records[
-        (records["albumName"] == album) & (records["artistName"] == artist)
+    all_records = data["records"]
+    records = all_records[
+        (all_records["albumName"] == album) & (all_records["artistName"] == artist)
     ]
     heading = html.H3(
         f"{album} - {artist}",
@@ -120,6 +121,19 @@ def render_album_profile(data: dict, value: str) -> html.Div:
         ]
         for i, (month, row) in enumerate(history.iterrows(), 1)
     ]
+    runs = calculate_album_runs(all_records)
+    runs = runs[(runs["albumName"] == album) & (runs["artistName"] == artist)]
+    run_rows = [
+        [
+            str(i),
+            row.first_end.strftime("%d %B %Y %H:%M:%S UTC"),
+            row.last_end.strftime("%d %B %Y %H:%M:%S UTC"),
+            str(len(row.tracks)),
+            ", ".join(row.tracks),
+        ]
+        for i, row in enumerate(runs.iloc[::-1].head(20).itertuples(), 1)
+    ]
+    returns = max(len(runs) - 1, 0)
     return html.Div(
         [
             heading,
@@ -128,6 +142,46 @@ def render_album_profile(data: dict, value: str) -> html.Div:
             create_section_header("Observed tracks in selected period"),
             create_ranked_table(
                 ["#", "Observed track", "Plays", "Listening time"], track_rows
+            ),
+            create_section_header("Observed album runs in selected period"),
+            html.P(
+                f"{len(runs):,} observed {'run' if len(runs) == 1 else 'runs'} "
+                f"({returns:,} {'return' if returns == 1 else 'returns'} after the first in this period)."
+            ),
+            html.P(
+                "A run has at least three different observed track names from the same album and artist. "
+                "Only plays of at least 30 seconds determine which plays are adjacent; shorter records "
+                "are ignored and do not interrupt a run. An adjacent qualifying play from a different album "
+                "or artist breaks the run. The gap is the next play's estimated start (end minus duration) "
+                "minus the previous play's end, and must be no more than 30 minutes. "
+                "Qualifying plays with missing album or artist break a run; unnamed tracks do not count towards the three. "
+                "Equal end times follow included-record order. Unlike sessions, runs compare adjacent "
+                "qualifying plays. These are not necessarily complete or in-order album listens.",
+                style={"color": TEXT_SECONDARY},
+            ),
+            html.P(
+                "Runs use only included records ending in the selected UTC period and can be truncated at its edges. "
+                "Records with invalid timestamps or durations and overlong records are excluded before "
+                "runs are calculated and cannot establish play order. Missing or excluded history, "
+                "overlapping records and estimated starts can affect the results. "
+                "At most the 20 most recent runs are shown; the count includes all runs in the period.",
+                style={"color": TEXT_SECONDARY},
+            ),
+            (
+                create_ranked_table(
+                    [
+                        "#",
+                        "First play end",
+                        "Last play end",
+                        "Distinct tracks",
+                        "Observed tracks",
+                    ],
+                    run_rows,
+                )
+                if run_rows
+                else html.P(
+                    "No observed album runs in this period. Short records and fewer than three distinct qualifying tracks cannot form a run."
+                )
             ),
             create_section_header("Listening history by UTC month"),
             (
