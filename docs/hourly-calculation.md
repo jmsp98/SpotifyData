@@ -45,10 +45,13 @@ the old incorrect allocation; the cache schema is bumped so they are rebuilt.
 Monthly averages cannot themselves be summed to recover total duration unless
 weighted by each month's denominator; use `listening_ms` for conserved totals.
 
-The existing daily output still uses an inferred country timezone and assigns
-the whole record to its local end date. The dashboard clock implementations
-remain inconsistent; Overview discloses that its two clocks are not directly
-comparable and leaves the selected-period comparison unavailable. See
-`known-issues.md`. Before adapting the calculations, agree the display timezone,
-period boundary treatment and denominator for each comparison. Existing imports
-may be incomplete, so neither recorded nor silent dates establish complete coverage.
+The Overview clocks allocate selected whole intervals in UTC. Each comparison
+uses its own inclusive observed span, from the earliest UTC date touched by an
+interval or a record end through the latest record-end date. Silent days count;
+zero-duration record ends can extend the span. Empty record sets have no average.
+The recent comparison uses the shared rolling 12-calendar-month UTC end-date
+selection. These replace the old fixed-365-day end-hour calculation and the
+unweighted mean of monthly recorded-day averages. The existing daily output
+still uses an inferred country timezone and assigns the whole record to its local
+end date; the Your Music in Full clock remains separate. Existing imports may be
+incomplete, so neither recorded nor silent dates establish complete coverage.
