@@ -411,12 +411,14 @@ class _CallbackClient:
         *fragments: str,
         values: dict[tuple[str, str], Any],
         input_id: str | None = None,
+        changed_id: str | None = None,
     ) -> tuple[float, int]:
         """POST one callback and time the server round trip.
 
         :param fragments: Texts identifying the callback's output
         :param values: Map of ``(component id, property)`` to the value to send
         :param input_id: Optional component id the callback must take as an input
+        :param changed_id: Optional input component whose change triggered the callback
         :return: Elapsed seconds and response size in bytes
         :raises RuntimeError: On a non-200 response or an unexpected payload
         """
@@ -428,11 +430,14 @@ class _CallbackClient:
             "outputs": targets if output.startswith("..") else targets[0],
             "inputs": [_spec(entry, values) for entry in dependency["inputs"]],
             "state": [_spec(entry, values) for entry in dependency["state"]],
-            "changedPropsIds": [],
+            "changedPropIds": [],
         }
         if dependency["inputs"]:
-            first = dependency["inputs"][0]
-            body["changedPropsIds"] = [f"{first['id']}.{first['property']}"]
+            first = next(
+                (entry for entry in dependency["inputs"] if entry["id"] == changed_id),
+                dependency["inputs"][0],
+            )
+            body["changedPropIds"] = [f"{first['id']}.{first['property']}"]
         start = time.perf_counter()
         response = self._client.post("/_dash-update-component", json=body)
         elapsed = time.perf_counter() - start
@@ -590,6 +595,43 @@ def _interactions(
                     "genres-results.children", values=values
                 ),
             )
+    library = {
+        ("library-kind", "value"): "songs",
+        ("library-search", "value"): "",
+        ("library-order", "value"): "plays",
+        ("library-previous", "n_clicks"): 0,
+        ("library-next", "n_clicks"): 0,
+        ("library-page", "data"): 0,
+        ("genres-period", "value"): "all",
+        ("active-tab", "data"): "library",
+    }
+    for label, values, changed in (
+        ("first", library, "library-kind"),
+        ("repeat", library, "library-kind"),
+        (
+            "search",
+            {**library, ("library-search", "value"): "Track 1"},
+            "library-search",
+        ),
+        ("sort", {**library, ("library-order", "value"): "time"}, "library-order"),
+        ("next-page", {**library, ("library-next", "n_clicks"): 1}, "library-next"),
+        (
+            "custom-period",
+            {
+                **library,
+                ("genres-period", "value"): "custom",
+                ("genres-dates", "start_date"): CUSTOM_START,
+                ("genres-dates", "end_date"): CUSTOM_END,
+            },
+            "genres-period",
+        ),
+    ):
+        attempt(
+            f"library:songs:{label}",
+            lambda values=values, changed=changed: client.post(
+                "library-results.children", values=values, changed_id=changed
+            ),
+        )
     return results, errors
 
 
