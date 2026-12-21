@@ -10,6 +10,7 @@ import pandas as pd
 from dash import Input, Output, html
 
 from src.dashboard.theme import TEXT_SECONDARY, WHITE
+from src.dashboard.song_loyalty import build_song_loyalty
 from src.dashboard.year_controls import (
     create_year_buttons,
     create_year_panels,
@@ -65,6 +66,13 @@ class SongsTab:
             ]
         )
 
+    def get_shell(self) -> html.Div:
+        """Wait for the shared period before displaying song results.
+
+        :return: Placeholder populated by the period callback
+        """
+        return html.Div(html.Div("Loading listening data...", id="songs-results"))
+
     def _build_results(self, period: str = "all") -> list:
         """Build rankings and year controls for this instance's data.
 
@@ -72,6 +80,7 @@ class SongsTab:
         :return: Tables and initially hidden year controls
         """
         return [
+            build_song_loyalty(self._records),
             create_section_header(
                 "All-Time Top 10 Songs"
                 if period == "all"
@@ -124,7 +133,12 @@ class SongsTab:
             tab = self if period == "all" else SongsTab(data)
             if period != "all" and tab._valid_plays.empty:
                 return html.Div(
-                    "No included listening with qualifying plays in this period.",
+                    [
+                        build_song_loyalty(tab._records),
+                        html.Div(
+                            "No included listening with qualifying plays in this period."
+                        ),
+                    ],
                     style={"color": TEXT_SECONDARY},
                 )
             return tab._build_results(period)
