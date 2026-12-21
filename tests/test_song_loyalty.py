@@ -114,6 +114,44 @@ def test_concentration_includes_ties_at_tenth_but_not_lower_counts(history_dir):
     assert "11 songs including ties" in selected
 
 
+def test_tied_artists_do_not_duplicate_or_split_song_id_measures(history_dir):
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[1]
+    records = [
+        {
+            **template,
+            "master_metadata_album_artist_name": artist,
+            "master_metadata_track_name": title,
+            "spotify_track_uri": song,
+        }
+        for artist, song, title in [
+            ("Artist A", "shared", "Duet (feat. Artist B)"),
+            ("Artist A", "a-only", "Solo A"),
+            ("Artist B", "shared", "Duet"),
+        ]
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(history_dir)
+    pipeline.run()
+    data = pipeline.get_all_data()
+    artists = data["plays_per_artist"].set_index("artistName")
+    assert artists.loc["Artist A", "play_count"] == 2
+    assert artists.loc["Artist B", "play_count"] == 2
+    expanded = data["expanded_valid_plays"]
+    duet = expanded.loc[expanded["trackName"] == "Duet (feat. Artist B)"]
+    assert set(zip(duet["artistName"], duet["artist_role"])) == {
+        ("Artist A", "main"),
+        ("Artist B", "featured"),
+    }
+    assert len(duet) == 2
+    assert len(data["records"]) == 3
+    result = request_songs(DashboardApp(data).server.test_client(), "all")
+    assert "3 of 3 qualifying plays have a song ID" in result
+    assert "1 of 2 songs were played at least twice (50.0%)" in result
+    assert "3 of 3 identified qualifying plays (100.0%)" in result
+    assert "2 songs including ties" in result
+
+
 def test_duration_boundaries_and_blank_ids(history_dir):
     path = history_dir / "Streaming_History_Audio_2024.json"
     template = json.loads(path.read_text(encoding="utf-8"))[1]
@@ -185,14 +223,42 @@ def test_returning_and_peak_listening_follow_selected_period(history_dir):
         [cell["props"]["children"] for cell in row["props"]["children"]] for row in rows
     ]
     assert values == [
-        ["Burst", "Artist A", "4", "2", "1", "February 2024: 4 plays"],
-        ["Sustained", "Artist A", "4", "4", "4", "January 2024: 1 play"],
+        ["Burst", "Artist A", "4", "2.00", "2", "1", "February 2024: 4 plays"],
+        ["Sustained", "Artist A", "4", "2.50", "4", "4", "January 2024: 1 play"],
     ]
 
     february = request_songs(client, "custom", start="2024-02-01", end="2024-02-29")
     assert "01 February 2024 to 11 February 2024" in february
     assert "February 2024: 4 plays" in february
     assert "January 2024: 1 play" not in february
+    section = json.loads(february)[0]["props"]["children"]
+    table = next(item for item in section if item.get("type") == "Div")
+    rows = table["props"]["children"]["props"]["children"][1]["props"]["children"]
+    values = [
+        [cell["props"]["children"] for cell in row["props"]["children"]] for row in rows
+    ]
+    assert values == [
+        ["Burst", "Artist A", "4", "2.00", "2", "1", "February 2024: 4 plays"],
+        ["Sustained", "Artist A", "1", "0.50", "1", "1", "February 2024: 1 play"],
+    ]
+
+
+def test_listening_minutes_include_only_valid_durations_for_the_same_song_id():
+    records = pd.DataFrame(
+        {
+            "msPlayed": [30000, 3600000, 29999, 0, 3600001, -1, None, 60000],
+            "spotifyTrackURI": [" song-a "] * 7 + ["song-b"],
+            "timestamp": ["2024-01-01T00:00:00Z"] * 8,
+            "trackName": ["A"] * 7 + ["B"],
+            "artistName": ["Artist"] * 8,
+        }
+    )
+    section = build_song_loyalty(records)
+    table = next(child for child in section.children if isinstance(child, html.Div))
+    rows = table.children.children[1].children
+    values = [[cell.children for cell in row.children] for row in rows]
+    assert values[0] == ["A", "Artist", "2", "61.00", "1", "1", "January 2024: 2 plays"]
+    assert values[1] == ["B", "Artist", "1", "1.00", "1", "1", "January 2024: 1 play"]
 
 
 def test_returning_measures_handle_missing_dates_and_song_names():
@@ -240,6 +306,7 @@ def test_returning_table_uses_first_nonblank_name_and_artist_per_id():
         "First title",
         "First artist",
         "4",
+        "2.50",
         "1",
         "1",
         "January 2024: 4 plays",
@@ -248,6 +315,7 @@ def test_returning_table_uses_first_nonblank_name_and_artist_per_id():
         "Unknown song",
         "Unknown artist",
         "1",
+        "0.50",
         "1",
         "1",
         "January 2024: 1 play",
