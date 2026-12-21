@@ -65,6 +65,8 @@ def test_period_discoveries_and_year_comparison(page):
     expect(discoveries).to_contain_text("Synthetic Later")
     expect(discoveries).not_to_contain_text("Synthetic Artist")
     expect(discoveries).to_contain_text("unknown duration")
+    expect(discoveries).to_contain_text("group names may be split")
+    expect(discoveries).to_contain_text("remix artists are only recognised")
     box = discoveries.bounding_box()
     assert box["x"] >= 0 and box["x"] + box["width"] <= page.viewport_size["width"]
     navigation.get_by_role("button", name="Your Music in Full", exact=True).click()

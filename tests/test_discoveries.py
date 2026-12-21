@@ -74,7 +74,7 @@ def test_discoveries_use_complete_history_before_selecting_period(history_dir):
     )
     assert "01 January 2024" in selected and "02 January 2024" in selected
     assert "unknown duration" in selected and "incomplete" in selected
-    assert "exact credited name" in selected
+    assert "Featured and remix credits are inferred from song titles" in selected
     assert "Short" in discoveries("custom", "2024-01-01", "2024-01-01")
     assert "Earlier" not in discoveries("year", year=2024)
     all_time = discoveries("all")
@@ -84,3 +84,93 @@ def test_discoveries_use_complete_history_before_selecting_period(history_dir):
         "custom", "2025-01-01", "2025-01-02"
     )
     assert "Choose a valid date range" in discoveries("custom")
+
+
+def test_discoveries_disclose_exclusions_and_heuristic_credits(history_dir):
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[0]
+
+    def record(timestamp, artist, duration=60000, song="Song"):
+        return {
+            **template,
+            "ts": timestamp,
+            "ms_played": duration,
+            "master_metadata_album_artist_name": artist,
+            "master_metadata_track_name": song,
+        }
+
+    path.write_text(
+        json.dumps(
+            [
+                record("2022-01-01T12:00:00Z", "Unknown Earlier", None),
+                record("2022-01-02T12:00:00Z", "Overlong Earlier", 3600001),
+                record("2024-01-03T12:00:00Z", "Unknown Earlier"),
+                record("2024-01-04T12:00:00Z", "Overlong Earlier"),
+                record(
+                    "2024-01-05T12:00:00Z", "Host", song="Duet (feat. North and South)"
+                ),
+                record(
+                    "2024-01-06T12:00:00Z", "Host", song="Dance - Missing Mixer Remix"
+                ),
+                record(
+                    "2024-01-07T12:00:00Z", "Host", song="Dance - Known Mixer Remix"
+                ),
+                record("2024-02-01T12:00:00Z", "Known Mixer"),
+            ]
+        ),
+        encoding="utf-8",
+    )
+    pipeline = RunPipeline(history_dir)
+    pipeline.run()
+    response = (
+        DashboardApp(pipeline.get_all_data())
+        .server.test_client()
+        .post(
+            "/_dash-update-component",
+            json={
+                "output": "artist-discoveries.children",
+                "outputs": {"id": "artist-discoveries", "property": "children"},
+                "inputs": [
+                    {"id": "genres-period", "property": "value", "value": "year"},
+                    {"id": "genres-year", "property": "value", "value": 2024},
+                    {"id": "genres-dates", "property": "start_date", "value": None},
+                    {"id": "genres-dates", "property": "end_date", "value": None},
+                ],
+                "state": [],
+                "changedPropIds": ["genres-year.value"],
+            },
+        )
+    )
+    assert response.status_code == 200
+    result = response.get_json()["response"]["artist-discoveries"]["children"]
+
+    def components(node):
+        if isinstance(node, dict):
+            yield node
+            for value in node.values():
+                yield from components(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from components(value)
+
+    rows = {
+        cells[1]["props"]["children"]: cells[2]["props"]["children"]
+        for component in components(result)
+        if component.get("type") == "Tr"
+        for cells in [component["props"]["children"]]
+        if isinstance(cells, list)
+        and len(cells) == 3
+        and all(cell.get("type") == "Td" for cell in cells)
+    }
+    assert rows["Unknown Earlier"] == "03 January 2024"
+    assert rows["Overlong Earlier"] == "04 January 2024"
+    assert rows["North"] == rows["South"] == "05 January 2024"
+    assert "North and South" not in rows
+    assert "Missing Mixer" not in rows
+    assert rows["Known Mixer"] == "07 January 2024"
+    text = json.dumps(result)
+    assert "unknown duration" in text and "overlong" in text
+    assert "may have appeared earlier" in text
+    assert "group names may be split" in text
+    assert "remix artists are only recognised" in text
+    assert "different names are not combined" not in text

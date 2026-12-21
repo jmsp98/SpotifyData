@@ -133,8 +133,14 @@ class ArtistsTab:
                         "Imported history may be incomplete, so earlier listening may be missing. "
                         "Includes short and zero-duration records, not just plays; records "
                         "with unknown duration, overlong records and undated records are excluded. "
-                        "Artists are matched by exact credited name, including extracted featured "
-                        "and remix credits; different names are not combined.",
+                        "An artist may have appeared earlier in an excluded record. "
+                        "The main name comes from the record's album-artist field. "
+                        "Featured and remix credits are inferred from song titles and can be "
+                        "missing or mistaken: featured group names may be split, and remix "
+                        "artists are only recognised when a main artist name from the imported "
+                        "history matches part of the remix description. Names that match exactly are grouped, "
+                        "which can combine different artists with the same name; different "
+                        "spellings can appear separately.",
                         style={"color": TEXT_SECONDARY},
                     ),
                     (
