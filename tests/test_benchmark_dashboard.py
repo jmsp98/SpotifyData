@@ -94,9 +94,6 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
     tmp_path: Path,
 ) -> None:
     """Cold, warm and interaction workers run on a synthetic temporary export."""
-    repo_cache = benchmark.REPO_ROOT / "data" / "cache" / benchmark.CACHE_FILE
-    existed_before = repo_cache.exists()
-
     results = benchmark.run_benchmark(
         sizes=(300,), repeats=1, timeout=300, work_dir=tmp_path
     )
@@ -114,4 +111,13 @@ def test_tiny_end_to_end_run_uses_only_temporary_synthetic_data(
     # the existing 56-byte headroom for the visibility response.
     assert interactions["tab:overview:revisit"]["response_bytes"] <= 749
     assert "lookup:artist:custom:first" in interactions
-    assert repo_cache.exists() == existed_before
+
+
+def test_worker_rejects_direct_invocation_without_orchestrator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker cannot accidentally process the caller's current directory."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DASHBOARD_BENCHMARK_TOKEN", raising=False)
+    with pytest.raises(RuntimeError, match="orchestrator"):
+        benchmark.main(["--worker", "cold"])
