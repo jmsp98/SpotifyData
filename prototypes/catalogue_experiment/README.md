@@ -20,7 +20,8 @@ validates every generated record and the gzip trailer, then retains:
 | `song` | Exact generated artist/track target pairs | Narrower storage; new targets require a rescan. |
 | `artist` | Every generated release for target artist IDs | Broader evidence and storage; new artists require a rescan. |
 | `full` | All generated releases | Broadest synthetic scope; potentially largest retained database. |
-| Streaming extraction only | Not implemented | Avoids a reusable index but repeated queries require rescanning. |
+| Streaming extraction only | Ephemeral synthetic counts in `alternatives.py` | No reusable index; repeated queries rescan. |
+| Hybrid | Fixed initial artist subset plus streaming on an exact lookup miss | Indexed hits are fast-path candidates; misses require a complete rescan. |
 
 The target count selects the first generated keys, not a real history. The data
 repeats every 100 tracks and 20 artists, so it is not representative and does not
@@ -112,6 +113,33 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_catalogue
 See [the synthetic comparison](../../docs/catalogue-synthetic-feasibility-56.md)
 for the subsequent focused tests and bounded benchmark. It is not representative
 evidence for a real dump.
+
+`alternatives.py` adds a separate synthetic-only comparison without changing the
+original benchmark or its recorded observations. It uses the same fixed source,
+resource checks and artist-index build. It regenerates the source even for every
+streaming lookup; real streaming against an already downloaded source would not
+incur that generation cost. The hybrid keeps five initial target artists, IDs 0-4,
+on both initial build and source refresh and never expands that index; the ten
+refresh targets apply only to the streaming batch. New targets are answered by
+index hits or fallback scans. An index miss triggers a scan even for a missing
+track of an indexed artist.
+It returns counts rather than candidate records and does not cache fallback
+results. It is not a classification or recall benchmark.
+
+The alternative harness starts a fresh process for each strategy with a 180-second
+worker timeout, in addition to the sampled per-operation limits above. A timeout
+or crash can leave its exclusively created temporary directory behind for manual
+inspection; it does not delete prior artefacts. Checks are not hard limits and a
+timeout is not a power-failure or resource-isolation guarantee. Its elapsed times
+include source generation, compression and validation. Run the alternatives and
+the original benchmark separately using the commands in the feasibility document;
+do not combine observations from different runs as if they were controlled trials.
+The monitoring wrapper walks the sandbox with `os.walk` a second time at every
+limit check, in addition to phase-hook walks, adding overhead to timed operations.
+Pooled lookup mean and nearest-rank p95 mix six different keys, three samples each,
+including hybrid index hits and scan misses; inspect per-key timing and scan counts.
+Discard the coordinator's earlier `alternatives.py` output: it predates the revised
+source and must not be reused for this version.
 
 The existing research identifies non-comparable partial dump windows, not a
 full-dump measurement. The next decision requires representative, predeclared
