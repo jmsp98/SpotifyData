@@ -218,7 +218,29 @@ class ArtistsTab:
                     song_name = f"{song_name} — {main_art}"
             yr_val = best_year.get(name)
             yr_str = str(int(yr_val)) if yr_val is not None else "—"
-            rows.append([str(rank), name, plays, hours, song_name, yr_str])
+            valid = isinstance(name, str) and bool(name.strip())
+            button = html.Button(
+                name,
+                id={
+                    "type": "ranking-lookup",
+                    "kind": "artist",
+                    "artist": str(name),
+                    "track": "",
+                },
+                n_clicks=0,
+                type="button",
+                disabled=not valid,
+                className="ranking-lookup-button",
+                title="Open in Lookup" if valid else "Artist profile unavailable",
+                **{
+                    "aria-label": (
+                        f"View {name} in Lookup"
+                        if valid
+                        else f"Lookup unavailable for {name}"
+                    )
+                },
+            )
+            rows.append([str(rank), button, plays, hours, song_name, yr_str])
 
         return create_ranked_table(
             headers=[

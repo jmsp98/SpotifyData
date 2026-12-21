@@ -14,7 +14,7 @@ from typing import Optional
 
 import dash
 import dash_bootstrap_components as dbc
-from dash import html, dcc, Input, Output, State
+from dash import ALL, html, dcc, Input, Output, State
 from flask import abort, request
 
 from src.dashboard.theme import (
@@ -534,6 +534,7 @@ class DashboardApp:
         self._register_tab_visibility()
         self._register_lazy_rendering()
         self._register_rediscover_navigation()
+        self._register_ranking_navigation()
         self._register_artwork()
 
         # Let each tab register its own callbacks (e.g. Your Music in Full year picker,
@@ -790,6 +791,53 @@ class DashboardApp:
             if "lookup" not in rendered:
                 rendered.append("lookup")
             return "lookup", self._tabs["lookup"].get_layout(option), rendered, "all"
+
+    def _register_ranking_navigation(self) -> None:
+        """Open a ranked identity in Lookup without changing the shared period."""
+        pattern = {"type": "ranking-lookup", "kind": ALL, "artist": ALL, "track": ALL}
+
+        @self._app.callback(
+            Output("active-tab", "data", allow_duplicate=True),
+            Output("tab-panel-lookup", "children", allow_duplicate=True),
+            Output("rendered-tabs", "data", allow_duplicate=True),
+            Input(pattern, "n_clicks"),
+            State(pattern, "id"),
+            State("rendered-tabs", "data"),
+            State("genres-period", "value"),
+            State("genres-year", "value"),
+            State("genres-dates", "start_date"),
+            State("genres-dates", "end_date"),
+            prevent_initial_call=True,
+        )
+        def open_ranked_profile(clicks, ids, rendered, period, year, start, end):
+            identity = dash.ctx.triggered_id
+            if not isinstance(identity, dict) or not any(
+                item == identity and count
+                for item, count in zip(ids or [], clicks or [])
+            ):
+                raise dash.exceptions.PreventUpdate
+            kind = identity.get("kind")
+            lookup = self._tabs["lookup"]
+            option = lookup.period_option(
+                kind,
+                identity.get("artist"),
+                identity.get("track"),
+                period,
+                year,
+                start,
+                end,
+            )
+            if option is None:
+                raise dash.exceptions.PreventUpdate
+            rendered = list(rendered or [])
+            if "lookup" not in rendered:
+                rendered.append("lookup")
+            layout = (
+                lookup.get_layout(option)
+                if kind == "song"
+                else lookup.get_layout(artist=option)
+            )
+            return "lookup", layout, rendered
 
     # ── Landing page ───────────────────────────────────────────────────────
 

@@ -41,6 +41,83 @@ def ranking_history(monkeypatch):
     monkeypatch.setattr(RunPipeline, "run", run_with_rankings)
 
 
+@pytest.fixture
+def duplicate_ranking_history(monkeypatch):
+    """Add identical song titles by different artists to the recent period."""
+    from src.pipeline.runner import RunPipeline
+
+    run = RunPipeline.run
+
+    def run_with_duplicates(pipeline):
+        path = pipeline._data_dir / "Streaming_History_Audio_a.json"
+        records = json.loads(path.read_text(encoding="utf-8"))
+        template = records[0]
+        records.extend(
+            {
+                **template,
+                "ts": "2024-07-01T10:00:00+00:00",
+                "master_metadata_track_name": "Shared title",
+                "master_metadata_album_artist_name": artist,
+            }
+            for artist in ("Artist One", "Artist Two")
+        )
+        path.write_text(json.dumps(records), encoding="utf-8")
+        return run(pipeline)
+
+    monkeypatch.setattr(RunPipeline, "run", run_with_duplicates)
+
+
+@pytest.mark.usefixtures("duplicate_ranking_history")
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_rankings_open_exact_profiles_and_return(page) -> None:
+    from playwright.sync_api import expect
+
+    navigation = page.get_by_role("navigation", name="Main navigation")
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    navigation.get_by_role("button", name="Songs", exact=True).click()
+    page.locator("#genres-period").click()
+    page.get_by_text("Year", exact=True).click()
+    songs = page.locator("#songs-results")
+    expect(songs).to_contain_text("Top 10 Songs in Selected Period")
+    button = songs.get_by_role(
+        "button", name="View Shared title by Artist Two in Lookup"
+    )
+    expect(button).to_be_visible()
+    button.focus()
+    page.keyboard.press("Enter")
+    profile = page.locator("#lookup-content")
+    expect(profile.get_by_role("heading", name="Shared title")).to_be_visible()
+    expect(profile).to_contain_text("Artist Two")
+    page.locator("#lookup-compare").click()
+    page.get_by_text("Shared title - Artist One", exact=True).click()
+    expect(page.locator("#lookup-compare")).to_contain_text("Artist One")
+    expect(profile.get_by_role("heading", name="Shared title")).to_be_visible()
+    expect(page.locator("#genres-period")).to_contain_text("Year")
+    expect(page.locator("#genres-year")).to_contain_text("2024")
+    navigation.get_by_role("button", name="Songs", exact=True).click()
+    expect(songs).to_contain_text("Top 10 Songs in Selected Period")
+    button.click()
+    expect(profile).to_contain_text("Artist Two")
+    navigation.get_by_role("button", name="Songs", exact=True).click()
+    navigation.get_by_role("button", name="Artists", exact=True).click()
+    artist_button = page.locator("#artists-results").get_by_role(
+        "button", name="View Artist One in Lookup"
+    )
+    artist_button.click()
+    expect(profile.get_by_role("heading", name="Artist One")).to_be_visible()
+    expect(page.locator("#genres-period")).to_contain_text("Year")
+    navigation.get_by_role("button", name="Artists", exact=True).click()
+    expect(page.locator("#artists-results")).to_contain_text(
+        "Top 10 Artists in Selected Period"
+    )
+
+
 @pytest.mark.parametrize(
     "page",
     [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
