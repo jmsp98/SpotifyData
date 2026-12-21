@@ -220,7 +220,7 @@ def test_handoff_never_displays_all_time_rankings_for_year(page, change_during_h
             new MutationObserver(capture).observe(document.body, {
                 subtree: true, childList: true, attributes: true, characterData: true
             });
-        }"""
+        }""",
     )
     changed = []
     if change_during_handoff:
@@ -366,7 +366,7 @@ def test_delayed_album_response_does_not_replace_new_period(page, delayed_output
         """() => {
             window.dash_clientside.set_props('genres-dates', {start_date: '2024-12-31', end_date: '2024-01-01'});
             window.dash_clientside.set_props('genres-period', {value: 'custom'});
-        }"""
+        }""",
     )
     expect(page.locator("#albums-results")).to_contain_text("Choose a valid date range")
     expect(page.locator("#album-profile")).to_contain_text("Choose a valid date range")
