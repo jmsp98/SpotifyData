@@ -94,7 +94,9 @@ def test_album_search_ranking_and_period(page):
     expect(ranking).to_contain_text("All-Time Top 10 Albums")
     search = page.locator("#album-search")
     search.click()
-    page.get_by_placeholder("Search", exact=True).fill("Tiny Album")
+    page.get_by_role("searchbox", name="Search observed albums", exact=True).fill(
+        "Tiny Album"
+    )
     page.get_by_text("Tiny Album - Artist Two", exact=True).click()
     expect(profile).to_contain_text("0 plays")
     expect(profile).to_contain_text("12 seconds")
@@ -131,17 +133,102 @@ def test_search_has_accessible_name_and_keyboard_filtering(page):
         page.keyboard.press("Tab")
     expect(search).to_be_focused()
     page.keyboard.press("Enter")
-    field = page.get_by_placeholder("Search", exact=True)
+    field = page.get_by_role("searchbox", name="Search observed albums", exact=True)
     expect(field).to_be_visible()
     expect(field).to_be_focused()
     page.keyboard.type("Tiny Album")
     expect(page.get_by_role("option", name="Tiny Album - Artist Two")).to_be_visible()
     expect(page.get_by_role("option")).to_have_count(1)
-    page.get_by_role("option", name="Tiny Album - Artist Two").click()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
     expect(page.locator("#album-profile-heading")).to_have_text(
         "Tiny Album - Artist Two"
     )
     expect(search).to_be_visible()
+
+
+@pytest.mark.usefixtures("album_history")
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_stale_album_payloads_do_not_replace_current_results(page):
+    from playwright.sync_api import expect
+
+    payloads = {}
+
+    def capture_payload(response):
+        request = response.request
+        if request.method != "POST" or response.status != 200:
+            return
+        body = request.post_data_json or {}
+        output = body.get("output")
+        if output in ("albums-results-data.data", "album-profile-data.data"):
+            payloads[output] = response.json()["response"][output.split(".")[0]]["data"]
+
+    page.on("response", capture_payload)
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    nav = page.get_by_role("navigation", name="Main navigation")
+    nav.get_by_role("button", name="Songs", exact=True).click()
+    page.locator("#genres-period").click()
+    page.get_by_text("Year", exact=True).click()
+    expect(page.locator("#genres-year")).to_contain_text("2024")
+    page.evaluate(
+        """() => {
+        window.albumSnapshots = [];
+        const capture = () => {
+            const panel = document.querySelector('#tab-panel-albums');
+            if (panel && getComputedStyle(panel).display !== 'none')
+                window.albumSnapshots.push({rankings: document.querySelector('#albums-results')?.innerText || '', profile: document.querySelector('#album-profile')?.innerText || ''});
+        };
+        new MutationObserver(capture).observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true});
+        window.dash_clientside.set_props('album-profile-handoff', {data: {albumName: 'Shared Album', artistName: 'Artist Two', event: 'race'}});
+    }"""
+    )
+    expect(page.locator("#album-profile")).to_contain_text("5 plays")
+    expect(page.locator("#albums-results")).to_contain_text(
+        "Top 10 Albums in Selected Period"
+    )
+    snapshots = page.evaluate("window.albumSnapshots")
+    assert snapshots
+    assert not any("All-Time Top 10 Albums" in item["rankings"] for item in snapshots)
+    assert set(payloads) == {"albums-results-data.data", "album-profile-data.data"}
+    for output, current in payloads.items():
+        for index in [0, 1, 4] if output.startswith("albums-") else [0, 1, 2, 5]:
+            old = {
+                **current,
+                "selection": list(current["selection"]),
+                "children": "STALE PAYLOAD",
+            }
+            old["selection"][index] = "old-value"
+            page.evaluate(
+                """async ({id, data}) => {
+                window.dash_clientside.set_props(id, {data});
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            }""",
+                {"id": output.split(".")[0], "data": old},
+            )
+            expect(page.locator("#albums-results")).to_contain_text(
+                "Top 10 Albums in Selected Period"
+            )
+            expect(page.locator("#album-profile")).to_contain_text("5 plays")
+            assert "STALE PAYLOAD" not in page.locator("#tab-panel-albums").inner_text()
+    snapshots = page.evaluate("window.albumSnapshots")
+    assert not any(
+        "STALE PAYLOAD" in item["rankings"] or "STALE PAYLOAD" in item["profile"]
+        for item in snapshots
+    )
+    page.evaluate(
+        """() => {
+        window.dash_clientside.set_props('genres-dates', {start_date: '2024-12-31', end_date: '2024-01-01'});
+        window.dash_clientside.set_props('genres-period', {value: 'custom'});
+    }"""
+    )
+    expect(page.locator("#albums-results")).to_contain_text("Choose a valid date range")
+    expect(page.locator("#album-profile")).to_contain_text("Choose a valid date range")
 
 
 @pytest.mark.usefixtures("album_history")

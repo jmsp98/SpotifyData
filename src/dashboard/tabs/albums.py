@@ -102,6 +102,7 @@ class AlbumsTab:
                         key=lambda option: option["label"].casefold(),
                     ),
                     placeholder="Search by album or artist...",
+                    labels={"search": "Search observed albums"},
                     searchable=True,
                     value=option["value"] if option else None,
                     style={"backgroundColor": CARD_BG},
@@ -110,8 +111,11 @@ class AlbumsTab:
                 dcc.Store(id="album-profile-focus-complete"),
                 dcc.Store(id="album-search-label-ready"),
                 html.Div(id="album-profile-context", role="status"),
-                html.Div(id="album-profile"),
-                html.Div(self._build_results(), id="albums-results"),
+                dcc.Store(id="albums-render-request", data=uuid4().hex),
+                dcc.Store(id="album-profile-data"),
+                html.Div("Loading album profile...", id="album-profile"),
+                dcc.Store(id="albums-results-data"),
+                html.Div("Loading album rankings...", id="albums-results"),
             ]
         )
 
@@ -262,39 +266,74 @@ class AlbumsTab:
         )
 
         @app.callback(
-            Output("album-profile", "children"),
+            Output("album-profile-data", "data"),
             Input("album-search", "value"),
             Input("genres-period", "value"),
             Input("genres-year", "value"),
             Input("genres-dates", "start_date"),
             Input("genres-dates", "end_date"),
+            Input("albums-render-request", "data"),
         )
-        def update_profile(value, period, year, start_date, end_date):
+        def update_profile(value, period, year, start_date, end_date, request):
             if not isinstance(value, str) or value not in self._album_options:
-                return html.P("Select an observed album to view its profile.")
-            try:
-                selector = self._period_provider or (
-                    lambda p, **kw: select_period(self._data, p, **kw)
-                )
-                data = selector(
-                    period, year=year, start_date=start_date, end_date=end_date
-                )
-            except ValueError:
-                return html.P("Choose a valid date range.")
-            except KeyError:
-                return html.P("Dates are unavailable for this listening history.")
-            return render_album_profile(data, value)
+                result = html.P("Select an observed album to view its profile.")
+            else:
+                try:
+                    selector = self._period_provider or (
+                        lambda p, **kw: select_period(self._data, p, **kw)
+                    )
+                    data = selector(
+                        period, year=year, start_date=start_date, end_date=end_date
+                    )
+                except ValueError:
+                    result = html.P("Choose a valid date range.")
+                except KeyError:
+                    result = html.P("Dates are unavailable for this listening history.")
+                else:
+                    result = render_album_profile(data, value)
+            return {
+                "selection": [value, period, year, start_date, end_date, request],
+                "children": result,
+            }
 
-        @app.callback(
-            Output("albums-results", "children"),
+        app.clientside_callback(
+            """
+            function(result, value, period, year, start, end, request) {
+                const current = [value, period, year, start, end, request];
+                if (!result || JSON.stringify(result.selection) !== JSON.stringify(current)) {
+                    const triggered = window.dash_clientside.callback_context.triggered || [];
+                    if (result && triggered.length && triggered.every(item => item.prop_id === 'album-profile-data.data'))
+                        return window.dash_clientside.no_update;
+                    return 'Loading album profile...';
+                }
+                return result.children;
+            }
+            """,
+            Output("album-profile", "children"),
+            Input("album-profile-data", "data"),
+            Input("album-search", "value"),
             Input("genres-period", "value"),
             Input("genres-year", "value"),
             Input("genres-dates", "start_date"),
             Input("genres-dates", "end_date"),
+            Input("albums-render-request", "data"),
+        )
+
+        @app.callback(
+            Output("albums-results-data", "data"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
+            Input("albums-render-request", "data"),
         )
         def update_albums(
-            period: str, year: int | None, start_date: str | None, end_date: str | None
-        ) -> list | html.Div:
+            period: str,
+            year: int | None,
+            start_date: str | None,
+            end_date: str | None,
+            request: str,
+        ) -> dict:
             try:
                 if self._period_provider is None:
                     data = select_period(
@@ -309,16 +348,43 @@ class AlbumsTab:
                         period, year=year, start_date=start_date, end_date=end_date
                     )
             except ValueError:
-                return html.Div(
+                result = html.Div(
                     "Choose a valid date range.", style={"color": TEXT_SECONDARY}
                 )
             except KeyError:
-                return html.Div(
+                result = html.Div(
                     "Dates are unavailable for this listening history.",
                     style={"color": TEXT_SECONDARY},
                 )
-            tab = self if period == "all" else AlbumsTab(data)
-            return tab._build_results(period)
+            else:
+                tab = self if period == "all" else AlbumsTab(data)
+                result = tab._build_results(period)
+            return {
+                "selection": [period, year, start_date, end_date, request],
+                "children": result,
+            }
+
+        app.clientside_callback(
+            """
+            function(result, period, year, start, end, request) {
+                const current = [period, year, start, end, request];
+                if (!result || JSON.stringify(result.selection) !== JSON.stringify(current)) {
+                    const triggered = window.dash_clientside.callback_context.triggered || [];
+                    if (result && triggered.length && triggered.every(item => item.prop_id === 'albums-results-data.data'))
+                        return window.dash_clientside.no_update;
+                    return 'Loading album rankings...';
+                }
+                return result.children;
+            }
+            """,
+            Output("albums-results", "children"),
+            Input("albums-results-data", "data"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
+            Input("albums-render-request", "data"),
+        )
 
         @app.callback(
             Output({"type": "albums-year-panel", "index": ALL}, "style"),

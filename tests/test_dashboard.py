@@ -57,7 +57,7 @@ def test_songs_layout_displays_rankings_and_year_controls(pipeline_data: dict) -
 
 def test_album_layout_explains_when_no_albums_qualify(pipeline_data: dict) -> None:
     """Albums with fewer than five distinct tracks show the empty state."""
-    layout = AlbumsTab(pipeline_data).get_layout()
+    layout = html.Div(AlbumsTab(pipeline_data)._build_results())
     assert "No album data available." in [
         c.children
         for c in _components(layout)
@@ -84,7 +84,7 @@ def test_album_layout_shows_qualifying_albums_by_artist(history_dir: Path) -> No
     history_file.write_text(json.dumps(records), encoding="utf-8")
     pipeline = RunPipeline()
     pipeline.run()
-    layout = AlbumsTab(pipeline.get_all_data()).get_layout()
+    layout = html.Div(AlbumsTab(pipeline.get_all_data())._build_results())
     rows = [
         [
             (
@@ -168,7 +168,8 @@ def test_year_controls_preserve_layout_and_exclusive_selection(
     same_title_data: dict, name: str, tab_class: type
 ) -> None:
     """Year buttons keep their layout and clicking again does not close a panel."""
-    layout = tab_class(same_title_data).get_layout()
+    tab = tab_class(same_title_data)
+    layout = html.Div(tab._build_results()) if name == "albums" else tab.get_layout()
     components = _components(layout)
     container = next(
         c for c in components if getattr(c, "id", None) == f"{name}-year-container"

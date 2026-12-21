@@ -22,8 +22,8 @@ def profile(app, album, artist, period="all", year=None, start=None, end=None):
     response = app.server.test_client().post(
         "/_dash-update-component",
         json={
-            "output": "album-profile.children",
-            "outputs": {"id": "album-profile", "property": "children"},
+            "output": "album-profile-data.data",
+            "outputs": {"id": "album-profile-data", "property": "data"},
             "inputs": [
                 {
                     "id": "album-search",
@@ -34,13 +34,23 @@ def profile(app, album, artist, period="all", year=None, start=None, end=None):
                 {"id": "genres-year", "property": "value", "value": year},
                 {"id": "genres-dates", "property": "start_date", "value": start},
                 {"id": "genres-dates", "property": "end_date", "value": end},
+                {"id": "albums-render-request", "property": "data", "value": "test"},
             ],
             "state": [],
             "changedPropIds": ["album-search.value"],
         },
     )
     assert response.status_code == 200
-    return json.dumps(response.get_json()["response"]["album-profile"]["children"])
+    payload = response.get_json()["response"]["album-profile-data"]["data"]
+    assert payload["selection"] == [
+        json.dumps([album, artist]),
+        period,
+        year,
+        start,
+        end,
+        "test",
+    ]
+    return json.dumps(payload["children"])
 
 
 def test_same_title_exact_artist_and_utc_period(app):
