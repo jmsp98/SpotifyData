@@ -99,19 +99,33 @@ def test_concentration_includes_ties_at_tenth_but_not_lower_counts(history_dir):
     path = history_dir / "Streaming_History_Audio_2024.json"
     template = json.loads(path.read_text(encoding="utf-8"))[1]
     records = [
-        {**template, "spotify_track_uri": f"song-{number}"}
+        {
+            **template,
+            "ts": "2024-06-01T12:00:00Z",
+            "spotify_track_uri": f"song-{number}",
+        }
         for number in range(11)
         for _ in range(2)
-    ] + [{**template, "spotify_track_uri": "less-played"}]
+    ] + [
+        {
+            **template,
+            "ts": f"{year}-06-01T12:00:00Z",
+            "spotify_track_uri": "less-played",
+        }
+        for year in (2024, 2023, 2023, 2023)
+    ]
     path.write_text(json.dumps(records), encoding="utf-8")
     pipeline = RunPipeline(history_dir)
     pipeline.run()
-    selected = request_songs(
-        DashboardApp(pipeline.get_all_data()).server.test_client(), "all"
-    )
+    client = DashboardApp(pipeline.get_all_data()).server.test_client()
+    selected = request_songs(client, "year", 2024)
     assert "11 of 12 songs were played at least twice (91.7%)" in selected
     assert "22 of 23 identified qualifying plays (95.7%)" in selected
     assert "11 songs including ties" in selected
+    all_history = request_songs(client, "all")
+    assert "12 of 12 songs were played at least twice (100.0%)" in all_history
+    assert "26 of 26 identified qualifying plays (100.0%)" in all_history
+    assert "12 songs including ties" in all_history
 
 
 def test_tied_artists_do_not_duplicate_or_split_song_id_measures(history_dir):
