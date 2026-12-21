@@ -69,6 +69,23 @@ def test_overview_selection_and_details_follow_utc_dates(pipeline_data):
     assert "Last 12 Months" in all_time
 
 
+def test_clock_copy_explains_incompatible_methods(pipeline_data):
+    client = DashboardApp(pipeline_data).server.test_client()
+    all_time = _request(client, "overview-content", _selection("all"))
+    assert "allocates listening across UTC hours" in all_time
+    assert "averages the monthly recorded-day averages" in all_time
+    assert "groups whole records by UTC end hour" in all_time
+    assert "divides by 365 days" in all_time
+    assert "not directly comparable" in all_time
+    assert "includes skips" in all_time
+    assert "wrong hour" not in all_time
+
+    selected = _request(client, "overview-content", _selection("year", year=2024))
+    assert "Selected-period clock comparison unavailable" in selected
+    assert "consistent calculation is pending" in selected
+    assert "wrong hour" not in selected
+
+
 def test_overview_invalid_and_empty_ranges_do_not_show_all_time(pipeline_data):
     client = DashboardApp(pipeline_data).server.test_client()
     invalid = _request(client, "overview-content", _selection("custom"))

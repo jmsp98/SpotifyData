@@ -11,10 +11,10 @@ the affected cases with synthetic regression tests before changing them.
   Overview all-time baseline uses corrected monthly UTC hourly averages, but its
   recent comparison groups durations by UTC end hour. Your Music in Full also
   groups durations by UTC end hour. Their existing averaging conventions differ;
-  the selected-period Overview clock remains unavailable. UI explanatory text
-  has not yet been updated and describes the former hourly pipeline. Correcting
-  these views and agreeing their display timezone and denominators are follow-up
-  work; see `docs/hourly-calculation.md`.
+  the selected-period Overview clock remains unavailable. Overview discloses
+  that its two clocks are not directly comparable. Correcting these views and
+  agreeing their display timezone and denominators are follow-up work; see
+  `docs/hourly-calculation.md`.
 - **Confirmed: song detail selection conflates names.** Overview and yearly
   song detail controls use the song title without the artist, so same-title
   songs can be combined. Album detail controls use both album and artist.
