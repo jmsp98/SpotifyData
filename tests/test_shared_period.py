@@ -550,6 +550,8 @@ def test_shared_selector_is_persistent_and_scope_is_explicit(pipeline_data):
         ("lookup", "Lookup"),
         ("sessions", "Sessions"),
         ("platform", "Platform and shuffle"),
+        ("library", "Library"),
+        ("skips", "Skips"),
     ],
 )
 def test_shared_heading_identifies_active_tab(pipeline_data, tab, title):
@@ -579,6 +581,8 @@ def test_shared_heading_identifies_active_tab(pipeline_data, tab, title):
         ("lookup", "block"),
         ("sessions", "block"),
         ("platform", "block"),
+        ("library", "block"),
+        ("skips", "block"),
         ("music_in_full", "none"),
         ("rediscover", "none"),
         ("returns", "none"),
