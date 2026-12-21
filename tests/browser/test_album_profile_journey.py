@@ -108,6 +108,43 @@ def test_album_search_ranking_and_period(page):
 
 
 @pytest.mark.usefixtures("album_history")
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_search_has_accessible_name_and_keyboard_filtering(page):
+    from playwright.sync_api import expect
+
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "button", name="Albums", exact=True
+    ).click()
+    search = page.get_by_role("button", name="Search observed albums", exact=False)
+    expect(search).to_be_visible(timeout=5000)
+    page.get_by_role("button", name="Optional artist artwork").focus()
+    for _ in range(20):
+        if search.evaluate("node => node === document.activeElement"):
+            break
+        page.keyboard.press("Tab")
+    expect(search).to_be_focused()
+    page.keyboard.press("Enter")
+    field = page.get_by_placeholder("Search", exact=True)
+    expect(field).to_be_visible()
+    expect(field).to_be_focused()
+    page.keyboard.type("Tiny Album")
+    expect(page.get_by_role("option", name="Tiny Album - Artist Two")).to_be_visible()
+    expect(page.get_by_role("option")).to_have_count(1)
+    page.get_by_role("option", name="Tiny Album - Artist Two").click()
+    expect(page.locator("#album-profile-heading")).to_have_text(
+        "Tiny Album - Artist Two"
+    )
+    expect(search).to_be_visible()
+
+
+@pytest.mark.usefixtures("album_history")
 @pytest.mark.parametrize("page", [{"width": 1440, "height": 900}], indirect=True)
 def test_year_ranking_explains_shared_period_scope(page):
     from playwright.sync_api import expect
@@ -167,6 +204,9 @@ def test_cross_tab_handoff_preserves_identity_period_and_focus(page):
     heading = page.locator("#album-profile-heading")
     expect(heading).to_have_text("Shared Album - Artist Two")
     expect(heading).to_be_focused()
+    expect(
+        page.get_by_role("button", name="Search observed albums", exact=False)
+    ).to_be_visible()
     expect(page.locator("#album-profile")).to_contain_text("5 plays")
     expect(page.locator("#album-profile")).not_to_contain_text("Artist One track")
     expect(page.locator("#genres-period")).to_contain_text("Year")
