@@ -661,7 +661,11 @@ class DashboardApp:
             except ValueError:
                 return style, "true", [disclosure, "Choose a valid year or date range."]
             start_bound, end_bound = bounds
-            names = rank_top_artists(selected, n=10)["artistName"].tolist()
+            names = (
+                rank_top_artists(selected, n=10)["artistName"].tolist()
+                if not selected.empty
+                else []
+            )
             return (
                 style,
                 "true",
@@ -670,10 +674,15 @@ class DashboardApp:
                     html.P(
                         f"UTC record-end dates: {start_bound.date().isoformat()} to "
                         f"{end_bound.date().isoformat()} (inclusive). "
-                        "Top artists by plays, including credited artists."
+                        "Up to 10 top artists by plays, including credited artists. "
+                        "Ties are ordered by artist name (case-sensitive); "
+                        "artists tied at the cutoff may be omitted."
                     ),
                     (
-                        html.Ol([html.Li(name) for name in names])
+                        html.Ol(
+                            [html.Li(name) for name in names],
+                            style={"overflowWrap": "anywhere"},
+                        )
                         if names
                         else html.P("No qualifying artist plays in this period.")
                     ),

@@ -115,28 +115,43 @@ def test_preview_rejects_invalid_or_unsupported_periods_and_clears(pipeline_data
     client = DashboardApp(
         pipeline_data, artwork_service=ForbiddenArtworkService(False)
     ).server.test_client()
-    assert "valid" in json.dumps(_content(_preview(client, year=None)))
-    assert "valid" in json.dumps(
+    assert (
+        _content(_preview(client, year=None))[1] == "Choose a valid year or date range."
+    )
+    assert (
         _content(
             _preview(client, period="custom", start="2024-02-02", end="2024-02-01")
-        )
+        )[1]
+        == "Choose a valid year or date range."
     )
-    assert "Choose a year" in json.dumps(_content(_preview(client, period="all")))
-    assert "Choose a year" in json.dumps(_content(_preview(client, period="rolling")))
-    assert "No qualifying" in json.dumps(_content(_preview(client, year=2022)))
+    assert (
+        _content(_preview(client, period="custom", start=None, end=None))[1]
+        == "Choose a valid year or date range."
+    )
+    for period in ("all", "rolling"):
+        assert (
+            _content(_preview(client, period=period))[1]
+            == "Choose a year or custom dates to preview artists."
+        )
+    assert (
+        _content(_preview(client, year=2022))[2]["props"]["children"]
+        == "No qualifying artist plays in this period."
+    )
     assert _content(_preview(client, clicks=0)) is None
     assert _content(_preview(client, clicks=2)) is None
     assert _content(_preview(client, active="artists")) is None
 
 
-def test_preview_caps_ranking_and_preserves_exact_names(pipeline_data):
+def test_preview_caps_ranking_and_preserves_exact_names(
+    pipeline_data, network_attempts
+):
     data = dict(pipeline_data)
-    names = [f"Artist {i:02}" for i in range(12)]
+    names = [f"Artist {i:02}" for i in range(11)] + ["artist 00"]
     original = pipeline_data["expanded_valid_plays"].iloc[[0]]
     data["expanded_valid_plays"] = pd.concat(
         [
             original.assign(artistName=name, timestamp="2024-01-01T00:00:00", year=2024)
-            for name in names
+            for name in reversed(names)
         ],
         ignore_index=True,
     )
@@ -144,8 +159,40 @@ def test_preview_caps_ranking_and_preserves_exact_names(pipeline_data):
         data, artwork_service=ForbiddenArtworkService(True)
     ).server.test_client()
     result = _content(_preview(client, year=2024))
+    assert "Up to 10" in result[1]["props"]["children"]
+    assert (
+        "Ties are ordered by artist name (case-sensitive)"
+        in result[1]["props"]["children"]
+    )
+    assert "artists tied at the cutoff may be omitted" in result[1]["props"]["children"]
+    assert result[2]["props"]["style"]["overflowWrap"] == "anywhere"
     items = result[2]["props"]["children"]
     assert [item["props"]["children"] for item in items] == names[:10]
+    assert network_attempts == []
+
+
+@pytest.mark.parametrize("schema", ["no_columns", "object_columns", "pipeline_columns"])
+def test_preview_handles_empty_datasets(pipeline_data, schema, network_attempts):
+    data = dict(pipeline_data)
+    service = ForbiddenArtworkService(False)
+    client = DashboardApp(data, artwork_service=service).server.test_client()
+    if schema == "no_columns":
+        data["expanded_valid_plays"] = pd.DataFrame()
+    elif schema == "object_columns":
+        data["expanded_valid_plays"] = pd.DataFrame(
+            columns=["timestamp", "artistName", "msPlayed", "year"]
+        )
+    else:
+        data["expanded_valid_plays"] = pipeline_data["expanded_valid_plays"].iloc[:0]
+    assert (
+        _content(_preview(client))[2]["props"]["children"]
+        == "No qualifying artist plays in this period."
+    )
+    assert (
+        _content(_preview(client, year=None))[1] == "Choose a valid year or date range."
+    )
+    assert object.__getattribute__(service, "_accesses") == []
+    assert network_attempts == []
 
 
 def test_toggle_accessibility_and_tab_switching(pipeline_data, network_attempts):

@@ -26,6 +26,13 @@ def preview_history_and_service(monkeypatch):
         for record in records:
             if record["ts"].startswith("2024"):
                 record["master_metadata_album_artist_name"] = "Synthetic Recent Artist"
+        long_name_record = dict(
+            next(record for record in records if record["ts"].startswith("2024-07-01"))
+        )
+        long_name_record["master_metadata_album_artist_name"] = (
+            "Synthetic" + "LongName" * 40
+        )
+        records.append(long_name_record)
         path.write_text(json.dumps(records), encoding="utf-8")
         return run(pipeline)
 
@@ -90,6 +97,8 @@ def test_period_preview_toggle_and_selection(
     page.get_by_text("Year", exact=True).click()
     expect(preview).to_contain_text("2024-01-01 to 2024-12-31")
     expect(preview).to_contain_text("Synthetic Recent Artist")
+    expect(preview).to_contain_text("Up to 10 top artists")
+    expect(preview).to_contain_text("artists tied at the cutoff may be omitted")
     page.locator("#genres-year").click()
     page.get_by_text("2020", exact=True).click()
     expect(preview).to_contain_text("2020-01-01 to 2020-12-31")
@@ -104,6 +113,24 @@ def test_period_preview_toggle_and_selection(
     )
     expect(preview).to_contain_text("2024-07-01 to 2024-07-01")
     expect(preview).to_contain_text("Synthetic Recent Artist")
+    long_name = preview.get_by_text("Synthetic" + "LongName" * 40, exact=True)
+    expect(long_name).to_be_visible()
+    assert long_name.evaluate(
+        "element => element.getBoundingClientRect().right <= document.documentElement.clientWidth"
+    )
+    assert long_name.evaluate("element => element.scrollWidth <= element.clientWidth")
+    if page.viewport_size["width"] == 390:
+        for container in (preview, page.locator("#period-artwork-preview-section")):
+            assert container.evaluate(
+                "element => element.scrollWidth <= element.clientWidth"
+            )
+            assert container.evaluate(
+                """element => {
+                    const bounds = element.getBoundingClientRect();
+                    return bounds.left >= 0 &&
+                        bounds.right <= document.documentElement.clientWidth;
+                }"""
+            )
     button.click()
     expect(button).to_have_attribute("aria-expanded", "false")
     expect(preview).to_be_empty()

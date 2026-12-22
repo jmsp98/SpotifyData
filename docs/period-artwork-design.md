@@ -2,10 +2,11 @@
 
 Status: local preview only. On Overview, the collapsed period artwork preview
 lists up to ten artists for the selected year or custom UTC dates. It uses the
-same credited-artist play ranking as Overview and does not consult the artwork
-service, its cache or either consent state. It is not a request or a grant, and
-selected-period artwork is unavailable. The existing dashboard and launcher
-remain limited to the all-time top 10 artists.
+same credited-artist play ranking as Overview: play-count ties are ordered by
+case-sensitive artist name, so ties at the ten-artist cutoff may be omitted. It
+does not consult the artwork service, its cache or either consent state. It is
+not a request or a grant, and selected-period artwork is unavailable. The
+existing dashboard and launcher remain limited to the all-time top 10 artists.
 
 The preview is recomputed from the selected inputs when expanded. It is only an
 informational display: asynchronous browser updates may temporarily show an
