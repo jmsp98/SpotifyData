@@ -526,6 +526,17 @@ def test_delayed_detail_cannot_reappear_after_selection_or_period_change(
 
     monkeypatch.setattr(OverviewTab, "_build_song_detail", delayed_detail)
     dashboard = DashboardApp(pipeline_data)
+    dashboard._app.renderer = """var renderer = new DashRenderer({
+        request_post: (payload, response) => {
+            if (payload.output === 'overview-song-detail.children' &&
+                payload.inputs.some(input => input.id === 'overview-selected-song' &&
+                    input.value && JSON.stringify(JSON.parse(input.value)) ===
+                        JSON.stringify(['Solo', 'Mixer'])) &&
+                JSON.stringify(response).includes('Solo by Mixer')) {
+                window.delayedDetailProcessed = true;
+            }
+        }
+    });"""
     server = make_server("127.0.0.1", 0, dashboard.server, threaded=True)
     dashboard._authorities = {f"127.0.0.1:{server.server_port}"}
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -634,21 +645,31 @@ def test_delayed_detail_cannot_reappear_after_selection_or_period_change(
                         );
                     }"""
                 )
+                page.evaluate("window.delayedDetailProcessed = false")
                 with page.expect_response(
                     lambda response: (
                         response.request.method == "POST"
                         and '"output":"overview-song-detail.children"'
                         in (response.request.post_data or "")
-                        and "Solo" in (response.request.post_data or "")
+                        and any(
+                            item.get("id") == "overview-selected-song"
+                            and json.loads(item.get("value") or "null")
+                            == ["Solo", "Mixer"]
+                            for item in json.loads(
+                                response.request.post_data or "{}"
+                            ).get("inputs", [])
+                        )
                     )
                 ) as delayed_response:
                     release.set()
                 assert delayed_response.value.finished() is None
                 assert delayed_response.value.status == 200
                 assert "Solo by Mixer" in delayed_response.value.text()
+                page.wait_for_function(
+                    "window.delayedDetailProcessed === true", timeout=5000
+                )
                 page.evaluate(
-                    """() => new Promise(resolve =>
-                        requestAnimationFrame(() => requestAnimationFrame(resolve)))"""
+                    """() => new Promise(resolve => setTimeout(resolve, 2000))"""
                 )
                 if scenario == "close":
                     expect(page.locator("#overview-song-detail")).to_have_text("")
