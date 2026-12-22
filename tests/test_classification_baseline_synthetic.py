@@ -58,19 +58,29 @@ def test_pipeline_rows_produce_separate_denominators_and_evidence_states() -> No
     report = baseline_report(records, seed=37, draws=2)
     genre = report["coverage"]["genre"]
     style = report["coverage"]["style"]
-    assert genre["songs"] == {"numerator": 1, "denominator": 4, "value": 0.25}
-    assert genre["plays"] == {"numerator": 1, "denominator": 2, "value": 0.5}
-    assert genre["milliseconds"] == {
+    assert genre["labelled"]["any"]["songs"] == {
+        "numerator": 1,
+        "denominator": 4,
+        "value": 0.25,
+    }
+    assert genre["labelled"]["any"]["plays"] == {
+        "numerator": 1,
+        "denominator": 2,
+        "value": 0.5,
+    }
+    assert genre["labelled"]["any"]["milliseconds"] == {
         "numerator": 30000,
         "denominator": 65001,
         "value": 30000 / 65001,
     }
-    assert style["plays"]["numerator"] == 0
-    assert style["milliseconds"]["numerator"] == 5000
+    assert style["labelled"]["any"]["plays"]["numerator"] == 0
+    assert style["labelled"]["any"]["milliseconds"]["numerator"] == 5000
+    assert genre["labelled"]["ambiguous"]["plays"]["numerator"] == 1
+    assert genre["labelled"]["unambiguous"]["plays"]["numerator"] == 0
     assert genre["context_states"] == {
         "matched_with_labels": 1,
         "matched_without_labels": 1,
-        "no_candidate_in_searched_scope": 1,
+        "search_outcome_unknown": 1,
         "unavailable_or_incomplete": 1,
     }
     assert genre["missing_album_records"] == 1
@@ -138,13 +148,56 @@ def test_unknown_lookup_and_empty_frame_do_not_imply_a_search() -> None:
     assert result["coverage"]["genre"]["context_states"] == {
         "unavailable_or_incomplete": 1
     }
-    assert result["coverage"]["genre"]["milliseconds"]["value"] is None
     assert (
-        baseline_report(adapt_records(rows.iloc[:0], []))["coverage"]["style"]["songs"][
-            "value"
-        ]
+        result["coverage"]["genre"]["labelled"]["any"]["milliseconds"]["value"] is None
+    )
+    assert (
+        baseline_report(adapt_records(rows.iloc[:0], []))["coverage"]["style"][
+            "labelled"
+        ]["any"]["songs"]["value"]
         is None
     )
+
+
+def test_no_candidate_requires_explicit_completed_search_scope() -> None:
+    rows = pd.DataFrame(
+        [{"artistName": "A", "trackName": "T", "albumName": "X", "msPlayed": 1}]
+    )
+    entry = {
+        "artistName": "A",
+        "albumName": "X",
+        "matched": False,
+        "ambiguous": False,
+        "genres": [],
+        "styles": [],
+    }
+    for snapshot, state in [
+        ([entry], "search_outcome_unknown"),
+        (
+            [{**entry, "searched_scope": "completed synthetic search"}],
+            "no_candidate_in_searched_scope",
+        ),
+        ([], "unavailable_or_incomplete"),
+    ]:
+        assert baseline_report(adapt_records(rows, snapshot))["coverage"]["genre"][
+            "context_states"
+        ] == {state: 1}
+    scope = "private sentinel scope"
+    local_report = baseline_report(
+        adapt_records(rows, [{**entry, "searched_scope": scope}])
+    )
+    assert scope not in json.dumps(local_report)
+    assert "searched_scope" not in json.dumps(local_report).replace(
+        "no_candidate_in_searched_scope", ""
+    )
+    for invalid in ["", " ", 42]:
+        with pytest.raises(ValueError, match="searched_scope"):
+            adapt_records(rows, [{**entry, "searched_scope": invalid}])
+    with pytest.raises(ValueError, match="searched_scope"):
+        adapt_records(rows, [{**entry, "matched": True, "searched_scope": "search"}])
+    for estimate in [True, False, None]:
+        with pytest.raises(ValueError, match="artist_estimate"):
+            adapt_records(rows, [{**entry, "artist_estimate": estimate}])
 
 
 def test_adapted_snapshots_support_paired_independent_reviews() -> None:
@@ -183,7 +236,20 @@ def test_cli_uses_only_explicit_synthetic_files(tmp_path) -> None:
     lookup = tmp_path / "lookup.json"
     records.write_text(
         json.dumps(
-            [{"artistName": "A", "trackName": "T", "albumName": "X", "msPlayed": 30000}]
+            [
+                {
+                    "artistName": "A",
+                    "trackName": "T",
+                    "albumName": "X",
+                    "msPlayed": 30000,
+                },
+                {
+                    "artistName": "B",
+                    "trackName": "T",
+                    "albumName": "Y",
+                    "msPlayed": 30000,
+                },
+            ]
         )
     )
     lookup.write_text(
@@ -196,7 +262,16 @@ def test_cli_uses_only_explicit_synthetic_files(tmp_path) -> None:
                     "ambiguous": False,
                     "genres": ["g"],
                     "styles": [],
-                }
+                },
+                {
+                    "artistName": "B",
+                    "albumName": "Y",
+                    "matched": False,
+                    "ambiguous": False,
+                    "genres": [],
+                    "styles": [],
+                    "searched_scope": "private sentinel scope",
+                },
             ]
         )
     )
@@ -217,9 +292,15 @@ def test_cli_uses_only_explicit_synthetic_files(tmp_path) -> None:
         check=True,
     )
     report = json.loads(result.stdout)
-    assert report["coverage"]["genre"]["plays"]["numerator"] == 1
-    assert report["coverage"]["style"]["plays"]["numerator"] == 0
+    assert report["coverage"]["genre"]["labelled"]["any"]["plays"]["numerator"] == 1
+    assert report["coverage"]["style"]["labelled"]["any"]["plays"]["numerator"] == 0
     assert "sample_keys" not in result.stdout
+    assert (
+        report["coverage"]["genre"]["context_states"]["no_candidate_in_searched_scope"]
+        == 1
+    )
+    assert "private sentinel scope" not in result.stdout
+    assert "private sentinel scope" not in result.stderr
 
 
 @pytest.mark.parametrize(

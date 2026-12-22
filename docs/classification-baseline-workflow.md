@@ -33,9 +33,13 @@ Lookup objects have unique `(albumName, artistName)` keys and explicit `matched`
 ambiguity flag and both label lists, including explicit empty lists. It is an
 operational album match, not a verified recording identity. The current lookup
 unions labels from ambiguous matches; these remain labelled and flagged ambiguous,
-not confirmed. `matched: false` means no candidate found by the recorded search,
-only if that row actually comes from a completed search of a known scope. An
-explicit `matched: null` or a missing album-artist lookup row means
+not confirmed. `matched: false` alone produces `search_outcome_unknown`; it does
+not establish what search was completed. An optional nonblank `searched_scope`
+on a false row asserts that a search of the described scope completed and no
+candidate was found; only then does the report say `no_candidate_in_searched_scope`.
+The caller must validate and retain that potentially sensitive provenance locally;
+the aggregate JSON does not include the scope text or verify it. An explicit
+`matched: null` or a missing album-artist lookup row means
 unavailable/incomplete, not no candidate. A lookup row missing its required
 `matched` field is rejected. A matched row with an explicit empty list has no label of that type. Missing label
 fields are rejected, not treated as evidence of absent labels. Missing album is
@@ -67,15 +71,44 @@ Genre and style are separate. Eligible rows have nonblank artist and track and
 integral duration from zero through 3,600,000 ms inclusive. Songs are distinct
 exact `(artistName, trackName)` keys in eligible rows, including short-only songs;
 this provisional identity can merge recordings or namesakes and split aliases.
-Song coverage counts a song labelled in any of its contexts. Play coverage counts
-individual labelled records of at least 30,000 ms. Time coverage counts labelled
-milliseconds among all eligible records, including short ones. Each record counts
-once regardless of number of labels. Numerators, denominators, null zero-denominator
-ratios, record coverage, context-state counts, partial/conflicting songs, missing
-albums and URI availability are reported. `context_states` counts only distinct
+For each label type, `coverage.<genre|style>.labelled.<category>.<unit>` contains
+`numerator`, `denominator` and `value` (null when the denominator is zero).
+Categories are `any`, `unambiguous`, `ambiguous` and `artist_estimate`; units are
+`songs`, `records`, `plays` and `milliseconds`. All category denominators are the
+same eligible totals for that unit. `any` includes ambiguous and estimated labels;
+unambiguous means the ambiguity flag is false, not a verified match. A song is
+counted in each category for which any context has labels, so a song with both
+ambiguous and unambiguous labelled contexts appears in both; do not add those song
+counts. For records, plays and time, ambiguity categories partition labelled totals;
+estimates overlap either. The lookup adapter cannot represent artist estimates, so
+its estimate counts are zero, not evidence that no estimates exist elsewhere.
+An explicit `artist_estimate` lookup field is rejected, not silently discarded.
+Play coverage counts individual labelled records of at least 30,000 ms. Time
+coverage counts labelled milliseconds among all eligible records, including short
+ones. Each record counts once regardless of number of labels. Missing album,
+unavailable, unresolved and explicitly empty labels are unlabelled, not evidence
+that music has no genre or style. Retained or stale labels remain counted and flagged
+in the evaluator. Context-state counts, partial/conflicting songs, missing albums and
+URI availability are reported. `context_states` counts only distinct
 known album-artist contexts; `missing_album_records` counts eligible records and
 `artists_with_missing_album_records` counts distinct artists. These are different
 units and must not be summed into a shared context denominator. URIs are not verified recording IDs.
+
+## Draft prototype output changes
+
+This changes the draft prototype output incompatibly: the former top-level
+`songs`, `records`, `plays` and `milliseconds` fields within each label-type
+coverage object moved to `labelled.any.<unit>`. New labelled flag categories are
+described above; no aliases for the old fields are provided. A `match="none"`
+context, including an adapter `matched: false` row, previously counted as
+`no_candidate_in_searched_scope` whenever available or retained. It now counts as
+`search_outcome_unknown` unless a nonblank `searched_scope` explicitly asserts a
+completed search. `context_flags_by_state` additionally reports `retained` and
+`retained_stale`; these overlap with `stale` and `retained_incomplete`.
+For retained or stale no-candidate results, the scope refers to the earlier search,
+not evidence of a current search or source absence. The adapter does not model
+retained or stale results. Update the draft PR description with these breaking
+output and semantic changes when the PR is next updated.
 
 `sample_songs(records, seed, draws)` from the existing evaluator returns a sorted
 private frame, uniform draws without replacement, separate time-proportional draws

@@ -34,14 +34,39 @@ and album contribute once. Records without an album are excluded from this table
 `artists_with_missing_album_records` counts distinct artists with such records.
 Those measures have different units and must not be added to context counts.
 `not_eligible` counts known albums ineligible for lookup. The table is mutually
-exclusive for each label type. Retained results retain their match
-state while incomplete or stale results are separately flagged. A no-candidate
-state means no candidate found in the searched source and scope, not source
-absence. Ambiguity and artist estimates are flags, not proof of identity.
+exclusive for each label type. Retained results retain their match state;
+`context_flags_by_state` separately counts `retained`, `stale`, their intersection
+`retained_stale`, and retained results with an unavailable lookup as
+`retained_incomplete`. These flags overlap and must not be added. In particular,
+a standalone `stale` flag is allowed without `retained` and likewise describes
+the supplied result's freshness, not evidence of a current lookup.
+A retained or stale no-candidate result describes the earlier search, not a
+current search or current source absence. `search_outcome_unknown`
+means a no-match result has no stated completed search scope. A no-candidate
+state requires a caller-supplied `searched_scope`, asserting a completed search in
+that scope, not source absence. The evaluator cannot verify that assertion.
+Ambiguity and artist estimates are flags, not proof of identity. Scope text stays
+in the caller's `Context` and is not included in coverage aggregates. Other
+interfaces return private identities, and aggregates are not disclosure-safe by default.
 
-`calculate_coverage` reports song, record, play and listening-time numerators and
-denominators; an undefined ratio is `None`. Song coverage is the union across
-contexts, with partial and conflicting classifications reported separately.
+`calculate_coverage` reports `labelled` with categories `any`, `unambiguous`,
+`ambiguous` and `artist_estimate`; each has `songs`, `records`, `plays` and
+`milliseconds` ratios with `numerator`, `denominator` and `value` (None when the
+denominator is zero). Each denominator is the entire eligible population for that
+unit, not just labelled items. A category counts only contexts with labels of the
+requested kind. `unambiguous` means the context ambiguity flag is false, not that
+the identity is verified; `artist_estimate` is an overlapping flag, not a separate
+confidence tier. Estimates and retained or stale labelled results remain in `any`
+and the applicable flag categories. The supplied adapter does not provide estimates.
+For songs, each category counts an exact artist-track key if any of its contexts
+qualifies, so unambiguous and ambiguous song counts can overlap and need not sum to
+`any`. For records, plays and milliseconds, ambiguity categories partition the
+labelled total; estimate counts can overlap either. Missing albums, unavailable
+results, unresolved candidates and matched contexts without labels do not count as
+labelled, but remain in denominators. Partial and conflicting song classifications
+are reported separately; their flags can also overlap.
+The [draft prototype output changes](classification-baseline-workflow.md#draft-prototype-output-changes)
+describe the breaking schema and search-state changes from the previous output.
 `sample_songs` sorts the song frame, then draws a uniform sample without replacement
 and separately seeded time-proportional draws with replacement; repeat weighted
 draws remain in the output, and zero-time songs cannot appear in those draws. The

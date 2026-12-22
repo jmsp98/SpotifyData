@@ -63,6 +63,8 @@ def adapt_records(rows: pd.DataFrame, lookup: list[dict]) -> list[Record]:
     for row in lookup:
         if not isinstance(row, dict):
             raise ValueError("lookup rows must be objects")
+        if "artist_estimate" in row:
+            raise ValueError("artist_estimate is not supported by this adapter")
         album, artist = _text(row.get("albumName")), _text(row.get("artistName"))
         if album is None or artist is None or (album, artist) in contexts:
             raise ValueError("lookup keys must be nonblank and unique")
@@ -87,6 +89,11 @@ def adapt_records(rows: pd.DataFrame, lookup: list[dict]) -> list[Record]:
             labels.append(frozenset(value))
         if matched is not True and (any(labels) or ambiguous is True):
             raise ValueError("labels or ambiguity require a matched result")
+        scope = row.get("searched_scope")
+        if scope is not None and (
+            not isinstance(scope, str) or not scope.strip() or matched is not False
+        ):
+            raise ValueError("searched_scope requires an explicit no-candidate result")
         contexts[(album, artist)] = Context(
             album,
             available=matched is not None,
@@ -94,6 +101,7 @@ def adapt_records(rows: pd.DataFrame, lookup: list[dict]) -> list[Record]:
             genres=labels[0],
             styles=labels[1],
             ambiguous=ambiguous is True,
+            searched_scope=scope,
         )
 
     records = []
