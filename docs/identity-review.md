@@ -62,7 +62,12 @@ deletion are designed, a snapshot could be misassociated or retained improperly.
 All stored decisions therefore require reconfirmation, not just detected changes.
 Descriptions are not persisted by this API, but keys are stored verbatim and the
 store cannot prevent a caller from supplying a name or provider metadata as a key.
-Even suitable keys and decisions may be sensitive. The database is not encrypted.
+The store is not approved for API-derived metadata or any production integration
+until provider-specific retention and deletion policies and a safe identifier
+lifecycle are established and implemented. Opaque keys are not inherently safe to
+persist. The store has no automatic expiry or disconnect deletion; pairwise removal
+does not provide either guarantee. Even suitable keys and decisions may be sensitive.
+The database is not encrypted.
 The caller must choose and protect the path, obtain consent, manage
 deletion and provider retention rules, and avoid logging, sharing or committing
 the store; see `docs/identity-corrections.md` for further limitations.
