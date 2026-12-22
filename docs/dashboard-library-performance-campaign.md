@@ -370,6 +370,175 @@ other tabs remain unmeasured by this browser campaign.
 
 ## Further Browser Follow-up (coordinator)
 
+### Batch 5 Runner Status
+
+The coordinator ran a **smoke**, not a representative performance campaign.
+The raw synthetic results are currently at the ephemeral path
+`/tmp/dashboard-browser-batch5-smoke.json`, SHA-256
+`e1b9c071018379b883e66a309f57886ccacc06450ac09185fc4c422bc304f8d9`.
+The coordinator reports that source was unchanged since the run. The current
+Git blob hashes of the two benchmark scripts are
+`772529018a3af1ab3e3fcfabd7c95155cce6afc5` for
+`scripts/benchmark_dashboard.py` and `0653fa55cbcc38adb2e78a4a48877124da4e48e4`
+for `scripts/benchmark_dashboard_browser.py`. These hashes identify those files,
+not the entire application or an independently verified source snapshot. The
+base was `5e258ae`; the JSON does not contain a full source manifest or exact run
+time, command, system load, power or storage conditions.
+
+The recorded configuration matches the first command below: seed 68, 1,000
+generated records, one repeat, 120-second worker timeout and 1,200-second
+scheduling deadline. The six synthetic files span 2019-2024. The worker samples
+report 971 included records, 856 plays, 115 skips and 29 excluded overlong
+records, with 42 artist, 282 song and 82 album analytical rows. These are not
+Library identity counts. Seven independent scenarios ran in fresh cold/warm
+worker pairs on desktop 1440x900 and mobile viewport 390x844: all 28 reported
+success, no unavailable timings, scenario errors, browser errors or unexpected
+network errors. Album scenarios asserted the two same-title artist identities
+and five-track-eligible ranking entries. This establishes only the assertions in
+this smoke, not complete correctness or a fix for the earlier missing panel.
+
+The all-time song Lookup handoff times were 6.457 and 6.525 seconds for desktop
+cold/warm, and 5.459 and 5.426 seconds for mobile cold/warm. These wall-clock
+observations include automation and assertion overhead; their cause is unknown.
+One observation per cell on this small synthetic dataset is not evidence of a
+bottleneck, a target, variance, tail latency or representative performance. The
+raw file contains the other individual timings and worker RSS values; it may be
+removed by the operating system and should be retained separately if needed.
+
+The JSON records Apple M4, 10 logical CPUs, 16 GiB RAM, macOS 15.5 arm64,
+Python 3.12.14, Playwright 1.66.1, headless Chromium 161.0.8219.4, Dash 4.5.2,
+pandas 3.1.2, NumPy 2.5.5, Flask 3.1.3, Plotly 7.2.0 and
+dash-bootstrap-components 2.0.4. Mobile is a viewport, not mobile hardware.
+Every run recorded the same two intentionally blocked CDN requests for the
+Bootswatch stylesheet and Bootstrap icons; the missing resources change visual
+layout. The loopback, proxy, DNS and request-routing restrictions are not an OS
+sandbox or firewall. Enrichment was mocked, artwork disabled, and only generated
+history was used; no personal history or provider data was used. Raw results
+include machine characteristics and synthetic names, so review before sharing.
+Browser process memory was not measured, OS caches were not cleared, and
+background activity was not recorded. See the measurement limitations below.
+
+### Batch 5 10,000-Record Pilot
+
+The coordinator subsequently ran the published harness at commit
+`9aeab0c40cc7e5e98e8800ac73908f223efaaf9e`; its benchmark script blobs are the
+same two hashes recorded above. The ephemeral raw synthetic JSON is
+`/tmp/dashboard-browser-batch5-pilot-10k.json`, SHA-256
+`8ad6e4eedbc8a0b54cfcb7948ec0b84140db1e9e9855a94019454badf479eff5`.
+The JSON does not itself record a source hash, full source manifest, exact command
+or run time. Preserve the raw file separately if needed, and review its machine
+details and synthetic names before sharing.
+
+The recorded configuration was the browser profile with seed 68, 10,000
+generated records in six files, one repeat, a 120-second worker timeout and a
+900-second scheduling deadline. There were 9,799 included records (8,786 plays
+and 1,013 skips) and 201 excluded overlong records; analytical outputs contained
+102 artist, 809 song and 202 album rows. Seven independent scenarios, desktop
+1440x900 and mobile 390x844 viewports, and cold/warm application cache pairs
+produced 28/28 successes with no missing timings, scenario errors, browser errors
+or unexpected network errors. Each run recorded the two expected blocked CDN
+stylesheet/icon requests. The method, environment, offline limitations and
+measurement caveats described for the smoke above also apply to this pilot.
+
+Across all scenarios, observed server-ready wall time was 0.776-0.961 seconds
+cold and 0.405-0.658 seconds warm. Whole Python worker peak RSS was
+138.95-171.53 MiB; it is a process high-water mark, not incremental memory,
+and excludes Chromium process memory. All-time song Lookup handoff times were
+0.277 seconds desktop cold, 6.398 desktop warm, 5.712 mobile cold and 5.657
+mobile warm. These include browser automation and assertions. The difference is
+unexplained; one sample per cell cannot establish its cause, repeatability,
+typical or tail performance, or a bottleneck. No optimisation or representative
+performance claim follows. Blocked CDN styling changes the browser layout.
+
+Coordinate a source freeze and machine capacity with the parent before further
+campaigns. Use an already-installed interpreter and Chromium; neither command
+installs anything. Choose new output paths rather than overwriting the smoke.
+From `/Users/jackpalmer/Repos/SpotifyData-batch5-bench`:
+
+```sh
+/Users/jackpalmer/Repos/SpotifyData/.venv/bin/python scripts/benchmark_dashboard_browser.py --sizes 1000 --repeats 1 --timeout 120 --max-runtime 1200 --json-out /tmp/dashboard-browser-batch5-smoke-rerun.json
+/Users/jackpalmer/Repos/SpotifyData/.venv/bin/python scripts/benchmark_dashboard_browser.py --sizes 10000,100000 --repeats 1 --timeout 120 --max-runtime 3600 --json-out /tmp/dashboard-browser-batch5-pilot.json
+```
+
+The first command launches up to 28 browser workers for the 1,000-record smoke;
+the proposed two-size pilot launches up to 56 workers and Chromium instances
+sequentially, with 28 cold pipeline runs. Both are bounded by their scheduling
+deadline, plus dataset generation, process cleanup and output overhead. Actual
+wall time is unknown until measured. The previously proposed five-repeat
+campaign launches 280 workers and 140 cold pipeline runs, five times the
+proposed two-size pilot; it is not approved to run yet. The proposed pilot has
+only one sample per cell and cannot estimate variance or tail latency. Run only
+after smoke succeeds and the parent approves. Choose a
+fresh output path. Raw output is published even when a scenario fails; inspect
+every status, error and `unavailable_timings` before interpreting samples. A
+failed smoke requires investigation, not treating partial output as success.
+The runner exits nonzero if any run fails, times out or is unavailable, or a
+success omits expected timings. The output includes machine details and
+synthetic names; review before sharing.
+
+Each size, viewport, repeat and scenario has a separate cold/warm pair of fresh
+processes and contexts. Cold removes the application cache; warm attempts to
+load that cold worker's cache, and reports failure if it was not produced. OS
+caches and cross-worker resource state remain uncontrolled. A scenario failure
+or subprocess timeout is recorded and later scenarios continue; actions dependent
+on a failed step within the same scenario are unavailable. Worker-level failures
+can discard earlier measurements within that worker. The JSON is written after
+the entire campaign, so interruption can still lose results. The scenario and
+cache order are fixed. At most 280 workers, a 900-second per-worker timeout,
+and a 14,400-second scheduling deadline are accepted. `--max-runtime` is a
+monotonic scheduling deadline: once reached, unstarted runs are recorded as
+unavailable, and a running worker is limited by the lesser of the remaining
+time and `--timeout`. Dataset generation and cleanup cannot be preempted by this
+deadline, so it is not a hard wall-clock limit. All POSIX workers are started
+in their own session; on timeout their process group is sent SIGKILL and the
+direct worker is reaped. The orchestrator does not reap grandchildren;
+descendants that deliberately leave the group are not guaranteed to be cleaned
+up. Abrupt termination of the orchestrator itself can also leave children.
+Scenario errors, browser errors and unexpected blocked URLs are retained in
+separate result fields. Record a frozen source snapshot and its dirty diff, exact
+command, date, machine load, storage and power conditions externally; no
+per-worker source hash or continuous source monitoring is implemented.
+
+The browser profile uses the catalogue generator with 20 fixed records replacing
+20 random records: same-title albums by two synthetic artists, five distinct
+qualifying tracks for each in both 2021 and 2024. The remaining albums have at
+most four tracks. The small synthetic unit test checks ranking eligibility for
+both album/artist identities and rejection of the four-track albums. Browser
+album handoffs check the selected identity, the other artist's track is absent,
+and both albums occur in rankings; the recorded smoke passed these assertions.
+This profile is not directly comparable with the old catalogue profile.
+
+Browser scenarios cover first/revisit Songs, all-time and custom song Lookup
+handoffs, Genres ranking by plays and year selection, Library song pagination
+and no-match search, and separate same-title album searches and handoffs.
+They do not cover every tab, ordering mode, artist profile, repeat interaction,
+custom transition while a Lookup selection is active, or populated categories.
+Search filling and date setup are not timed. In particular custom Lookup times
+the handoff *after* setting valid dates in Library, not the initial date change.
+At the previous failed smoke, an invalid intermediate custom period yielded
+empty Lookup options: `update_search_options` returns empty options on invalid
+bounds and `prune_selections` clears selections not in those options. This is a
+plausible explanation for a cleared selection, but not for the later missing
+Lookup panel; neither a production bug nor a benchmark-only bug is established.
+The new setup follows the valid-dates-before-handoff pattern in
+`tests/browser/test_journeys.py`; a coordinator must reproduce and diagnose any
+remaining failure before claiming a fix.
+
+Browser action timings use Playwright wall time including click scheduling,
+polling, two animation-frame opportunities and repeated assertions. They do not
+prove pixels were displayed, complete visual stability, or all callbacks finished.
+Server-ready spans process launch to the server thread starting; navigation-home
+is separate and excludes browser launch. Neither is launcher-to-visible startup.
+The selected year ranking asserts the generated unclassified qualifying-play
+count, while other checks do not prove complete ordering or every row. Worker
+peak RSS is a whole Python-process high-water mark including its controller and
+server, not incremental memory; Chromium subprocess memory is unavailable. Mobile
+is a viewport on the same host, not mobile hardware. Five repeats are exploratory,
+not tail estimates. Network restrictions are application-level controls, not an
+OS sandbox; Bootstrap CSS and icons are blocked, changing the visual layout.
+Enrichment is mocked and artwork disabled. No personal data, provider traffic,
+real classifications or catalogue refresh are measured.
+
 Existing `tests/browser/test_library_journey.py` exercises synthetic desktop and
 mobile functionality, not performance or these dataset sizes. Its commands and
 network restrictions are in `tests/browser/README.md`. Do not interpret pytest
