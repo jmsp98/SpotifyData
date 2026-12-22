@@ -135,6 +135,11 @@ review protocol. Integration needs an adapter that provides unexpanded eligible
 records and evidence-preserving album-artist lookup states; no shared production
 identity type or production matching behaviour has been changed here.
 
+For a separate synthetic-only song-level recording and label accuracy seam,
+including descriptive weighted strata, time draws and paired regressions, see
+[`classification-accuracy-synthetic.md`](classification-accuracy-synthetic.md).
+Its metrics are not population inference and do not resolve the gaps above.
+
 An isolated adapter and local aggregate command for explicitly supplied
 pipeline-shaped rows and lookup snapshots are described in
 [`classification-baseline-workflow.md`](classification-baseline-workflow.md).
