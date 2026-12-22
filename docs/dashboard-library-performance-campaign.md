@@ -450,6 +450,86 @@ unexplained; one sample per cell cannot establish its cause, repeatability,
 typical or tail performance, or a bottleneck. No optimisation or representative
 performance claim follows. Blocked CDN styling changes the browser layout.
 
+### Bounded Lookup Diagnosis (Batch 6)
+
+In one exploratory session against application source at base `5a7fd7e`, without
+running a browser, a synthetic-only Flask test generated the 1,000-record browser
+profile (seed 68), processed it through the real pipeline with mock enrichment,
+and called the real Lookup content callback for `Benchmark Artist One` and
+`Benchmark Track One 0`. The first invocation's first and two repeat
+request/response-serialization times, in seconds, were:
+
+| Period | First | Repeat 1 | Repeat 2 |
+| --- | ---: | ---: | ---: |
+| All time | 0.0537 | 0.0147 | 0.0142 |
+| Custom 30 June-1 July 2024 UTC | 0.0691 | 0.0136 | 0.0139 |
+
+An immediate second invocation, run alongside other tests, returned all-time
+0.0437 / 0.0151 / 0.0157 and custom 0.0764 / 0.0156 / 0.0151 seconds. Each
+invocation used one Python process and the existing local interpreter, with
+imports, generation, pipeline processing and tab construction outside the
+measured requests. All-time requests precede custom requests; custom first
+includes its first period calculation, unlike the browser journey where date
+setup may already have warmed it. OS caches and concurrent load were
+uncontrolled. Both invocations belong to the same exploratory session and
+source, not independent campaign days or a before/after comparison. The samples
+are not targets. The test verifies the exact song and artist, the Total Plays
+card (two all-time, one custom), and the presence of three charts. It does not
+exercise navigation, the browser, other simultaneous callbacks or rendering.
+The pytest fixture blocks Python socket connection and DNS entry points; it is
+not a filesystem or network sandbox.
+
+The recorded browser timer starts before Playwright's `button.click()`, which
+includes actionability and scrolling, then waits for the selected heading,
+artist and play count, two animation frames, and repeats those assertions.
+It therefore combines server callbacks, transport, browser layout/rendering,
+automation, scrolling and polling. A deterministic mock-clock test confirms the
+timer includes simulated delays in click, assertion calls and frame waiting.
+It does not run Playwright or establish that any of those stages caused the
+observed delay. The individual callback timings above are not a complete cascade
+and cannot be subtracted from the prior browser samples. They do not prove which
+browser stage caused the 5-6 second outliers. The single fast 10k sample also
+cautions against assuming a fixed server cost.
+
+No Lookup optimisation was made: the evidence does not establish a safe,
+impactful change. The next action is a coordinator-approved, synthetic-only
+browser trace or phase-instrumented rerun, separating click/actionability,
+each Dash callback request and response, profile assertion polling and frame
+waits, with timestamps on the same monotonic timeline. Preserve the existing
+assertions and layered network restrictions. The browser worker patches Python
+`connect`, `connect_ex` and `getaddrinfo` to allow loopback (and Unix-domain
+socket paths for connections); Chromium separately uses a bound unlistening
+proxy, restricted DNS, request routing to the dashboard origin, blocked service
+workers and WebSockets. These controls are not an OS firewall and do not guard
+every network API or native process. Compare the fast and slow runs, including
+callback multiplicity, DOM/layout and focus/scroll changes, before deciding
+whether the cause is application work or measurement overhead. Do not treat
+the phase-instrumented timing as directly comparable without measuring its
+overhead. Browser process memory remains unmeasured.
+
+Reproduce the lightweight checks on both the untouched base and any proposed
+optimisation, using the same installed interpreter and no personal history:
+
+```sh
+/Users/jackpalmer/Repos/SpotifyData/.venv/bin/python -m pytest -q -s tests/test_benchmark_dashboard_browser.py::test_synthetic_lookup_callback_timing tests/test_benchmark_dashboard_browser.py::test_lookup_timing_includes_click_assertions_and_frames
+```
+
+The tests above exist in this branch and must also be applied to a separate
+base worktree for a before/after comparison. After coordinator approval, freeze
+each source snapshot and run the same existing bounded browser command at each
+revision with distinct output paths; this launches up to 28 workers and must not
+be run concurrently with edits:
+
+```sh
+/Users/jackpalmer/Repos/SpotifyData/.venv/bin/python scripts/benchmark_dashboard_browser.py --sizes 1000 --repeats 1 --timeout 120 --max-runtime 1200 --json-out /tmp/dashboard-browser-lookup-before.json
+/Users/jackpalmer/Repos/SpotifyData/.venv/bin/python scripts/benchmark_dashboard_browser.py --sizes 1000 --repeats 1 --timeout 120 --max-runtime 1200 --json-out /tmp/dashboard-browser-lookup-after.json
+```
+
+Run the first command in the frozen base worktree and the second in the frozen
+candidate worktree. Check every scenario status and error before interpreting
+the output; one sample per cell cannot establish variance, a general speedup,
+or tail latency. The existing timer by itself still cannot explain a slow run.
+
 Coordinate a source freeze and machine capacity with the parent before further
 campaigns. Use an already-installed interpreter and Chromium; neither command
 installs anything. Choose new output paths rather than overwriting the smoke.
