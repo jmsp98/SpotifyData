@@ -30,7 +30,7 @@ RUN_BROWSER_TESTS=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONDONTWRITEBYTECODE=1 P
 
 These are separate runs from the integrated browser run above. They used synthetic data and mocks, with external CDN stylesheets blocked; no real data was used.
 
-- Preview: **2 passed** across desktop and mobile before a formatting-only commit hook. The browser run was not repeated after that hook; see [PR #167](https://github.com/jmsp98/SpotifyData/pull/167).
+- Preview: **2 passed** across desktop and mobile at final head `c30f771`, after the formatting-only commit hook. An earlier run also reported **2 passed** before the hook; see [PR #167](https://github.com/jmsp98/SpotifyData/pull/167).
 - Library: **22 passed** across desktop and mobile in a standalone run at `010f013`. An earlier pre-commit run also reported **22 passed**; [PR #177](https://github.com/jmsp98/SpotifyData/pull/177) describes that earlier run as preceding a final copy-only edit.
 - Dashboard: **9 passed** in synthetic desktop/mobile browser and delayed-detail checks at `ef00b7c`; see [PR #174](https://github.com/jmsp98/SpotifyData/pull/174).
 
