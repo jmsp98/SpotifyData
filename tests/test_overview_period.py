@@ -485,9 +485,11 @@ def test_clock_rolling_selection_uses_utc_dates_and_excludes_future(
 @pytest.mark.skipif(
     os.environ.get("RUN_BROWSER_TESTS") != "1", reason="Browser test is opt-in"
 )
-@pytest.mark.parametrize("delay_on_period_change", [False, True])
-def test_delayed_detail_cannot_reappear_after_period_change(
-    pipeline_data, monkeypatch, delay_on_period_change
+@pytest.mark.parametrize(
+    "scenario", ["selection_then_period", "period_then_period", "close"]
+)
+def test_delayed_detail_cannot_reappear_after_selection_or_period_change(
+    pipeline_data, monkeypatch, scenario
 ):
     from playwright.sync_api import expect, sync_playwright
     from werkzeug.serving import make_server
@@ -503,7 +505,7 @@ def test_delayed_detail_cannot_reappear_after_period_change(
     release = threading.Event()
     armed = threading.Event()
     delay_lock = threading.Lock()
-    if not delay_on_period_change:
+    if scenario != "period_then_period":
         armed.set()
     original = OverviewTab._build_song_detail
 
@@ -559,7 +561,7 @@ def test_delayed_detail_cannot_reappear_after_period_change(
                 ).click()
                 content = page.locator("#overview-content")
                 content.get_by_text("Solo - Mixer", exact=True).click()
-                if delay_on_period_change:
+                if scenario == "period_then_period":
                     expect(page.locator("#overview-song-detail")).to_contain_text(
                         "Solo by Mixer"
                     )
@@ -570,29 +572,53 @@ def test_delayed_detail_cannot_reappear_after_period_change(
                             break
                         page.wait_for_timeout(100)
                     assert started.is_set()
-                page.locator("#genres-period").click()
-                page.get_by_text("Year", exact=True).click()
-                expect(content).to_contain_text("Selected period")
-                if delay_on_period_change:
-                    for _ in range(100):
-                        if started.is_set():
-                            break
-                        page.wait_for_timeout(100)
-                    assert started.is_set()
+                close = page.get_by_role("button", name="Close song details")
+                if scenario == "close":
+                    expect(close).to_be_visible()
+                    with page.expect_response(
+                        lambda response: (
+                            response.request.method == "POST"
+                            and '"output":"overview-song-detail.children"'
+                            in (response.request.post_data or "")
+                            and any(
+                                item.get("id") == "overview-selected-song"
+                                and item.get("value") is None
+                                for item in json.loads(
+                                    response.request.post_data or "{}"
+                                ).get("inputs", [])
+                            )
+                        )
+                    ) as closed_response:
+                        close.click()
+                    assert closed_response.value.finished() is None
+                    assert closed_response.value.status == 200
+                    expect(close).to_be_hidden()
+                    expect(page.locator("#overview-song-detail")).to_have_text("")
+                    expect(
+                        content.get_by_role("button", name="Solo - Mixer")
+                    ).to_have_attribute("aria-pressed", "false")
                 else:
+                    page.locator("#genres-period").click()
+                    page.get_by_text("Year", exact=True).click()
+                    expect(content).to_contain_text("Selected period")
+                    if scenario == "period_then_period":
+                        for _ in range(100):
+                            if started.is_set():
+                                break
+                            page.wait_for_timeout(100)
+                        assert started.is_set()
+                    else:
+                        expect(page.locator("#overview-song-detail")).to_contain_text(
+                            "Solo by Mixer"
+                        )
+                    page.locator("#genres-year").click()
+                    page.get_by_text("2023", exact=True).click()
+                    expect(content).to_contain_text("Selected period")
+                    expect(content).not_to_contain_text("Solo")
                     expect(page.locator("#overview-song-detail")).to_contain_text(
-                        "Solo by Mixer"
+                        "No data for this song"
                     )
-                page.locator("#genres-year").click()
-                page.get_by_text("2023", exact=True).click()
-                expect(content).to_contain_text("Selected period")
-                expect(content).not_to_contain_text("Solo")
-                expect(page.locator("#overview-song-detail")).to_contain_text(
-                    "No data for this song"
-                )
-                assert page.get_by_role(
-                    "button", name="Close song details"
-                ).is_visible()
+                    expect(close).to_be_visible()
                 page.evaluate(
                     """() => {
                         window.staleDetailSeen = false;
@@ -618,17 +644,24 @@ def test_delayed_detail_cannot_reappear_after_period_change(
                 ) as delayed_response:
                     release.set()
                 assert delayed_response.value.finished() is None
+                assert delayed_response.value.status == 200
+                assert "Solo by Mixer" in delayed_response.value.text()
                 page.evaluate(
                     """() => new Promise(resolve =>
                         requestAnimationFrame(() => requestAnimationFrame(resolve)))"""
                 )
-                expect(page.locator("#overview-song-detail")).to_contain_text(
-                    "No data for this song"
-                )
+                if scenario == "close":
+                    expect(page.locator("#overview-song-detail")).to_have_text("")
+                    expect(close).to_be_hidden()
+                else:
+                    expect(page.locator("#overview-song-detail")).to_contain_text(
+                        "No data for this song"
+                    )
                 assert not page.evaluate("window.staleDetailSeen")
                 page.evaluate("window.detailObserver.disconnect()")
-                page.get_by_role("button", name="Close song details").click()
-                expect(page.locator("#overview-song-detail")).to_have_text("")
+                if scenario != "close":
+                    close.click()
+                    expect(page.locator("#overview-song-detail")).to_have_text("")
             finally:
                 release.set()
                 browser.close()
