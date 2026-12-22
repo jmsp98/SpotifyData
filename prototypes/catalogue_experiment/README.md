@@ -148,3 +148,15 @@ machine-specific resource enforcement across all relevant locations, recovery an
 refresh measurements, source licensing and reviewed accuracy/coverage. A real
 pilot and any full index require a separate feasibility decision. This prototype
 does not establish that the gate is satisfied.
+
+## Common workload
+
+`common_workload.py` runs all five strategies in separate workers using one
+declared set of synthetic generations, targets and lookup keys. It checks source
+digests across workers before printing results. The historical harnesses and
+their results remain separate; see the common-workload section of the feasibility
+document for workload semantics, unequal monitoring overhead, limitations and
+the coordinator run command. Discard the earlier coordinator common-workload run:
+the source and keys have changed. Worker failure diagnostics identify the
+temporary directory when available; crash or timeout leftovers require inspection.
+The focused test is `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_common_workload`.
