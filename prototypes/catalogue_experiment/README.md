@@ -12,7 +12,7 @@ licence, attribution and permitted retention separately.
 
 ## Strategies
 
-Each build creates and sequentially reads the complete synthetic gzip stream,
+Each indexed build creates and sequentially reads the complete synthetic gzip stream,
 validates every generated record and the gzip trailer, then retains:
 
 | Strategy | Retained evidence | Consequence |
@@ -151,12 +151,20 @@ does not establish that the gate is satisfied.
 
 ## Common workload
 
-`common_workload.py` runs all five strategies in separate workers using one
-declared set of synthetic generations, targets and lookup keys. It checks source
-digests across workers before printing results. The historical harnesses and
-their results remain separate; see the common-workload section of the feasibility
-document for workload semantics, unequal monitoring overhead, limitations and
-the coordinator run command. Discard the earlier coordinator common-workload run:
-the source and keys have changed. Worker failure diagnostics identify the
-temporary directory when available; crash or timeout leftovers require inspection.
-The focused test is `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_common_workload`.
+`common_workload.py` runs three trials of all five strategies in separate workers,
+rotating their order. It compares generated source digests across all workers and
+full/hybrid/streaming candidate counts per trial before emitting one JSON report.
+Samples, summaries, source hashes and monitoring costs are reported. Lookup
+`monitored_elapsed_samples_ms` includes the outer checks, while
+`lookup_scoped_samples_ms` excludes only those outer checks; scans still include
+internal checks, phase sampling and source regeneration. Neither interval
+supports cross-strategy performance recommendations. Limit checks use one disk
+walk each, with additional walks at phase hooks to sample staged files. Historic
+results describe older code only. See the latest follow-up in the feasibility
+document for semantics, guardrails, limitations and bounded commands. Worker
+failure diagnostics identify the temporary directory when available; crash or
+timeout leftovers require inspection; `common-workload-*`,
+`synthetic-alternatives-*` and `synthetic-benchmark-*` directories are ignored
+by the prototype's local `.gitignore`, not automatically cleaned. Old unnamed
+temporary directories are not ignored. The focused test is
+`PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_common_workload`.

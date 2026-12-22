@@ -241,6 +241,10 @@ failure, licences, source freshness and realistic coverage remain unresolved.
 
 ## Common-workload harness
 
+The following section describes the **historical** harness and its exploratory
+run. For the revised harness, commands and changes see the final section below;
+its results are not comparable to this historical run.
+
 `common_workload.py` provides a new joint synthetic trial; it does not make the
 historical results above comparable. **Discard the coordinator's earlier
 common-workload run:** the harness and lookup keys have changed since that run.
@@ -358,3 +362,122 @@ no cross-strategy timing conclusion or full-dump inference is valid. The fixture
 recovery test and sampled stop checks retain all the limitations described above.
 If the measured source changes, these results remain historical evidence for the
 identified blobs, not measurements of the revised code.
+
+## Repeated Synthetic Follow-up
+
+The revised common workload is decision support for further investigation only.
+It does not complete #56's representative-benchmark criteria or select a
+production architecture. The previous tables are historical observations for
+their identified sources only; the coordinator's subsequent run is below.
+
+From `prototypes/catalogue_experiment`, bounded commands on a Unix local
+filesystem, with no external input or network access:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_common_workload test_alternatives
+PYTHONDONTWRITEBYTECODE=1 python3 common_workload.py
+```
+
+The second command is a benchmark, not a test: it runs 15 isolated workers,
+three trials for each of five strategies. It emits one JSON report on stdout
+only after all workers succeed and the generated source digests agree across all
+trials and strategies. Full, hybrid and streaming exact lookup counts must also
+agree per trial; narrow song and artist subsets legitimately differ. Failures,
+including a timeout, suppress the report and identify the failing worker and any
+reported temporary path on stderr. A crash or timeout can leave that directory;
+the prototype-local `.gitignore` ignores `common-workload-*`,
+`synthetic-alternatives-*` and `synthetic-benchmark-*` directories, but does
+not clean them. Older unnamed temporary directories are not ignored. Inspect
+leftovers manually and never promote their contents. Do not redirect output to
+an existing file unless its replacement is intended. Record machine resources,
+filesystem, load, cache conditions and source revision separately; JSON includes
+hashes of all three experiment source files, Python, SQLite, platform, settings,
+trial order, individual samples and median/min/max by strategy and phase.
+Hashes are read by the parent after workers complete; keep the source files
+unchanged during a run. They are not an attestation of what each worker executed.
+
+The deterministic cyclic order rotates the first three positions, but is not a
+randomised or fully balanced experiment; cache, ordering and other activity remain
+uncontrolled. All workers use the same seven fixed keys in the same order, with
+three lookup samples per key per trial. Individual timings and per-key monitoring
+counts are available; there is no headline lookup mean or p95. Do not infer a
+confidence interval or rank strategies from these tiny measurements. The target
+refresh is `null` for full and fixed-subset hybrid: no rebuild was performed,
+not an observed zero-cost refresh. Lookup counts for streaming and fallback are
+ephemeral counts, not the candidate records returned by indexed lookups. A
+targeted miss is not evidence that a source record is absent.
+The negative controls are intentionally simple: `(0, 1)` combines an existing
+indexed artist and an existing track that never occur together, while `(99, 99)`
+uses an artist and track outside the fixture. They check exact miss/fallback
+behaviour, not ambiguity, matching accuracy or real-world absence.
+
+Each check now reuses the limit check's single sandbox walk for peak sampling,
+rather than walking a second time at every check. Additional walks at source and
+pre-publication/return phase hooks improve the sampled peak and are counted and
+timed separately. They do not enforce an additional disk limit and can miss
+short-lived files between samples. The JSON reports total checks, walks and time
+inside checks, phase walks and their time, and per-key lookup checks and time.
+`monitored_elapsed_samples_ms` includes the two outer checks and lookup path;
+`lookup_scoped_samples_ms` starts after the first outer check and stops before
+the second, and includes lookup-result handling and validation. Scans within the
+scoped interval still include their own checks, phase walks, generation and cleanup.
+Those measurements include some instrumentation, but not all monitoring, hooks,
+clock or bookkeeping overhead; do not subtract them as a calibrated correction.
+Streaming and hybrid misses still run checks every
+50 generated and scanned records while index hits do not, and regenerate,
+compress and hash the source on every scan. Streaming now uses keyed target
+membership rather than testing every target for every record; it still performs
+different work from SQLite insertion and returns only counts. Thus timing and
+resource use are not a fair prediction of querying an existing real source.
+
+Completeness means only validated EOF of the generated gzip and the declared
+record count, not completeness of a real source. The single gzip stream must be
+read sequentially even for targeted extraction. New-source refresh is a full
+rebuild, not an incremental update. An injected ordinary exception before
+publication leaves the prior index byte-identical and retry starts over; streaming
+has no previous published result to preserve. This does not establish process
+crash, power-loss, concurrent-writer or durable-publication safety. The sampled
+apparent sandbox byte peak is a lower bound and worker peak RSS is lifetime
+high-water usage, not per-phase or system-wide usage. The 1,000-record, 100-target,
+4 MiB SQLite limits, sampled 30-second/256 MiB/32 MiB stop checks, and 180-second
+per-worker timeout are toy guardrails, not hard system resource limits or free
+space reservations. Individual operations can overshoot or stall, and temporary
+files outside the sandbox, deleted-open files, swap and other processes are not
+accounted for. Do not use this experiment for actual catalogues or project data.
+
+Continue investigating targeted song/artist, full, streaming and hybrid designs;
+no choice or real-data pilot follows from this fixture. A separate gate still
+needs representative, predeclared common workloads and source completeness,
+realistic reviewed candidate recall and accuracy, time/memory/peak disk including
+all temporary locations, controlled machine-specific limits, source licensing,
+incremental refresh, interruption recovery and safe publication evidence.
+
+### Coordinator Repeated Run
+
+The coordinator reported running `common_workload.py` at commit
+`2522f5ef89c580c8b96141afb4d11f3735fa1869`: three trials, 15 workers and
+1,000 generated records per synthetic source. Reported SHA-256 hashes of the
+workload code were:
+
+| File | SHA-256 |
+| --- | --- |
+| `common_workload.py` | `21045408a2b08d8477b852a156412804c9382279ef16a0dfa791ff84064e5e59` |
+| `catalogue.py` | `e239633c6e17f270870f207b996d3e7b97416e2c32266c9740d3a8f2f53d6eb6` |
+| `alternatives.py` | `99e712d3dd7af5b75d2b93e4b9c0c209d466f813e812f0d6446290f1c503224c` |
+
+The reported environment was Python 3.12.14, SQLite 3.53.1 and macOS 15.5
+arm64. Cache, filesystem and machine load were uncontrolled, and a browser job
+ran simultaneously. Three strategy-order rotations are not balanced. Each
+reported source refresh scanned 1,000 generated records; all 15 workers passed
+the prior-state check after an injected ordinary exception. Streaming has no
+published catalogue, so its preservation check is trivial. The coordinator
+reported worker-lifetime peak RSS of approximately 23.07-25.79 MB, sampled
+peak scratch space of 7,884-327,372 bytes and a full-index database of 159,744
+bytes. These are aggregate reported ranges, not independently verified per-run
+measurements; no unreported timings or strategy rankings are inferred.
+
+Monitored elapsed time and internally monitored scan paths represent unequal
+workloads, including source regeneration. The tiny synthetic fixture, sampled
+stop checks and sampled apparent disk peaks do not establish hard resource
+limits or real-source feasibility. The ordinary exception is not a power-loss
+or crash-durability test. No production architecture decision follows.

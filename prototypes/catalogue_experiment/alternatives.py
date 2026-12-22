@@ -69,6 +69,9 @@ def scan(
         if _phase:
             _phase("source", stage)
         counts = [0] * len(keys)
+        key_positions: dict[tuple[int, int], list[int]] = {}
+        for i, key in enumerate(keys):
+            key_positions.setdefault(key, []).append(i)
         scanned = 0
         with gzip.open(source, "rt", encoding="utf-8") as stream:
             for line in stream:
@@ -76,9 +79,8 @@ def scan(
                 if item != catalogue._record(scanned, generation):
                     raise ValueError("Corrupt or inconsistent synthetic source")
                 key = (int(item["artist_id"]), scanned % 100)
-                for i, target in enumerate(keys):
-                    if key == target:
-                        counts[i] += 1
+                for i in key_positions.get(key, ()):
+                    counts[i] += 1
                 scanned += 1
                 if scanned % catalogue.CHECK_INTERVAL == 0:
                     catalogue._check_limits(path, start)
@@ -124,7 +126,9 @@ def run_strategy(strategy: str) -> dict:
 
     catalogue._check_limits = checked
     try:
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as temp:
+        with tempfile.TemporaryDirectory(
+            prefix="synthetic-alternatives-", dir=Path(__file__).parent
+        ) as temp:
             path = Path(temp) / "sandbox"
             catalogue.create_sandbox(path)
 

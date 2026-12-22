@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
@@ -23,6 +24,7 @@ REFRESH_TARGETS = 10
 KEYS = ((0, 0), (0, 20), (4, 4), (5, 5), (10, 10), (0, 1), (99, 99))
 LOOKUP_REPEATS = 3
 WORKER_TIMEOUT = 180
+TRIALS = 3
 
 
 def run_strategy(strategy: str) -> dict:
@@ -34,17 +36,39 @@ def run_strategy(strategy: str) -> dict:
     if strategy not in STRATEGIES:
         raise ValueError("Invalid strategy")
     original_check = catalogue._check_limits
+    original_disk_bytes = catalogue._disk_bytes
     peak_disk = 0
+    disk_walks = 0
+    phase_walks = 0
+    phase_walk_seconds = 0.0
+    limit_checks = 0
+    limit_check_seconds = 0.0
     source_sizes: dict[str, int] = {}
 
+    def measured_disk(path: Path) -> int:
+        nonlocal peak_disk, disk_walks
+        size = original_disk_bytes(path)
+        disk_walks += 1
+        peak_disk = max(peak_disk, size)
+        return size
+
     def checked(path: Path, start: float) -> None:
-        nonlocal peak_disk
-        original_check(path, start)
-        peak_disk = max(peak_disk, catalogue._disk_bytes(path))
+        nonlocal limit_checks, limit_check_seconds
+        started = time.perf_counter()
+        try:
+            original_check(path, start)
+        finally:
+            limit_checks += 1
+            limit_check_seconds += time.perf_counter() - started
 
     def phase(name: str, stage: Path) -> None:
-        nonlocal peak_disk
-        peak_disk = max(peak_disk, catalogue._disk_bytes(stage.parent))
+        nonlocal phase_walks, phase_walk_seconds
+        started = time.perf_counter()
+        try:
+            measured_disk(stage.parent)
+        finally:
+            phase_walks += 1
+            phase_walk_seconds += time.perf_counter() - started
         if name == "source":
             source_sizes["latest"] = (stage / "generated.jsonl.gz").stat().st_size
 
@@ -54,6 +78,7 @@ def run_strategy(strategy: str) -> dict:
             raise RuntimeError("synthetic interruption")
 
     catalogue._check_limits = checked
+    catalogue._disk_bytes = measured_disk
     try:
         with tempfile.TemporaryDirectory(
             prefix="common-workload-", dir=Path(__file__).parent
@@ -115,13 +140,17 @@ def run_strategy(strategy: str) -> dict:
                     file=sys.stderr,
                     flush=True,
                 )
-                samples = []
+                monitored_samples = []
+                scoped_samples = []
                 counts = []
                 scans = 0
+                checks_before = limit_checks
+                check_seconds_before = limit_check_seconds
                 for _ in range(LOOKUP_REPEATS):
                     start = time.perf_counter()
                     lookup_start = time.monotonic()
                     checked(path, lookup_start)
+                    scoped_start = time.perf_counter()
                     rows = []
                     if strategy != "streaming":
                         _, rows = catalogue.lookup(
@@ -142,19 +171,22 @@ def run_strategy(strategy: str) -> dict:
                         scans += 1
                     else:
                         counts.append(len(rows))
+                    scoped_samples.append((time.perf_counter() - scoped_start) * 1000)
                     checked(path, lookup_start)
-                    samples.append((time.perf_counter() - start) * 1000)
+                    monitored_samples.append((time.perf_counter() - start) * 1000)
                 if len(set(counts)) != 1:
                     raise ValueError("Inconsistent lookup counts")
-                samples.sort()
                 per_key.append(
                     {
                         "artist_id": artist,
                         "track_id": track,
                         "candidate_count": counts[0],
                         "full_scans": scans,
-                        "mean_ms": statistics.mean(samples),
-                        "p95_ms": samples[(95 * len(samples) + 99) // 100 - 1],
+                        "limit_checks": limit_checks - checks_before,
+                        "limit_check_seconds": limit_check_seconds
+                        - check_seconds_before,
+                        "monitored_elapsed_samples_ms": monitored_samples,
+                        "lookup_scoped_samples_ms": scoped_samples,
                     }
                 )
 
@@ -197,16 +229,29 @@ def run_strategy(strategy: str) -> dict:
                 "final_database_bytes": active.stat().st_size if active.exists() else 0,
                 "sampled_peak_sandbox_bytes": peak_disk,
                 "process_peak_rss_bytes": catalogue._rss_bytes(),
+                "monitoring": {
+                    "limit_checks": limit_checks,
+                    "disk_walks": disk_walks,
+                    "limit_check_seconds": limit_check_seconds,
+                    "phase_walks": phase_walks,
+                    "phase_walk_seconds": phase_walk_seconds,
+                },
                 "initial_seconds": initial_s,
                 "target_refresh_seconds": target_s,
                 "source_refresh_seconds": refresh_s,
                 "lookup_per_key": per_key,
                 "interrupted_seconds": interrupted_s,
                 "previous_state_preserved": preserved,
+                "preservation_scope": (
+                    "no published catalogue exists"
+                    if strategy == "streaming"
+                    else "previous catalogue bytes unchanged before publication"
+                ),
                 "retry_seconds": retry_s,
             }
     finally:
         catalogue._check_limits = original_check
+        catalogue._disk_bytes = original_disk_bytes
 
 
 def _worker(strategy: str) -> dict:
@@ -256,9 +301,14 @@ def main() -> None:
         return
     if len(sys.argv) != 1:
         raise SystemExit("Usage: python3 common_workload.py")
+    trials = []
     results = []
-    for strategy in STRATEGIES:
-        results.append(_worker(strategy))
+    for trial in range(TRIALS):
+        offset = trial % len(STRATEGIES)
+        order = STRATEGIES[offset:] + STRATEGIES[:offset]
+        trial_results = [_worker(strategy) for strategy in order]
+        trials.append({"trial": trial + 1, "order": order, "results": trial_results})
+        results.extend(trial_results)
     for field in (
         "initial_source_sha256",
         "refresh_source_sha256",
@@ -266,6 +316,40 @@ def main() -> None:
     ):
         if len({result[field] for result in results}) != 1:
             raise ValueError(f"Strategies used different synthetic sources: {field}")
+    for trial in trials:
+        complete_counts = []
+        for result in trial["results"]:
+            if result["strategy"] in ("full", "hybrid", "streaming"):
+                complete_counts.append(
+                    [
+                        (item["artist_id"], item["track_id"], item["candidate_count"])
+                        for item in result["lookup_per_key"]
+                    ]
+                )
+        if any(counts != complete_counts[0] for counts in complete_counts[1:]):
+            raise ValueError("Inconsistent complete-source lookup counts")
+    comparison = {}
+    for strategy in STRATEGIES:
+        runs = [result for result in results if result["strategy"] == strategy]
+        comparison[strategy] = {}
+        for field in (
+            "initial_seconds",
+            "target_refresh_seconds",
+            "source_refresh_seconds",
+            "retry_seconds",
+        ):
+            samples = [run[field] for run in runs]
+            if all(sample is None for sample in samples):
+                comparison[strategy][field] = None
+            elif any(sample is None for sample in samples):
+                raise ValueError(f"Inconsistent applicability: {strategy} {field}")
+            else:
+                comparison[strategy][field] = {
+                    "samples": samples,
+                    "median": statistics.median(samples),
+                    "min": min(samples),
+                    "max": max(samples),
+                }
     print(
         json.dumps(
             {
@@ -276,6 +360,7 @@ def main() -> None:
                     "sqlite": sqlite3.sqlite_version,
                 },
                 "settings": {
+                    "trials": TRIALS,
                     "records": RECORDS,
                     "initial_targets": INITIAL_TARGETS,
                     "refresh_targets": REFRESH_TARGETS,
@@ -289,7 +374,27 @@ def main() -> None:
                     "max_database_bytes": catalogue.MAX_DATABASE,
                     "worker_timeout_seconds": WORKER_TIMEOUT,
                 },
-                "results": results,
+                "scope": {
+                    "synthetic_only": True,
+                    "production_decision_supported": False,
+                    "source_completeness": "generated stream only; gzip EOF validated",
+                    "lookup_results": "indexed candidate rows versus ephemeral scan counts",
+                    "timings": "monitored elapsed includes outer checks; lookup scoped excludes only outer checks; scans include internal checks, phase walks and regenerated source; not comparable production work",
+                    "resources": "sampled apparent sandbox bytes and worker lifetime peak RSS; not hard limits",
+                    "target_refresh_null": "no rebuild performed, not a measured zero-cost operation",
+                },
+                "source_sha256": {
+                    name: hashlib.sha256(
+                        (Path(__file__).parent / name).read_bytes()
+                    ).hexdigest()
+                    for name in (
+                        "common_workload.py",
+                        "catalogue.py",
+                        "alternatives.py",
+                    )
+                },
+                "trials": trials,
+                "comparison": comparison,
             },
             indent=2,
         )
