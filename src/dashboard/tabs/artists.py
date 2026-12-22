@@ -5,6 +5,7 @@ from typing import Callable
 import pandas as pd
 from dash import Input, Output, dcc, html
 
+from src.dashboard.artist_concentration import build_artist_concentration
 from src.dashboard.theme import TEXT_SECONDARY
 from src.dashboard.year_controls import (
     create_year_buttons,
@@ -91,7 +92,16 @@ class ArtistsTab:
         :param period: Selection type, used to label the overall ranking
         :return: Tables and initially hidden year controls
         """
+        if self._expanded.empty:
+            return [
+                build_artist_concentration(self._expanded),
+                html.Div(
+                    "No included listening with qualifying plays in this period.",
+                    style={"color": TEXT_SECONDARY},
+                ),
+            ]
         return [
+            build_artist_concentration(self._expanded),
             create_section_header(
                 "All-Time Top 10 Artists"
                 if period == "all"
@@ -258,11 +268,6 @@ class ArtistsTab:
                     style={"color": TEXT_SECONDARY},
                 )
             tab = self if period == "all" else ArtistsTab(data)
-            if period != "all" and tab._expanded.empty:
-                return html.Div(
-                    "No included listening with qualifying plays in this period.",
-                    style={"color": TEXT_SECONDARY},
-                )
             return tab._build_results(period)
 
         register_year_controls(app, "artists")
