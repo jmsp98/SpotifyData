@@ -2,6 +2,8 @@
 
 For standalone inspection of supplied evidence alongside explicit local decisions,
 see `docs/identity-review.md`. It does not wire these foundations into the app.
+For a separate synthetic-only, non-authorising snapshot assessment, see
+`docs/identity-assessment.md`.
 
 Status: partial, isolated foundation for #57 and #58, not completion of either
 issue. `src/pipeline/identity_evidence.py` compares caller-supplied recording or
