@@ -567,13 +567,25 @@ def test_overview_period_and_details_survive_navigation(page) -> None:
         "nodes => nodes.find(node => node.data?.[0]?.name === 'Selected period' && node.data?.[1]?.name === 'All time').data.map(trace => trace.y[0])"
     )
     assert values == pytest.approx([1 / 60, 7 / 60 / 235])
-    content.get_by_text("Synthetic Recent - Synthetic Artist", exact=True).click()
+    song_button = content.get_by_role("group", name="Top 20 Songs").get_by_role(
+        "button", name="Synthetic Recent - Synthetic Artist", exact=True
+    )
+    expect(song_button).to_have_attribute("aria-pressed", "false")
+    song_button.focus()
+    expect(song_button).to_be_focused()
+    page.keyboard.press("Enter")
     detail = page.locator("#overview-song-detail")
     expect(detail).to_contain_text("1 plays in selected period")
-    artist_button = content.locator("span").get_by_text("Synthetic Artist", exact=True)
+    expect(song_button).to_have_attribute("aria-pressed", "true")
+    artist_button = content.get_by_role("group", name="Top 20 Artists").get_by_role(
+        "button", name="Synthetic Artist", exact=True
+    )
     artist_detail = page.locator("#overview-artist-detail")
-    artist_button.click()
+    artist_button.focus()
+    expect(artist_button).to_be_focused()
+    page.keyboard.press("Space")
     expect(artist_detail).to_contain_text("Top songs for Synthetic Artist")
+    expect(artist_button).to_have_attribute("aria-pressed", "true")
     navigation.get_by_role("button", name="Lookup", exact=True).click()
     navigation.get_by_role("button", name="Overview", exact=True).click()
     expect(content).to_contain_text("Synthetic Recent")
@@ -584,13 +596,25 @@ def test_overview_period_and_details_survive_navigation(page) -> None:
         "All imported history", exact=True
     ).click()
     expect(content).to_contain_text("Synthetic Sunrise")
-    expect(detail).to_have_text("")
-    expect(artist_detail).to_have_text("")
-    artist_button.click()
-    expect(artist_detail).to_contain_text("Top songs for Synthetic Artist")
-    content.get_by_text("Synthetic Recent - Synthetic Artist", exact=True).click()
     expect(detail).to_contain_text("1 plays all-time")
-    content.get_by_text("Synthetic Sunrise - Synthetic Artist", exact=True).click()
+    expect(artist_detail).to_contain_text("Top songs for Synthetic Artist")
+    expect(artist_button).to_have_attribute("aria-pressed", "true")
+    expect(song_button).to_have_attribute("aria-pressed", "true")
+    close_artist = content.get_by_role("button", name="Close artist details")
+    close_artist.focus()
+    expect(close_artist).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(artist_detail).to_have_text("")
+    expect(artist_button).to_have_attribute("aria-pressed", "false")
+    close_song = content.get_by_role("button", name="Close song details")
+    close_song.focus()
+    expect(close_song).to_be_focused()
+    page.keyboard.press("Space")
+    expect(detail).to_have_text("")
+    expect(song_button).to_have_attribute("aria-pressed", "false")
+    content.get_by_role("group", name="Top 20 Songs").get_by_role(
+        "button", name="Synthetic Sunrise - Synthetic Artist", exact=True
+    ).click()
     expect(detail).to_contain_text("26 plays all-time")
 
 
@@ -675,7 +699,7 @@ def test_ranked_year_controls_switch_and_reset(page) -> None:
     indirect=True,
     ids=["desktop", "mobile"],
 )
-def test_overview_album_detail_resets_on_period_change(page) -> None:
+def test_overview_album_detail_follows_period_change(page) -> None:
     from playwright.sync_api import expect
 
     if page.viewport_size["width"] == 390:
@@ -684,8 +708,8 @@ def test_overview_album_detail_resets_on_period_change(page) -> None:
         "button", name="Overview", exact=True
     ).click()
     content = page.locator("#overview-content")
-    album_button = content.get_by_text(
-        "Synthetic Recent Album - Synthetic Artist", exact=True
+    album_button = content.get_by_role("group", name="Top 20 Albums").get_by_role(
+        "button", name="Synthetic Recent Album - Synthetic Artist", exact=True
     )
     detail = page.locator("#overview-album-detail")
     album_button.click()
@@ -694,7 +718,14 @@ def test_overview_album_detail_resets_on_period_change(page) -> None:
     period.click()
     page.get_by_text("Year", exact=True).click()
     expect(content).to_contain_text("Selected period")
+    expect(detail).to_contain_text("Top songs from Synthetic Recent Album")
+    expect(album_button).to_have_attribute("aria-pressed", "true")
+    close = content.get_by_role("button", name="Close album details")
+    close.focus()
+    expect(close).to_be_focused()
+    page.keyboard.press("Enter")
     expect(detail).to_have_text("")
+    expect(album_button).to_have_attribute("aria-pressed", "false")
     album_button.click()
     expect(detail).to_contain_text("Top songs from Synthetic Recent Album")
 

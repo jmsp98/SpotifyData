@@ -1,20 +1,16 @@
 """Overview tab — period summary stats, listening patterns, and interactive details.
 
 Sections (top to bottom):
-  - Summary stat cards (6)
-  - Highlight cards: top artist / song / album (3)
-  - Listening over time (weekly area)
-  - Top 20 tables (artists / songs / albums in 3 columns)
-  - Artist Details (clickable buttons → stacked yearly bar by song)
-  - Song Details (clickable buttons → simple yearly bar)
-  - Album Details (clickable buttons → stacked yearly bar by song)
-  - Daily Listening Behaviour (day highlights and all-time polar clocks)
-  - Weekly Listening Behaviour (week highlights and day-of-week bars)
+  - Compact summary statistics
+  - Highlights and imported-history milestones
+  - Listening over time and top-20 rankings with interactive details
+  - Daily and weekly listening behaviour
 """
 
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Callable
+from uuid import uuid4
 
 import numpy as np
 import pandas as pd
@@ -67,6 +63,9 @@ _BTN_BASE_STYLE: dict = {
     "fontSize": "12px",
     "cursor": "pointer",
     "fontWeight": "600",
+    "maxWidth": "100%",
+    "whiteSpace": "normal",
+    "overflowWrap": "anywhere",
 }
 
 _BTN_ACTIVE_STYLE: dict = {
@@ -126,7 +125,14 @@ class OverviewTab:
 
     def get_shell(self) -> html.Div:
         """Return a lazy container populated using the browser's period selection."""
-        return html.Div(id="overview-content")
+        return html.Div(
+            [
+                dcc.Store(id="overview-selected-artist", data=None),
+                dcc.Store(id="overview-selected-song", data=None),
+                dcc.Store(id="overview-selected-album", data=None),
+                html.Div(id="overview-content"),
+            ]
+        )
 
     def _selected_tab(self, period, year, start_date, end_date):
         """Build a request-local view of the selected UTC record-end dates."""
@@ -140,9 +146,19 @@ class OverviewTab:
             )
         return OverviewTab(selected, self._data if period != "all" else None)
 
-    def get_layout(self) -> html.Div:
+    def get_layout(
+        self,
+        selected_artist: str | None = None,
+        selected_song: str | None = None,
+        selected_album: str | None = None,
+        period_selection: tuple | None = None,
+    ) -> html.Div:
         """Build the complete Overview tab layout.
 
+        :param selected_artist: Selected artist identity, if any
+        :param selected_song: Selected song identity, if any
+        :param selected_album: Selected album identity, if any
+        :param period_selection: Period controls used to build this layout
         :return: Div containing all overview components
         """
         summary = self._data["play_summary"]
@@ -160,19 +176,30 @@ class OverviewTab:
         unique_albums = self._count_unique_albums(all_plays)
         streak = calculate_listening_streak(daily)
 
-        # Row 1 — stat cards
-        stat_cards = create_stat_cards_row(
+        # Compact coverage panel, using the existing summary card values.
+        stat_cards = dbc.Row(
             [
-                create_stat_card(
-                    "Total Listening", format_hours(total_hours), highlight=True
-                ),
-                create_stat_card("Total Plays", format_number(total_plays)),
-                create_stat_card("Unique Artists", format_number(unique_artists)),
-                create_stat_card("Unique Songs", format_number(unique_songs)),
-                create_stat_card("Unique Albums", format_number(unique_albums)),
-                create_stat_card("Longest Streak", f"{streak} days"),
-            ]
+                dbc.Col(card, xs=6, md=4, xl=2)
+                for card in [
+                    create_stat_card(
+                        "Total Listening", format_hours(total_hours), highlight=True
+                    ),
+                    create_stat_card("Total Plays", format_number(total_plays)),
+                    create_stat_card("Unique Artists", format_number(unique_artists)),
+                    create_stat_card("Unique Songs", format_number(unique_songs)),
+                    create_stat_card("Unique Albums", format_number(unique_albums)),
+                    create_stat_card("Longest Streak", f"{streak} days"),
+                ]
+            ],
+            className="g-2",
         )
+        for column in stat_cards.children:
+            column.children.style = {
+                **column.children.style,
+                "padding": "12px",
+                "height": "100%",
+                "overflowWrap": "anywhere",
+            }
 
         # Row 2 — top highlights
         top_artist_name, top_artist_plays = self._get_top_item(
@@ -181,25 +208,35 @@ class OverviewTab:
         top_song_track, top_song_artist, top_song_plays = self._get_top_song(songs)
         top_album_name, top_album_artist, top_album_plays = self._get_top_album(albums)
 
-        highlight_row = create_stat_cards_row(
+        highlight_row = dbc.Row(
             [
-                create_stat_card(
-                    "Most Listened Artist",
-                    top_artist_name,
-                    subtitle=f"{format_number(top_artist_plays)} plays",
-                ),
-                create_stat_card(
-                    "Most Listened Song",
-                    top_song_track,
-                    subtitle=f"{top_song_artist} - {format_number(top_song_plays)} plays",
-                ),
-                create_stat_card(
-                    "Most Listened Album",
-                    top_album_name,
-                    subtitle=f"{top_album_artist} - {format_number(top_album_plays)} plays",
-                ),
-            ]
+                dbc.Col(card, xs=12, md=4)
+                for card in [
+                    create_stat_card(
+                        "Most Listened Artist",
+                        top_artist_name,
+                        subtitle=f"{format_number(top_artist_plays)} plays",
+                    ),
+                    create_stat_card(
+                        "Most Listened Song",
+                        top_song_track,
+                        subtitle=f"{top_song_artist} - {format_number(top_song_plays)} plays",
+                    ),
+                    create_stat_card(
+                        "Most Listened Album",
+                        top_album_name,
+                        subtitle=f"{top_album_artist} - {format_number(top_album_plays)} plays",
+                    ),
+                ]
+            ],
+            className="g-3",
         )
+        for column in highlight_row.children:
+            column.children.style = {
+                **column.children.style,
+                "height": "100%",
+                "overflowWrap": "anywhere",
+            }
 
         # Row 3 — day highlights
         most_day_date, most_day_hours = self._get_most_listened_day(daily)
@@ -246,6 +283,15 @@ class OverviewTab:
                 ),
             ]
         )
+        for row in (day_highlight_row, week_highlight_row):
+            for column in row.children:
+                column.xs = 12
+                column.md = 6
+                column.children.style = {
+                    **column.children.style,
+                    "height": "100%",
+                    "overflowWrap": "anywhere",
+                }
 
         # Top 20 tables
         top20_artists = rank_top_artists(expanded, n=_TOP_N)
@@ -263,7 +309,11 @@ class OverviewTab:
 
         # Button rows for interactive details
         artist_buttons = self._build_button_row(
-            top20_artists, "artistName", "overview-artist-btn", "Top 20 Artists"
+            top20_artists,
+            "artistName",
+            "overview-artist-btn",
+            "Top 20 Artists",
+            selected=selected_artist,
         )
         song_buttons = self._build_button_row(
             top20_songs,
@@ -271,6 +321,7 @@ class OverviewTab:
             "overview-song-btn",
             "Top 20 Songs",
             artist_col="artistName",
+            selected=selected_song,
         )
         album_buttons = self._build_button_row(
             top20_albums,
@@ -278,10 +329,15 @@ class OverviewTab:
             "overview-album-btn",
             "Top 20 Albums",
             artist_col="artistName",
+            selected=selected_album,
         )
 
         return html.Div(
             [
+                dcc.Store(
+                    id="overview-render-generation",
+                    data={"id": uuid4().hex, "period": period_selection},
+                ),
                 html.H2(
                     "Overview",
                     style={
@@ -320,56 +376,144 @@ class OverviewTab:
                     if self._data["records"].empty
                     else None
                 ),
-                stat_cards,
-                highlight_row,
-                milestone_section(
-                    (self._all_time or self._data)["records"],
-                    self._data["records"] if self._all_time is not None else None,
+                html.Section(
+                    [
+                        html.H3("The history in view", id="overview-summary-heading"),
+                        stat_cards,
+                    ],
+                    **{"aria-labelledby": "overview-summary-heading"},
                 ),
-                create_section_header("Listening Over Time"),
-                self._build_listening_over_time(daily),
-                create_section_header(
-                    "Top 20 — All Time"
-                    if self._all_time is None
-                    else "Top 20 — Selected Period"
+                html.Section(
+                    [
+                        html.H3("A closer look", id="overview-insights-heading"),
+                        html.P(
+                            "Highlights and milestones from the history in view.",
+                            style={"color": TEXT_SECONDARY},
+                        ),
+                        highlight_row,
+                        milestone_section(
+                            (self._all_time or self._data)["records"],
+                            (
+                                self._data["records"]
+                                if self._all_time is not None
+                                else None
+                            ),
+                        ),
+                        html.A(
+                            "Explore rankings and details",
+                            href="#overview-details-heading",
+                        ),
+                    ],
+                    style={
+                        "borderLeft": f"4px solid {ACCENT}",
+                        "paddingLeft": "16px",
+                        "marginTop": "32px",
+                    },
+                    **{"aria-labelledby": "overview-insights-heading"},
                 ),
-                tables_section,
-                create_section_header("Artist Details"),
-                artist_buttons,
-                html.Div(id="overview-artist-detail", style={"marginTop": "8px"}),
-                create_section_header("Song Details"),
-                song_buttons,
-                html.Div(id="overview-song-detail", style={"marginTop": "8px"}),
-                create_section_header("Album Details"),
-                album_buttons,
-                html.Div(id="overview-album-detail", style={"marginTop": "8px"}),
-                create_section_header("Daily Listening Behaviour"),
-                day_highlight_row,
-                html.P(
-                    "Clocks show average minutes per UTC hour per calendar day, including skips. "
-                    "Each clock divides by the inclusive calendar days in its observed contribution span: "
-                    "the first to last UTC dates containing allocated listening or an included record end, including zero-duration records. "
-                    "Only silent days inside that span count; window edges without observations do not count. "
-                    "Dates are not evidence of complete history or your historical timezone. "
-                    "Records without a usable UTC end date cannot be placed on the clocks and are excluded. "
-                    "Filters select UTC record-end dates and include whole intervals, even before the first selected date. "
-                    "Records ending outside the filter are excluded even if they overlap it. "
-                    "Last 12 Months selects the 12 calendar months ending today in UTC. "
-                    "These corrected clocks replace the previous inconsistent hourly and averaging calculations.",
-                    style={"color": TEXT_SECONDARY},
+                html.Section(
+                    [
+                        html.H3("Across time", id="overview-time-heading"),
+                        create_section_header("Listening Over Time"),
+                        self._build_listening_over_time(daily),
+                    ],
+                    style={"marginTop": "32px", "minWidth": "0"},
+                    **{"aria-labelledby": "overview-time-heading"},
                 ),
-                self._build_listening_clock(),
-                create_section_header("Weekly Listening Behaviour"),
-                week_highlight_row,
-                (
-                    self._build_day_of_week(daily)
-                    if self._all_time is None
-                    else self._build_period_patterns()
+                html.Section(
+                    [
+                        html.H3(
+                            "Rankings and details",
+                            id="overview-details-heading",
+                        ),
+                        create_section_header(
+                            "Top 20 — All Time"
+                            if self._all_time is None
+                            else "Top 20 — Selected Period"
+                        ),
+                        tables_section,
+                        create_section_header("Artist Details"),
+                        artist_buttons,
+                        html.Button(
+                            "Close artist details",
+                            id="overview-artist-close",
+                            n_clicks=0,
+                            type="button",
+                            className="btn btn-outline-info",
+                            style={} if selected_artist else {"display": "none"},
+                            **{"aria-controls": "overview-artist-detail"},
+                        ),
+                        html.Div(
+                            id="overview-artist-detail",
+                            style={"marginTop": "8px"},
+                            **{"aria-live": "polite"},
+                        ),
+                        create_section_header("Song Details"),
+                        song_buttons,
+                        html.Button(
+                            "Close song details",
+                            id="overview-song-close",
+                            n_clicks=0,
+                            type="button",
+                            className="btn btn-outline-info",
+                            style={} if selected_song else {"display": "none"},
+                            **{"aria-controls": "overview-song-detail"},
+                        ),
+                        html.Div(
+                            id="overview-song-detail",
+                            style={"marginTop": "8px"},
+                            **{"aria-live": "polite"},
+                        ),
+                        create_section_header("Album Details"),
+                        album_buttons,
+                        html.Button(
+                            "Close album details",
+                            id="overview-album-close",
+                            n_clicks=0,
+                            type="button",
+                            className="btn btn-outline-info",
+                            style={} if selected_album else {"display": "none"},
+                            **{"aria-controls": "overview-album-detail"},
+                        ),
+                        html.Div(
+                            id="overview-album-detail",
+                            style={"marginTop": "8px"},
+                            **{"aria-live": "polite"},
+                        ),
+                    ],
+                    style={"marginTop": "32px", "minWidth": "0"},
+                    **{"aria-labelledby": "overview-details-heading"},
                 ),
-                # Stores for button selection state
-                dcc.Store(id="overview-selected-artist", data=None),
-                dcc.Store(id="overview-selected-song", data=None),
-                dcc.Store(id="overview-selected-album", data=None),
+                html.Section(
+                    [
+                        html.H3("Listening behaviour", id="overview-behaviour-heading"),
+                        create_section_header("Daily Listening Behaviour"),
+                        day_highlight_row,
+                        html.P(
+                            "Clocks show average minutes per UTC hour per calendar day, including skips. "
+                            "Each clock divides by the inclusive calendar days in its observed contribution span: "
+                            "the first to last UTC dates containing allocated listening or an included record end, including zero-duration records. "
+                            "Only silent days inside that span count; window edges without observations do not count. "
+                            "Dates are not evidence of complete history or your historical timezone. "
+                            "Records without a usable UTC end date cannot be placed on the clocks and are excluded. "
+                            "Filters select UTC record-end dates and include whole intervals, even before the first selected date. "
+                            "Records ending outside the filter are excluded even if they overlap it. "
+                            "Last 12 Months selects the 12 calendar months ending today in UTC. "
+                            "These corrected clocks replace the previous inconsistent hourly and averaging calculations.",
+                            style={"color": TEXT_SECONDARY},
+                        ),
+                        self._build_listening_clock(),
+                        create_section_header("Weekly Listening Behaviour"),
+                        week_highlight_row,
+                        (
+                            self._build_day_of_week(daily)
+                            if self._all_time is None
+                            else self._build_period_patterns()
+                        ),
+                    ],
+                    style={"marginTop": "32px", "minWidth": "0"},
+                    **{"aria-labelledby": "overview-behaviour-heading"},
+                ),
             ]
         )
 
@@ -387,8 +531,19 @@ class OverviewTab:
             Input("genres-year", "value"),
             Input("genres-dates", "start_date"),
             Input("genres-dates", "end_date"),
+            State("overview-selected-artist", "data"),
+            State("overview-selected-song", "data"),
+            State("overview-selected-album", "data"),
         )
-        def render_overview(period, year, start_date, end_date):
+        def render_overview(
+            period,
+            year,
+            start_date,
+            end_date,
+            selected_artist,
+            selected_song,
+            selected_album,
+        ):
             try:
                 selected = self._selected_tab(period, year, start_date, end_date)
             except ValueError:
@@ -400,7 +555,12 @@ class OverviewTab:
                     "Dates are unavailable for this history.",
                     style={"color": TEXT_SECONDARY},
                 )
-            return selected.get_layout()
+            return selected.get_layout(
+                selected_artist,
+                selected_song,
+                selected_album,
+                (period, year, start_date, end_date),
+            )
 
     # ── Callback registration ────────────────────────────────────────────
 
@@ -414,76 +574,103 @@ class OverviewTab:
         @app.callback(
             Output("overview-selected-artist", "data"),
             Input({"type": "overview-artist-btn", "index": ALL}, "n_clicks"),
+            Input("overview-artist-close", "n_clicks"),
             State("overview-selected-artist", "data"),
             prevent_initial_call=True,
         )
-        def toggle_artist_btn(n_clicks_list, current):
-            if not ctx.triggered_id or not any(n_clicks_list or []):
+        def toggle_artist_btn(n_clicks_list, close_clicks, current):
+            if ctx.triggered_id == "overview-artist-close":
+                return None if close_clicks else no_update
+            if not isinstance(ctx.triggered_id, dict) or not any(n_clicks_list or []):
                 return no_update
             clicked = ctx.triggered_id["index"]
             return None if current == clicked else clicked
 
         @app.callback(
             Output({"type": "overview-artist-btn", "index": ALL}, "style"),
+            Output({"type": "overview-artist-btn", "index": ALL}, "aria-pressed"),
+            Output("overview-artist-close", "style"),
             Input("overview-selected-artist", "data"),
+            Input("overview-render-generation", "data"),
             State({"type": "overview-artist-btn", "index": ALL}, "id"),
-            prevent_initial_call=True,
         )
-        def highlight_artist_btns(selected, ids):
-            return [
-                _BTN_ACTIVE_STYLE if bid["index"] == selected else _BTN_BASE_STYLE
-                for bid in ids
-            ]
+        def highlight_artist_btns(selected, generation, ids):
+            return (
+                [
+                    _BTN_ACTIVE_STYLE if bid["index"] == selected else _BTN_BASE_STYLE
+                    for bid in ids
+                ],
+                ["true" if bid["index"] == selected else "false" for bid in ids],
+                {} if selected else {"display": "none"},
+            )
 
         # ── Song buttons ─────────────────────────────────────────────────
         @app.callback(
             Output("overview-selected-song", "data"),
             Input({"type": "overview-song-btn", "index": ALL}, "n_clicks"),
+            Input("overview-song-close", "n_clicks"),
             State("overview-selected-song", "data"),
             prevent_initial_call=True,
         )
-        def toggle_song_btn(n_clicks_list, current):
-            if not ctx.triggered_id or not any(n_clicks_list or []):
+        def toggle_song_btn(n_clicks_list, close_clicks, current):
+            if ctx.triggered_id == "overview-song-close":
+                return None if close_clicks else no_update
+            if not isinstance(ctx.triggered_id, dict) or not any(n_clicks_list or []):
                 return no_update
             clicked = ctx.triggered_id["index"]
             return None if current == clicked else clicked
 
         @app.callback(
             Output({"type": "overview-song-btn", "index": ALL}, "style"),
+            Output({"type": "overview-song-btn", "index": ALL}, "aria-pressed"),
+            Output("overview-song-close", "style"),
             Input("overview-selected-song", "data"),
+            Input("overview-render-generation", "data"),
             State({"type": "overview-song-btn", "index": ALL}, "id"),
-            prevent_initial_call=True,
         )
-        def highlight_song_btns(selected, ids):
-            return [
-                _BTN_ACTIVE_STYLE if bid["index"] == selected else _BTN_BASE_STYLE
-                for bid in ids
-            ]
+        def highlight_song_btns(selected, generation, ids):
+            return (
+                [
+                    _BTN_ACTIVE_STYLE if bid["index"] == selected else _BTN_BASE_STYLE
+                    for bid in ids
+                ],
+                ["true" if bid["index"] == selected else "false" for bid in ids],
+                {} if selected else {"display": "none"},
+            )
 
         # ── Album buttons ────────────────────────────────────────────────
         @app.callback(
             Output("overview-selected-album", "data"),
             Input({"type": "overview-album-btn", "index": ALL}, "n_clicks"),
+            Input("overview-album-close", "n_clicks"),
             State("overview-selected-album", "data"),
             prevent_initial_call=True,
         )
-        def toggle_album_btn(n_clicks_list, current):
-            if not ctx.triggered_id or not any(n_clicks_list or []):
+        def toggle_album_btn(n_clicks_list, close_clicks, current):
+            if ctx.triggered_id == "overview-album-close":
+                return None if close_clicks else no_update
+            if not isinstance(ctx.triggered_id, dict) or not any(n_clicks_list or []):
                 return no_update
             clicked = ctx.triggered_id["index"]
             return None if current == clicked else clicked
 
         @app.callback(
             Output({"type": "overview-album-btn", "index": ALL}, "style"),
+            Output({"type": "overview-album-btn", "index": ALL}, "aria-pressed"),
+            Output("overview-album-close", "style"),
             Input("overview-selected-album", "data"),
+            Input("overview-render-generation", "data"),
             State({"type": "overview-album-btn", "index": ALL}, "id"),
-            prevent_initial_call=True,
         )
-        def highlight_album_btns(selected, ids):
-            return [
-                _BTN_ACTIVE_STYLE if bid["index"] == selected else _BTN_BASE_STYLE
-                for bid in ids
-            ]
+        def highlight_album_btns(selected, generation, ids):
+            return (
+                [
+                    _BTN_ACTIVE_STYLE if bid["index"] == selected else _BTN_BASE_STYLE
+                    for bid in ids
+                ],
+                ["true" if bid["index"] == selected else "false" for bid in ids],
+                {} if selected else {"display": "none"},
+            )
 
     def _register_detail_callbacks(self, app) -> None:
         """Register callbacks that render detail panels for buttons.
@@ -494,15 +681,17 @@ class OverviewTab:
         @app.callback(
             Output("overview-artist-detail", "children"),
             Input("overview-selected-artist", "data"),
-            Input("genres-period", "value"),
-            Input("genres-year", "value"),
-            Input("genres-dates", "start_date"),
-            Input("genres-dates", "end_date"),
+            Input("overview-render-generation", "data"),
         )
-        def render_artist_detail(artist_name, period, year, start_date, end_date):
-            if not artist_name:
+        def render_artist_detail(artist_name, period_ready):
+            if (
+                not artist_name
+                or not isinstance(period_ready, dict)
+                or not period_ready.get("period")
+            ):
                 return html.Div()
             try:
+                period, year, start_date, end_date = period_ready["period"]
                 return self._selected_tab(
                     period, year, start_date, end_date
                 )._build_artist_detail(artist_name)
@@ -512,15 +701,17 @@ class OverviewTab:
         @app.callback(
             Output("overview-song-detail", "children"),
             Input("overview-selected-song", "data"),
-            Input("genres-period", "value"),
-            Input("genres-year", "value"),
-            Input("genres-dates", "start_date"),
-            Input("genres-dates", "end_date"),
+            Input("overview-render-generation", "data"),
         )
-        def render_song_detail(song_key, period, year, start_date, end_date):
-            if not song_key:
+        def render_song_detail(song_key, period_ready):
+            if (
+                not song_key
+                or not isinstance(period_ready, dict)
+                or not period_ready.get("period")
+            ):
                 return html.Div()
             try:
+                period, year, start_date, end_date = period_ready["period"]
                 return self._selected_tab(
                     period, year, start_date, end_date
                 )._build_song_detail(song_key)
@@ -530,15 +721,17 @@ class OverviewTab:
         @app.callback(
             Output("overview-album-detail", "children"),
             Input("overview-selected-album", "data"),
-            Input("genres-period", "value"),
-            Input("genres-year", "value"),
-            Input("genres-dates", "start_date"),
-            Input("genres-dates", "end_date"),
+            Input("overview-render-generation", "data"),
         )
-        def render_album_detail(album_key, period, year, start_date, end_date):
-            if not album_key:
+        def render_album_detail(album_key, period_ready):
+            if (
+                not album_key
+                or not isinstance(period_ready, dict)
+                or not period_ready.get("period")
+            ):
                 return html.Div()
             try:
+                period, year, start_date, end_date = period_ready["period"]
                 album_name, artist_name = json.loads(album_key)
                 return self._selected_tab(
                     period, year, start_date, end_date
@@ -623,6 +816,7 @@ class OverviewTab:
         btn_type: str,
         title: str,
         artist_col: str | None = None,
+        selected: str | None = None,
     ) -> html.Div:
         """Build a row of clickable buttons for top items.
 
@@ -631,6 +825,7 @@ class OverviewTab:
         :param btn_type: Pattern-matching type string
         :param title: Section title
         :param artist_col: Optional column to append as "- artist" in label
+        :param selected: Selected identity, if any
         :return: Div with button row
         """
         if df.empty:
@@ -648,17 +843,25 @@ class OverviewTab:
                 else name
             )
             buttons.append(
-                html.Span(
+                html.Button(
                     label,
                     id={"type": btn_type, "index": index},
+                    type="button",
                     n_clicks=0,
-                    style=_BTN_BASE_STYLE,
+                    style=_BTN_ACTIVE_STYLE if index == selected else _BTN_BASE_STYLE,
+                    className="btn btn-outline-info",
+                    **{
+                        "aria-pressed": "true" if index == selected else "false",
+                        "aria-controls": btn_type.replace("-btn", "-detail"),
+                    },
                 )
             )
 
         return html.Div(
             buttons,
             style={"marginBottom": "8px"},
+            role="group",
+            **{"aria-label": title},
         )
 
     # ── Detail builders (selected period, yearly bars) ───────────────────

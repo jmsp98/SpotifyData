@@ -26,7 +26,14 @@ def _request(dashboard, output, year, detail=None, period="year"):
         {"id": "genres-dates", "property": "end_date", "value": None},
     ]
     if detail is not None:
-        inputs.insert(0, {"id": detail[0], "property": "data", "value": detail[1]})
+        inputs = [
+            {"id": detail[0], "property": "data", "value": detail[1]},
+            {
+                "id": "overview-render-generation",
+                "property": "data",
+                "value": {"id": "test", "period": [period, year, None, None]},
+            },
+        ]
     if output == "albums-results":
         output = "albums-results-data"
         inputs.append(
@@ -40,7 +47,18 @@ def _request(dashboard, output, year, detail=None, period="year"):
                 "output": f"{output}.{prop}",
                 "outputs": {"id": output, "property": prop},
                 "inputs": inputs,
-                "state": [],
+                "state": (
+                    [
+                        {
+                            "id": f"overview-selected-{kind}",
+                            "property": "data",
+                            "value": None,
+                        }
+                        for kind in ("artist", "song", "album")
+                    ]
+                    if output == "overview-content"
+                    else []
+                ),
                 "changedPropIds": ["genres-year.value"],
             },
         )

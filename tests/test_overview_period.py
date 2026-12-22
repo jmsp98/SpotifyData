@@ -17,13 +17,40 @@ _getaddrinfo = socket.getaddrinfo
 
 
 def _request(client, output, inputs):
+    if output in {
+        "overview-artist-detail",
+        "overview-song-detail",
+        "overview-album-detail",
+    }:
+        inputs = [
+            inputs[0],
+            {
+                "id": "overview-render-generation",
+                "property": "data",
+                "value": {
+                    "id": "test",
+                    "period": [entry["value"] for entry in inputs[1:]],
+                },
+            },
+        ]
     response = client.post(
         "/_dash-update-component",
         json={
             "output": f"{output}.children",
             "outputs": {"id": output, "property": "children"},
             "inputs": inputs,
-            "state": [],
+            "state": (
+                [
+                    {
+                        "id": f"overview-selected-{kind}",
+                        "property": "data",
+                        "value": None,
+                    }
+                    for kind in ("artist", "song", "album")
+                ]
+                if output == "overview-content"
+                else []
+            ),
             "changedPropIds": [f"{inputs[0]['id']}.{inputs[0]['property']}"],
         },
     )
@@ -202,9 +229,14 @@ def test_all_time_layout_clock_includes_skips(pipeline_data, monkeypatch):
 
     monkeypatch.setattr(overview, "datetime", FixedClock)
     layout = OverviewTab(pipeline_data).get_layout()
-    clock = next(
+    behaviour = next(
         child
         for child in layout.children
+        if getattr(child, "aria-labelledby", None) == "overview-behaviour-heading"
+    )
+    clock = next(
+        child
+        for child in behaviour.children
         if getattr(child, "children", None)
         and isinstance(child.children, list)
         and len(child.children) == 2
@@ -470,14 +502,24 @@ def test_delayed_detail_cannot_reappear_after_period_change(
     started = threading.Event()
     release = threading.Event()
     armed = threading.Event()
+    delay_lock = threading.Lock()
     if not delay_on_period_change:
         armed.set()
     original = OverviewTab._build_song_detail
 
     def delayed_detail(tab, key):
-        if armed.is_set() and json.loads(key) == ["Solo", "Mixer"]:
-            started.set()
-            assert release.wait(10)
+        should_delay = False
+        if (
+            armed.is_set()
+            and json.loads(key) == ["Solo", "Mixer"]
+            and "Solo" in tab._data["valid_plays"]["trackName"].values
+        ):
+            with delay_lock:
+                if not started.is_set():
+                    started.set()
+                    should_delay = True
+        if should_delay:
+            assert release.wait(30)
         return original(tab, key)
 
     monkeypatch.setattr(OverviewTab, "_build_song_detail", delayed_detail)
@@ -530,16 +572,42 @@ def test_delayed_detail_cannot_reappear_after_period_change(
                     assert started.is_set()
                 page.locator("#genres-period").click()
                 page.get_by_text("Year", exact=True).click()
+                expect(content).to_contain_text("Selected period")
                 if delay_on_period_change:
                     for _ in range(100):
                         if started.is_set():
                             break
                         page.wait_for_timeout(100)
                     assert started.is_set()
+                else:
+                    expect(page.locator("#overview-song-detail")).to_contain_text(
+                        "Solo by Mixer"
+                    )
                 page.locator("#genres-year").click()
                 page.get_by_text("2023", exact=True).click()
                 expect(content).to_contain_text("Selected period")
                 expect(content).not_to_contain_text("Solo")
+                expect(page.locator("#overview-song-detail")).to_contain_text(
+                    "No data for this song"
+                )
+                assert page.get_by_role(
+                    "button", name="Close song details"
+                ).is_visible()
+                page.evaluate(
+                    """() => {
+                        window.staleDetailSeen = false;
+                        window.detailObserver = new MutationObserver(() => {
+                            if (document.querySelector('#overview-song-detail')
+                                ?.textContent.includes('Solo by Mixer')) {
+                                window.staleDetailSeen = true;
+                            }
+                        });
+                        window.detailObserver.observe(
+                            document.querySelector('#overview-song-detail'),
+                            {childList: true, subtree: true, characterData: true}
+                        );
+                    }"""
+                )
                 with page.expect_response(
                     lambda response: (
                         response.request.method == "POST"
@@ -547,9 +615,20 @@ def test_delayed_detail_cannot_reappear_after_period_change(
                         in (response.request.post_data or "")
                         and "Solo" in (response.request.post_data or "")
                     )
-                ):
+                ) as delayed_response:
                     release.set()
-                expect(page.locator("#overview-song-detail")).to_be_empty()
+                assert delayed_response.value.finished() is None
+                page.evaluate(
+                    """() => new Promise(resolve =>
+                        requestAnimationFrame(() => requestAnimationFrame(resolve)))"""
+                )
+                expect(page.locator("#overview-song-detail")).to_contain_text(
+                    "No data for this song"
+                )
+                assert not page.evaluate("window.staleDetailSeen")
+                page.evaluate("window.detailObserver.disconnect()")
+                page.get_by_role("button", name="Close song details").click()
+                expect(page.locator("#overview-song-detail")).to_have_text("")
             finally:
                 release.set()
                 browser.close()
