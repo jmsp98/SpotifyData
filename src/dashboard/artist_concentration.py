@@ -37,7 +37,7 @@ def build_artist_concentration(expanded_plays: pd.DataFrame) -> html.Section:
 
     return html.Section(
         [
-            html.H2("Artist concentration"),
+            html.H2("Artist concentration", id="artist-concentration-heading"),
             html.P(
                 "Artists are ranked by the same expanded qualifying-play counts as the "
                 "artist table. For each share, the numerator is the rows credited to "
@@ -65,4 +65,5 @@ def build_artist_concentration(expanded_plays: pd.DataFrame) -> html.Section:
         ],
         id="artist-concentration",
         style={"color": WHITE, "overflowWrap": "anywhere"},
+        **{"aria-labelledby": "artist-concentration-heading"},
     )

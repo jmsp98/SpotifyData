@@ -215,17 +215,29 @@ class OverviewTab:
                     create_stat_card(
                         "Most Listened Artist",
                         top_artist_name,
-                        subtitle=f"{format_number(top_artist_plays)} plays",
+                        subtitle=(
+                            f"{format_number(top_artist_plays)} plays"
+                            if not artists.empty
+                            else "No ranked artists available in this period."
+                        ),
                     ),
                     create_stat_card(
                         "Most Listened Song",
                         top_song_track,
-                        subtitle=f"{top_song_artist} - {format_number(top_song_plays)} plays",
+                        subtitle=(
+                            f"{top_song_artist} - {format_number(top_song_plays)} plays"
+                            if not songs.empty
+                            else "No ranked songs available in this period."
+                        ),
                     ),
                     create_stat_card(
                         "Most Listened Album",
                         top_album_name,
-                        subtitle=f"{top_album_artist} - {format_number(top_album_plays)} plays",
+                        subtitle=(
+                            f"{top_album_artist} - {format_number(top_album_plays)} plays"
+                            if top_album_plays
+                            else "No eligible album with at least five distinct tracks in this period."
+                        ),
                     ),
                 ]
             ],
@@ -249,12 +261,20 @@ class OverviewTab:
                 create_stat_card(
                     "Most Listened Day",
                     most_day_date,
-                    subtitle=f"{most_day_hours:.1f} hours",
+                    subtitle=(
+                        f"{most_day_hours:.1f} hours"
+                        if not daily.empty
+                        else "No included records in this period."
+                    ),
                 ),
                 create_stat_card(
                     "Most Played In A Day",
                     most_played_song,
-                    subtitle=f"{most_played_artist} - {most_played_count} plays - {most_played_date}",
+                    subtitle=(
+                        f"{most_played_artist} - {most_played_count} plays - {most_played_date}"
+                        if most_played_date
+                        else "No ranked song plays available in this period."
+                    ),
                 ),
             ]
         )
@@ -274,12 +294,20 @@ class OverviewTab:
                 create_stat_card(
                     "Most Listened Week",
                     week_start,
-                    subtitle=f"{week_end} - {format_number(week_plays)} plays",
+                    subtitle=(
+                        f"{week_end} - {format_number(week_plays)} plays"
+                        if week_end
+                        else "No qualifying plays in this period."
+                    ),
                 ),
                 create_stat_card(
                     "Most Played In A Week",
                     week_song,
-                    subtitle=f"{week_song_artist} - {week_song_plays} plays - {week_song_start} to {week_song_end}",
+                    subtitle=(
+                        f"{week_song_artist} - {week_song_plays} plays - {week_song_start} to {week_song_end}"
+                        if week_song_start
+                        else "No ranked song plays available in this period."
+                    ),
                 ),
             ]
         )
@@ -351,8 +379,10 @@ class OverviewTab:
                     style={"color": TEXT_SECONDARY},
                 ),
                 html.P(
-                    "Records are selected by their UTC end date. Daily listening charts, streaks and the most listened day use local dates; "
-                    "play highlights use UTC dates. Listening time includes skips.",
+                    "Records are selected by their UTC end date. Daily listening charts, streaks and the most listened day use estimated local dates "
+                    "based on the connection country's first time zone when available, otherwise UTC. "
+                    "Play day and week highlights use UTC end dates, so dates can differ; "
+                    "the estimated local date may not reflect your actual time zone. Listening time includes skips.",
                     style={"color": TEXT_SECONDARY},
                 ),
                 html.P(
@@ -391,6 +421,11 @@ class OverviewTab:
                             style={"color": TEXT_SECONDARY},
                         ),
                         highlight_row,
+                        html.P(
+                            "Album highlights and rankings require at least five distinct "
+                            "tracks with qualifying plays in the period.",
+                            style={"color": TEXT_SECONDARY},
+                        ),
                         milestone_section(
                             (self._all_time or self._data)["records"],
                             (
@@ -425,6 +460,7 @@ class OverviewTab:
                         html.H3(
                             "Rankings and details",
                             id="overview-details-heading",
+                            tabIndex=-1,
                         ),
                         create_section_header(
                             "Top 20 — All Time"
@@ -829,7 +865,10 @@ class OverviewTab:
         :return: Div with button row
         """
         if df.empty:
-            return html.Div()
+            return html.Div(
+                f"No ranked {title.removeprefix('Top 20 ').lower()} available in this period.",
+                style={"color": TEXT_SECONDARY},
+            )
 
         buttons = []
         for _, row in df.iterrows():
@@ -1291,7 +1330,7 @@ class OverviewTab:
                 fillcolor="rgba(34, 211, 238, 0.3)",
                 name="Weekly",
                 showlegend=False,
-                hovertemplate="%{x|%B %d, %Y}<br>%{y:.1f} hours<extra></extra>",
+                hovertemplate="%{x|%d %B %Y}<br>%{y:.1f} hours<extra></extra>",
             )
         )
         fig.update_layout(
