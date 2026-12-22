@@ -367,8 +367,8 @@ identified blobs, not measurements of the revised code.
 
 The revised common workload is decision support for further investigation only.
 It does not complete #56's representative-benchmark criteria or select a
-production architecture. No revised benchmark results are claimed here. The
-previous tables are historical observations for their identified sources only.
+production architecture. The previous tables are historical observations for
+their identified sources only; the coordinator's subsequent run is below.
 
 From `prototypes/catalogue_experiment`, bounded commands on a Unix local
 filesystem, with no external input or network access:
@@ -451,3 +451,33 @@ needs representative, predeclared common workloads and source completeness,
 realistic reviewed candidate recall and accuracy, time/memory/peak disk including
 all temporary locations, controlled machine-specific limits, source licensing,
 incremental refresh, interruption recovery and safe publication evidence.
+
+### Coordinator Repeated Run
+
+The coordinator reported running `common_workload.py` at commit
+`2522f5ef89c580c8b96141afb4d11f3735fa1869`: three trials, 15 workers and
+1,000 generated records per synthetic source. Reported SHA-256 hashes of the
+workload code were:
+
+| File | SHA-256 |
+| --- | --- |
+| `common_workload.py` | `21045408a2b08d8477b852a156412804c9382279ef16a0dfa791ff84064e5e59` |
+| `catalogue.py` | `e239633c6e17f270870f207b996d3e7b97416e2c32266c9740d3a8f2f53d6eb6` |
+| `alternatives.py` | `99e712d3dd7af5b75d2b93e4b9c0c209d466f813e812f0d6446290f1c503224c` |
+
+The reported environment was Python 3.12.14, SQLite 3.53.1 and macOS 15.5
+arm64. Cache, filesystem and machine load were uncontrolled, and a browser job
+ran simultaneously. Three strategy-order rotations are not balanced. Each
+reported source refresh scanned 1,000 generated records; all 15 workers passed
+the prior-state check after an injected ordinary exception. Streaming has no
+published catalogue, so its preservation check is trivial. The coordinator
+reported worker-lifetime peak RSS of approximately 23.07-25.79 MB, sampled
+peak scratch space of 7,884-327,372 bytes and a full-index database of 159,744
+bytes. These are aggregate reported ranges, not independently verified per-run
+measurements; no unreported timings or strategy rankings are inferred.
+
+Monitored elapsed time and internally monitored scan paths represent unequal
+workloads, including source regeneration. The tiny synthetic fixture, sampled
+stop checks and sampled apparent disk peaks do not establish hard resource
+limits or real-source feasibility. The ordinary exception is not a power-loss
+or crash-durability test. No production architecture decision follows.
