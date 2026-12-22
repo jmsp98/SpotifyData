@@ -1,10 +1,9 @@
 """Fabricated, in-memory orchestration; never connected to the application."""
 
-from collections import Counter
 from dataclasses import dataclass
 from typing import Literal
 
-from prototypes.release_classification import Label, ReleaseCandidate, classify
+from prototypes.release_classification import ReleaseCandidate
 from src.pipeline.identity_corrections import Decision, Inspection
 from src.pipeline.identity_evidence import Identifier, RecordingCandidate
 from src.pipeline.identity_review import IdentityReview, IdentityReviewer, Observation
@@ -35,38 +34,6 @@ class HistoricalDecision:
     query: Identifier
     candidate: Identifier
     decision: Decision
-
-
-@dataclass(frozen=True)
-class CurrentIdentityApproval:
-    """Caller assertion over an exact synthetic pair and current review snapshot.
-
-    This is not a verified identity decision or a production authorisation.
-    """
-
-    query: Observation[RecordingCandidate]
-    candidate: ReleaseObservation
-    review: IdentityReview
-    rationale: str
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.query, Observation):
-            raise TypeError("approval query must be an Observation")
-        if not isinstance(self.candidate, ReleaseObservation):
-            raise TypeError("approval candidate must be a ReleaseObservation")
-        if not isinstance(self.review, IdentityReview):
-            raise TypeError("approval review must be an IdentityReview")
-        if not isinstance(self.rationale, str) or not self.rationale.strip():
-            raise ValueError("approval requires a rationale")
-
-
-@dataclass(frozen=True)
-class ProvisionalLabel:
-    """Synthetic label with its source observation and caller approval."""
-
-    label: Label
-    candidate: ReleaseObservation
-    approval: CurrentIdentityApproval
 
 
 class _MemoryDecisions:
@@ -108,14 +75,13 @@ class _MemoryDecisions:
 
 @dataclass(frozen=True)
 class RecordResult:
-    """Caller assertions, identity evidence and optional synthetic label."""
+    """Unvalidated caller assertions and identity evidence, not a classification."""
 
     caller_asserted_record: SyntheticRecord
     review: IdentityReview
-    genre_state: Literal["unresolved", "provisional"] = "unresolved"
-    style_state: Literal["unresolved", "provisional"] = "unresolved"
+    genre_state: Literal["unresolved"] = "unresolved"
+    style_state: Literal["unresolved"] = "unresolved"
     artist_estimate_state: Literal["unresolved"] = "unresolved"
-    provisional_label: ProvisionalLabel | None = None
 
 
 @dataclass(frozen=True)
@@ -129,7 +95,7 @@ class Measures:
 
 @dataclass(frozen=True)
 class LabelMeasures:
-    """Synthetic included denominator, provisional and unresolved counts."""
+    """Included denominator and unresolved counts; no labels are transferred."""
 
     total: Measures
     provisional: Measures
@@ -139,7 +105,7 @@ class LabelMeasures:
 
 @dataclass(frozen=True)
 class FlowResult:
-    """Fabricated record evidence and aggregate synthetic measures."""
+    """Fabricated record evidence and aggregate unresolved measures."""
 
     records: tuple[RecordResult, ...]
     genre: LabelMeasures
@@ -154,87 +120,16 @@ def _measures(records: list[RecordResult]) -> Measures:
     )
 
 
-def _label_measures(records: list[RecordResult], kind: str) -> LabelMeasures:
-    provisional = [
-        record
-        for record in records
-        if record.provisional_label is not None
-        and record.provisional_label.label.kind == kind
-    ]
-    unresolved = [
-        record
-        for record in records
-        if record.provisional_label is None
-        or record.provisional_label.label.kind != kind
-    ]
-    labels = {record.provisional_label.label.value for record in provisional}
-    return LabelMeasures(
-        _measures(records),
-        _measures(provisional),
-        _measures(unresolved),
-        {
-            value: _measures(
-                [
-                    record
-                    for record in provisional
-                    if record.provisional_label.label.value == value
-                ]
-            )
-            for value in labels
-        },
-    )
-
-
-def _provisional_label(
-    record: SyntheticRecord,
-    review: IdentityReview,
-    approvals: tuple[CurrentIdentityApproval, ...],
-) -> ProvisionalLabel | None:
-    if len(record.candidates) != 1 or review.ambiguous or review.missing_keys:
-        return None
-    candidate = record.candidates[0]
-    reviewed = review.candidates[0]
-    if not reviewed.decision_available or reviewed.historical_decision == "rejected":
-        return None
-    matching = [
-        approval
-        for approval in approvals
-        if approval.query == record.query
-        and approval.candidate == candidate
-        and approval.review == review
-    ]
-    if len(matching) != 1:
-        return None
-    release = candidate.release
-    # Textual agreement alone cannot distinguish namesakes, even with an approval.
-    identifiers = set(record.query.description.identifiers)
-    if not identifiers or identifiers != set(release.recording.identifiers):
-        return None
-    if release.compilation != "non_compilation" or len(release.labels) != 1:
-        return None
-    classification = classify(
-        record.query.description, (release,), search_scope=record.search_scope
-    )
-    if (
-        len(classification.labels) != 1
-        or classification.labels[0].disposition != "provisional"
-    ):
-        return None
-    return ProvisionalLabel(release.labels[0], candidate, matching[0])
-
-
 def run(
     records: tuple[SyntheticRecord, ...],
     *,
     history: tuple[HistoricalDecision, ...] = (),
-    approvals: tuple[CurrentIdentityApproval, ...] = (),
 ) -> FlowResult:
-    """Review fabricated candidates and optionally emit a synthetic label.
+    """Review fabricated candidates and abstain from classification.
 
-    :param records: Included synthetic records with unique occurrence observation keys.
+    :param records: Included synthetic music records, each with a finite candidate set.
     :param history: Optional historical direct decisions, never current assessments.
-    :param approvals: Explicit caller assertions over exact current review snapshots.
-    :return: Per-record evidence and synthetic record, play and time denominators.
+    :return: Per-record evidence and unresolved record, play and time denominators.
     """
     if not isinstance(records, tuple) or not all(
         isinstance(record, SyntheticRecord) for record in records
@@ -242,17 +137,7 @@ def run(
         raise TypeError("records must be a tuple of SyntheticRecord")
     if not isinstance(history, tuple):
         raise TypeError("history must be a tuple")
-    if not isinstance(approvals, tuple) or not all(
-        isinstance(approval, CurrentIdentityApproval) for approval in approvals
-    ):
-        raise TypeError("approvals must be a tuple of CurrentIdentityApproval")
     reviewer = IdentityReviewer(_MemoryDecisions(history))
-    occurrence_counts = Counter(
-        record.query.key
-        for record in records
-        if isinstance(record.query, Observation)
-        and isinstance(record.query.key, Identifier)
-    )
     results = []
     for record in records:
         if (
@@ -278,29 +163,10 @@ def run(
             ),
             search_scope=record.search_scope,
         )
-        label = (
-            _provisional_label(record, review, approvals)
-            if occurrence_counts[record.query.key] == 1
-            else None
-        )
-        results.append(
-            RecordResult(
-                record,
-                review,
-                (
-                    "provisional"
-                    if label and label.label.kind == "genre"
-                    else "unresolved"
-                ),
-                (
-                    "provisional"
-                    if label and label.label.kind == "style"
-                    else "unresolved"
-                ),
-                provisional_label=label,
-            )
-        )
+        results.append(RecordResult(record, review))
     output = tuple(results)
+    total = _measures(results)
+    measures = LabelMeasures(total, Measures(0, 0, 0), total, {})
     return FlowResult(
-        output, _label_measures(results, "genre"), _label_measures(results, "style")
+        output, measures, LabelMeasures(total, Measures(0, 0, 0), total, {})
     )
