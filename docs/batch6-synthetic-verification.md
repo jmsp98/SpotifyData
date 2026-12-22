@@ -18,12 +18,20 @@ The synthetic integration commit was `f26e179e6bb82291f2cc52f65b0d1fba8412ef34`,
 
 The reported full integration run, `RUN_BROWSER_TESTS=0 uv run pytest`, had **1,286 passed, 97 skipped**, with two timezone warnings. Browser tests were disabled in that run.
 
+## Integrated browser evidence
+
+At `f26e179e6bb82291f2cc52f65b0d1fba8412ef34`, a separate browser run reported **30 passed** across preview, Library, Overview and song loyalty journeys on desktop and mobile. It used synthetic fixtures, mocked or disabled providers, and external request blocking, including blocked stylesheets. No real data was used.
+
+```sh
+RUN_BROWSER_TESTS=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONDONTWRITEBYTECODE=1 PLAYWRIGHT_BROWSERS_PATH="/Users/jackpalmer/Library/Caches/ms-playwright" /Users/jackpalmer/Repos/SpotifyData/.venv/bin/python -m pytest -p no:cacheprovider -v tests/browser/test_period_artwork_preview_journey.py tests/browser/test_library_journey.py tests/browser/test_journeys.py::test_overview_period_and_details_survive_navigation tests/browser/test_song_loyalty_journey.py
+```
+
 ## Independent browser evidence
 
-These are separate runs, not a browser run on the exact integrated commit. They used synthetic data and mocks, with external CDN stylesheets blocked; no real data was used.
+These are separate runs from the integrated browser run above. They used synthetic data and mocks, with external CDN stylesheets blocked; no real data was used.
 
 - Preview: **2 passed** across desktop and mobile before a formatting-only commit hook. The browser run was not repeated after that hook; see [PR #167](https://github.com/jmsp98/SpotifyData/pull/167).
-- Library: **22 passed** across desktop and mobile, reported for `010f013`. However, [PR #177](https://github.com/jmsp98/SpotifyData/pull/177) describes the earlier run as preceding a final copy-only edit and says browser tests were not rerun there. The exact tested revision therefore remains uncertain.
+- Library: **22 passed** across desktop and mobile in a standalone run at `010f013`. An earlier pre-commit run also reported **22 passed**; [PR #177](https://github.com/jmsp98/SpotifyData/pull/177) describes that earlier run as preceding a final copy-only edit.
 - Dashboard: **9 passed** in synthetic desktop/mobile browser and delayed-detail checks at `ef00b7c`; see [PR #174](https://github.com/jmsp98/SpotifyData/pull/174).
 
 ## Observations and limits
