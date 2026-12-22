@@ -107,7 +107,14 @@ def test_overview_filters_crossing_dates_without_resetting_counters(history_dir)
                     {"id": "genres-dates", "property": "start_date", "value": None},
                     {"id": "genres-dates", "property": "end_date", "value": None},
                 ],
-                "state": [],
+                "state": [
+                    {
+                        "id": f"overview-selected-{kind}",
+                        "property": "data",
+                        "value": None,
+                    }
+                    for kind in ("artist", "song", "album")
+                ],
                 "changedPropIds": ["genres-period.value"],
             },
         )

@@ -17,13 +17,40 @@ _getaddrinfo = socket.getaddrinfo
 
 
 def _request(client, output, inputs):
+    if output in {
+        "overview-artist-detail",
+        "overview-song-detail",
+        "overview-album-detail",
+    }:
+        inputs = [
+            inputs[0],
+            {
+                "id": "overview-render-generation",
+                "property": "data",
+                "value": {
+                    "id": "test",
+                    "period": [entry["value"] for entry in inputs[1:]],
+                },
+            },
+        ]
     response = client.post(
         "/_dash-update-component",
         json={
             "output": f"{output}.children",
             "outputs": {"id": output, "property": "children"},
             "inputs": inputs,
-            "state": [],
+            "state": (
+                [
+                    {
+                        "id": f"overview-selected-{kind}",
+                        "property": "data",
+                        "value": None,
+                    }
+                    for kind in ("artist", "song", "album")
+                ]
+                if output == "overview-content"
+                else []
+            ),
             "changedPropIds": [f"{inputs[0]['id']}.{inputs[0]['property']}"],
         },
     )
@@ -202,9 +229,14 @@ def test_all_time_layout_clock_includes_skips(pipeline_data, monkeypatch):
 
     monkeypatch.setattr(overview, "datetime", FixedClock)
     layout = OverviewTab(pipeline_data).get_layout()
-    clock = next(
+    behaviour = next(
         child
         for child in layout.children
+        if getattr(child, "aria-labelledby", None) == "overview-behaviour-heading"
+    )
+    clock = next(
+        child
+        for child in behaviour.children
         if getattr(child, "children", None)
         and isinstance(child.children, list)
         and len(child.children) == 2
@@ -453,9 +485,11 @@ def test_clock_rolling_selection_uses_utc_dates_and_excludes_future(
 @pytest.mark.skipif(
     os.environ.get("RUN_BROWSER_TESTS") != "1", reason="Browser test is opt-in"
 )
-@pytest.mark.parametrize("delay_on_period_change", [False, True])
-def test_delayed_detail_cannot_reappear_after_period_change(
-    pipeline_data, monkeypatch, delay_on_period_change
+@pytest.mark.parametrize(
+    "scenario", ["selection_then_period", "period_then_period", "close"]
+)
+def test_delayed_detail_cannot_reappear_after_selection_or_period_change(
+    pipeline_data, monkeypatch, scenario
 ):
     from playwright.sync_api import expect, sync_playwright
     from werkzeug.serving import make_server
@@ -470,18 +504,39 @@ def test_delayed_detail_cannot_reappear_after_period_change(
     started = threading.Event()
     release = threading.Event()
     armed = threading.Event()
-    if not delay_on_period_change:
+    delay_lock = threading.Lock()
+    if scenario != "period_then_period":
         armed.set()
     original = OverviewTab._build_song_detail
 
     def delayed_detail(tab, key):
-        if armed.is_set() and json.loads(key) == ["Solo", "Mixer"]:
-            started.set()
-            assert release.wait(10)
+        should_delay = False
+        if (
+            armed.is_set()
+            and json.loads(key) == ["Solo", "Mixer"]
+            and "Solo" in tab._data["valid_plays"]["trackName"].values
+        ):
+            with delay_lock:
+                if not started.is_set():
+                    started.set()
+                    should_delay = True
+        if should_delay:
+            assert release.wait(30)
         return original(tab, key)
 
     monkeypatch.setattr(OverviewTab, "_build_song_detail", delayed_detail)
     dashboard = DashboardApp(pipeline_data)
+    dashboard._app.renderer = """var renderer = new DashRenderer({
+        request_post: (payload, response) => {
+            if (payload.output === 'overview-song-detail.children' &&
+                payload.inputs.some(input => input.id === 'overview-selected-song' &&
+                    input.value && JSON.stringify(JSON.parse(input.value)) ===
+                        JSON.stringify(['Solo', 'Mixer'])) &&
+                JSON.stringify(response).includes('Solo by Mixer')) {
+                window.delayedDetailProcessed = true;
+            }
+        }
+    });"""
     server = make_server("127.0.0.1", 0, dashboard.server, threaded=True)
     dashboard._authorities = {f"127.0.0.1:{server.server_port}"}
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -517,7 +572,7 @@ def test_delayed_detail_cannot_reappear_after_period_change(
                 ).click()
                 content = page.locator("#overview-content")
                 content.get_by_text("Solo - Mixer", exact=True).click()
-                if delay_on_period_change:
+                if scenario == "period_then_period":
                     expect(page.locator("#overview-song-detail")).to_contain_text(
                         "Solo by Mixer"
                     )
@@ -528,28 +583,106 @@ def test_delayed_detail_cannot_reappear_after_period_change(
                             break
                         page.wait_for_timeout(100)
                     assert started.is_set()
-                page.locator("#genres-period").click()
-                page.get_by_text("Year", exact=True).click()
-                if delay_on_period_change:
-                    for _ in range(100):
-                        if started.is_set():
-                            break
-                        page.wait_for_timeout(100)
-                    assert started.is_set()
-                page.locator("#genres-year").click()
-                page.get_by_text("2023", exact=True).click()
-                expect(content).to_contain_text("Selected period")
-                expect(content).not_to_contain_text("Solo")
+                close = page.get_by_role("button", name="Close song details")
+                if scenario == "close":
+                    expect(close).to_be_visible()
+                    with page.expect_response(
+                        lambda response: (
+                            response.request.method == "POST"
+                            and '"output":"overview-song-detail.children"'
+                            in (response.request.post_data or "")
+                            and any(
+                                item.get("id") == "overview-selected-song"
+                                and item.get("value") is None
+                                for item in json.loads(
+                                    response.request.post_data or "{}"
+                                ).get("inputs", [])
+                            )
+                        )
+                    ) as closed_response:
+                        close.click()
+                    assert closed_response.value.finished() is None
+                    assert closed_response.value.status == 200
+                    expect(close).to_be_hidden()
+                    expect(page.locator("#overview-song-detail")).to_have_text("")
+                    expect(
+                        content.get_by_role("button", name="Solo - Mixer")
+                    ).to_have_attribute("aria-pressed", "false")
+                else:
+                    page.locator("#genres-period").click()
+                    page.get_by_text("Year", exact=True).click()
+                    expect(content).to_contain_text("Selected period")
+                    if scenario == "period_then_period":
+                        for _ in range(100):
+                            if started.is_set():
+                                break
+                            page.wait_for_timeout(100)
+                        assert started.is_set()
+                    else:
+                        expect(page.locator("#overview-song-detail")).to_contain_text(
+                            "Solo by Mixer"
+                        )
+                    page.locator("#genres-year").click()
+                    page.get_by_text("2023", exact=True).click()
+                    expect(content).to_contain_text("Selected period")
+                    expect(content).not_to_contain_text("Solo")
+                    expect(page.locator("#overview-song-detail")).to_contain_text(
+                        "No data for this song"
+                    )
+                    expect(close).to_be_visible()
+                page.evaluate(
+                    """() => {
+                        window.staleDetailSeen = false;
+                        window.detailObserver = new MutationObserver(() => {
+                            if (document.querySelector('#overview-song-detail')
+                                ?.textContent.includes('Solo by Mixer')) {
+                                window.staleDetailSeen = true;
+                            }
+                        });
+                        window.detailObserver.observe(
+                            document.querySelector('#overview-song-detail'),
+                            {childList: true, subtree: true, characterData: true}
+                        );
+                    }"""
+                )
+                page.evaluate("window.delayedDetailProcessed = false")
                 with page.expect_response(
                     lambda response: (
                         response.request.method == "POST"
                         and '"output":"overview-song-detail.children"'
                         in (response.request.post_data or "")
-                        and "Solo" in (response.request.post_data or "")
+                        and any(
+                            item.get("id") == "overview-selected-song"
+                            and json.loads(item.get("value") or "null")
+                            == ["Solo", "Mixer"]
+                            for item in json.loads(
+                                response.request.post_data or "{}"
+                            ).get("inputs", [])
+                        )
                     )
-                ):
+                ) as delayed_response:
                     release.set()
-                expect(page.locator("#overview-song-detail")).to_be_empty()
+                assert delayed_response.value.finished() is None
+                assert delayed_response.value.status == 200
+                assert "Solo by Mixer" in delayed_response.value.text()
+                page.wait_for_function(
+                    "window.delayedDetailProcessed === true", timeout=5000
+                )
+                page.evaluate(
+                    """() => new Promise(resolve => setTimeout(resolve, 2000))"""
+                )
+                if scenario == "close":
+                    expect(page.locator("#overview-song-detail")).to_have_text("")
+                    expect(close).to_be_hidden()
+                else:
+                    expect(page.locator("#overview-song-detail")).to_contain_text(
+                        "No data for this song"
+                    )
+                assert not page.evaluate("window.staleDetailSeen")
+                page.evaluate("window.detailObserver.disconnect()")
+                if scenario != "close":
+                    close.click()
+                    expect(page.locator("#overview-song-detail")).to_have_text("")
             finally:
                 release.set()
                 browser.close()

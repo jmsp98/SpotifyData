@@ -412,7 +412,12 @@ def test_album_selection_preserves_identity_in_details(
                 "outputs": {"id": f"{tab}-selected-album", "property": "data"},
                 "inputs": [
                     {"id": pattern_id, "property": "n_clicks", "value": [1, 0, 0]}
-                ],
+                ]
+                + (
+                    [{"id": "overview-album-close", "property": "n_clicks", "value": 0}]
+                    if tab == "overview"
+                    else []
+                ),
                 "state": [
                     {"id": f"{tab}-selected-album", "property": "data", "value": None}
                 ],
@@ -429,7 +434,12 @@ def test_album_selection_preserves_identity_in_details(
                 "outputs": {"id": f"{tab}-selected-album", "property": "data"},
                 "inputs": [
                     {"id": pattern_id, "property": "n_clicks", "value": [2, 0, 0]}
-                ],
+                ]
+                + (
+                    [{"id": "overview-album-close", "property": "n_clicks", "value": 0}]
+                    if tab == "overview"
+                    else []
+                ),
                 "state": [
                     {
                         "id": f"{tab}-selected-album",
@@ -452,7 +462,13 @@ def test_album_selection_preserves_identity_in_details(
                 {"id": "music-in-full-current-year", "property": "data", "value": 2024}
             )
         else:
-            inputs.extend(_overview_all_time_inputs())
+            inputs.append(
+                {
+                    "id": "overview-render-generation",
+                    "property": "data",
+                    "value": {"id": "test", "period": ["all", None, None, None]},
+                }
+            )
         response = client.post(
             "/_dash-update-component",
             json={
@@ -503,10 +519,11 @@ def test_album_selection_preserves_identity_in_details(
 
 def _overview_all_time_inputs():
     return [
-        {"id": "genres-period", "property": "value", "value": "all"},
-        {"id": "genres-year", "property": "value", "value": None},
-        {"id": "genres-dates", "property": "start_date", "value": None},
-        {"id": "genres-dates", "property": "end_date", "value": None},
+        {
+            "id": "overview-render-generation",
+            "property": "data",
+            "value": {"id": "test", "period": ["all", None, None, None]},
+        },
     ]
 
 
