@@ -2,7 +2,7 @@
 
 ## Integration scope
 
-The synthetic integration commit was `f26e179e6bb82291f2cc52f65b0d1fba8412ef34`, based on `main` at `5a7fd7e`. Its history combines these branch heads:
+The earlier synthetic integration commit was `f26e179e6bb82291f2cc52f65b0d1fba8412ef34`, based on `main` at `5a7fd7e`. Its history combines these branch heads:
 
 | Work | Head |
 | --- | --- |
@@ -16,7 +16,23 @@ The synthetic integration commit was `f26e179e6bb82291f2cc52f65b0d1fba8412ef34`,
 | Evaluation | `bad65a6` |
 | Library | `010f013` |
 
-The reported full integration run, `RUN_BROWSER_TESTS=0 uv run pytest`, had **1,286 passed, 97 skipped**, with two timezone warnings. Browser tests were disabled in that run.
+The later integration commit `4e652c231e2b8383a394b2725e72acc3274a5984` includes that earlier integration and these published PR heads:
+
+| Work | Head |
+| --- | --- |
+| Lookup trace ([PR #179](https://github.com/jmsp98/SpotifyData/pull/179)) | `23b1191` |
+| Verification record ([PR #178](https://github.com/jmsp98/SpotifyData/pull/178)) | `59b307c` |
+| Classification accuracy ([PR #176](https://github.com/jmsp98/SpotifyData/pull/176)) | `a048eede` |
+
+This subsequent record update is not included in `4e652c2`. The PR heads above were combined in that integration; this does not mean the PRs were merged into `main`.
+
+## Test evidence
+
+- At `f26e179`, the reported full integration run, `RUN_BROWSER_TESTS=0 uv run pytest`, had **1,286 passed, 97 skipped**, with two timezone warnings. Browser tests were disabled in that run; it was not a full-suite result for `4e652c2`.
+- Focused #179 tests reported **23 passed** with browser extras installed. An initial run without Playwright had **4 failed**; the subsequent run passed after the dependency was available. These were non-browser tests.
+- At `4e652c2`, focused #176 tests reported **19 passed**.
+
+These runs used synthetic data, not personal data.
 
 ## Integrated browser evidence
 
@@ -39,7 +55,7 @@ These are separate runs from the integrated browser run above. They used synthet
 - The catalogue experiment documented in [PR #175](https://github.com/jmsp98/SpotifyData/pull/175) reported three trials across five strategies, with 1,000 generated records per source. Monitoring affected the measurements, and the small synthetic workload is not representative. Sampled checks and disk peaks are not hard resource limits; no production architecture or real-catalogue feasibility conclusion follows.
 - The cause of the Lookup browser observations remains unresolved; [PR #173](https://github.com/jmsp98/SpotifyData/pull/173) documents a bounded synthetic investigation, not a confirmed diagnosis.
 - The artwork service prototype is uncommitted and excluded from the integration. The parent reported mock regression tests reproducing a remembered-consent result-publication versus revocation race in the modified service worktree: **3 failed, 1 passed**. The status on original `main` was not independently verified. No actual provider or personal data was used. The earlier full suite did not test this excluded prototype.
-- The uncommitted trace is also excluded from the integration. The parent reported that the first trace failed handoff correlation and a corrected trace succeeded. In one synthetic, cold, 1,000-record desktop run, the reported heading wait was **0.278 s**, the `artist_wait_s` text-containment wait on the entire `#lookup-content` element was **5.841 s**, and end-to-end time was **6.190 s**. This text check does not measure artist visibility. Phase timings are observational and do not establish a cause; event delivery can lag actual browser events. Two CDN requests were blocked, and no real data was used.
+- The trace work was subsequently published as #179 and included in `4e652c2`. The parent reported that the first trace failed handoff correlation and a corrected trace succeeded. In one synthetic, cold, 1,000-record desktop run, the reported heading wait was **0.278 s**, the `artist_wait_s` text-containment wait on the entire `#lookup-content` element was **5.841 s**, and end-to-end time was **6.190 s**. This text check does not measure artist visibility. Phase timings are observational and do not establish a cause; event delivery can lag actual browser events. Two CDN requests were blocked, and no real data was used.
 - A second reported synthetic, cold, 1,000-record desktop run with an instrumented DOM probe returned success in **6.423 s**. Its pre-assertion probe took **6.062 s**, compared with the first trace's **5.841 s** text-containment wait. The probe shifts where time is observed; these separate runs are not a controlled comparison and establish no root cause. CDN requests were blocked, and no real data was used.
 - This record does not claim a provider UI, a real-data performance baseline, or hard resource limits.
 
