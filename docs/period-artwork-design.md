@@ -1,7 +1,18 @@
 # Period artwork: proposed consent boundary
 
-Status: design only. Period artwork is not enabled by this document. The
+Status: local preview only. On Overview, the collapsed period artwork preview
+lists up to ten artists for the selected year or custom UTC dates. It uses the
+same credited-artist play ranking as Overview: play-count ties are ordered by
+case-sensitive artist name, so ties at the ten-artist cutoff may be omitted. It
+does not consult the artwork service, its cache or either consent state. It is
+not a request or a grant, and selected-period artwork is unavailable. The
 existing dashboard and launcher remain limited to the all-time top 10 artists.
+
+The preview is recomputed from the selected inputs when expanded. It is only an
+informational display: asynchronous browser updates may temporarily show an
+older selection, so it must not be used as evidence of authorisation. It includes
+credited artists and shows inclusive UTC record-end dates. An empty or invalid
+selection does not fall back to all-time names.
 
 A useful first slice would let someone on Overview preview, locally, at most
 ten top artists for one selected year or custom UTC date range. Show the period
@@ -14,8 +25,9 @@ period. The one-off permission must not survive restart or permit other names,
 periods or albums. Show placeholders on misses or offline failures and attribute
 and link to TheAudioDB when displaying artwork.
 
-Confirmation should create a server-owned, single-use grant bound to the exact
-preview, browser session, selection and expiry. The service must enforce that
+Before any network feature is introduced, confirmation must create a
+server-owned, single-use grant bound to the exact preview, browser session,
+selection and expiry. The service must enforce that
 grant for each permitted artist, including cache access, queue admission, each
 network request and cache writes. It must not be possible to manufacture or
 extend the grant by changing client state. The all-time consent bit and cache
@@ -55,6 +67,16 @@ limitations must be disclosed rather than described as instant cancellation.
   mock services, including both remembered-consent states. No real network or
   listening history is needed. Browser ordering still needs an integration
   assessment before release.
+- The current `ArtworkService._submit` requires remembered consent even for
+  cache reads, deduplicates by returning shared futures and queues work against a
+  global generation. It has no per-session or per-selection grant, independent
+  cancellation, or active grant expiry. Reusing `fetch_artist` or cancelling a
+  returned future cannot satisfy the one-off boundary. A service-level design and
+  implementation must address these together before the preview can submit.
+- Show cache retention, reuse and deletion details before confirmation; disclose
+  that an already authorised request may start or finish after cancellation,
+  cannot be recalled, and images already sent to a browser may remain visible.
+  This disclosure does not itself solve the ordering or cancellation problems.
 
 The reverted PR #143 did not cancel its shared service futures on preview
 invalidation and required remembered consent. The uncommitted yearly launcher
