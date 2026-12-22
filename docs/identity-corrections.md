@@ -33,13 +33,22 @@ confirmed and rejected paths raises `DecisionConflict`; remove the conflicting
 decision before making a different choice. An explicit same-artist confirmation
 is not appropriate for group membership, collaborations or credit relationships.
 
-The database contains identifiers and decisions, which may themselves be sensitive;
-no names, evidence, raw history or API responses are stored. New database files are
-created with owner-only permissions; existing file permissions and directory access
-are the caller's responsibility. The SQLite database is not encrypted. Use a private,
-local, trusted directory, and do not commit, log or share it. No path is chosen by
-default. Callers must manage consent, backup, deletion and any provider-specific
-retention or disconnect rules, including deleting SQLite sidecar files when safe.
+The database contains identifiers and decisions, which may themselves be sensitive.
+It does not store descriptions or evidence, but identifiers are accepted verbatim:
+the store cannot prevent a caller from supplying names or provider metadata as keys.
+**This store is not approved for API-derived metadata, including provider identifiers,
+or any production integration.** Provider-specific retention and deletion policies
+and a safe identifier lifecycle must first be established and implemented. An opaque
+identifier is not necessarily non-sensitive or permitted to persist. The store has
+no automatic expiry or deletion on disconnect; `remove` deletes only the specified
+pair and does not provide either lifecycle guarantee.
+
+New database files are created with owner-only permissions; existing file permissions
+and directory access are the caller's responsibility. The SQLite database is not
+encrypted. Use a private, local, trusted directory, and do not commit, log or share
+it. No path is chosen by default. Callers must manage consent, backup, deletion and
+any provider-specific retention or disconnect rules, including deleting SQLite
+sidecar files when safe.
 SQLite deletion or `remove` is not guaranteed secure erasure from disk or backups.
 Unrecognised database versions or databases with unrelated tables are refused.
 

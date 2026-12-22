@@ -44,7 +44,7 @@ class Identifier:
 class ArtistCandidate:
     """One sourced artist description, not a resolved artist identity.
 
-    Names and kind are supplied observations, not universal alias or group rules.
+    Names, aliases and kind are supplied observations, not identity or group rules.
     The source is a caller-provided provenance reference, not a verified source.
     """
 
@@ -52,11 +52,13 @@ class ArtistCandidate:
     names: tuple[str, ...] = ()
     identifiers: tuple[Identifier, ...] = ()
     kind: str | None = None
+    aliases: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.source, str):
             raise TypeError("ArtistCandidate.source must be str")
         _validate_tuple("ArtistCandidate.names", self.names, str)
+        _validate_tuple("ArtistCandidate.aliases", self.aliases, str)
         _validate_tuple("ArtistCandidate.identifiers", self.identifiers, Identifier)
         if self.kind is not None and not isinstance(self.kind, str):
             raise TypeError("ArtistCandidate.kind must be str or None")
@@ -68,7 +70,8 @@ class RecordingCandidate:
 
     Credits are display labels, not resolved artists. Versions are free-text
     observations such as live or remix, not a parsed or controlled vocabulary;
-    an empty tuple means unknown, not studio.
+    an empty tuple means unknown, not studio. Title variants are supplied by the
+    caller; no title or credit is parsed to produce them.
     """
 
     source: str
@@ -78,11 +81,19 @@ class RecordingCandidate:
     albums: tuple[str, ...] = ()
     editions: tuple[str, ...] = ()
     versions: tuple[str, ...] = ()
+    title_variants: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.source, str):
             raise TypeError("RecordingCandidate.source must be str")
-        for field in ("titles", "credits", "albums", "editions", "versions"):
+        for field in (
+            "titles",
+            "credits",
+            "albums",
+            "editions",
+            "versions",
+            "title_variants",
+        ):
             _validate_tuple(f"RecordingCandidate.{field}", getattr(self, field), str)
         _validate_tuple("RecordingCandidate.identifiers", self.identifiers, Identifier)
 
@@ -139,9 +150,10 @@ class CandidateReport:
 class RetrievalReport:
     """Evidence for retrieved candidates from a finite caller-supplied pool.
 
-    Retrieval is an exact-key filter, not an exhaustive catalogue search or an
-    identity decision. ``supplied_count`` includes candidates not retrieved;
-    no result does not mean that no corresponding entity exists. Like the
+    Retrieval filters by normalised text or an exact namespaced identifier, not an
+    exhaustive catalogue search or an identity decision. ``supplied_count``
+    includes candidates not retrieved; no result does not mean that no corresponding
+    entity exists. Like the
     foundation reports, this may contain private observations supplied by the
     caller and must not be logged or published as a matter of course.
     A query without non-blank text or an identifier yields ``no_query_keys``,
@@ -164,9 +176,9 @@ class RetrievalReport:
     ]:
         """Distinguish missing query keys from an empty or unmatched pool."""
         values = (
-            self.query.names
+            self.query.names + self.query.aliases
             if isinstance(self.query, ArtistCandidate)
-            else self.query.titles
+            else self.query.titles + self.query.title_variants
         )
         if not self.query.identifiers and not any(value.strip() for value in values):
             return "no_query_keys"
@@ -262,6 +274,12 @@ def compare_artists(
                 _compare_identifiers(query.identifiers, candidate.identifiers)
                 + (
                     _compare_values("names", query.names, candidate.names),
+                    _compare_values("aliases", query.aliases, candidate.aliases),
+                    _compare_values(
+                        "name_keys",
+                        query.names + query.aliases,
+                        candidate.names + candidate.aliases,
+                    ),
                     _compare_values(
                         "kind",
                         (query.kind,) if query.kind else (),
@@ -301,7 +319,21 @@ def compare_recordings(
                     _compare_values(
                         field, getattr(query, field), getattr(candidate, field)
                     )
-                    for field in ("titles", "credits", "albums", "editions", "versions")
+                    for field in (
+                        "titles",
+                        "credits",
+                        "albums",
+                        "editions",
+                        "versions",
+                        "title_variants",
+                    )
+                )
+                + (
+                    _compare_values(
+                        "title_keys",
+                        query.titles + query.title_variants,
+                        candidate.titles + candidate.title_variants,
+                    ),
                 ),
             )
             for candidate in candidates
@@ -326,11 +358,11 @@ def retrieve_artists(
     *,
     search_scope: str,
 ) -> RetrievalReport:
-    """Retrieve supplied artists by name or identifier, never resolving them.
+    """Retrieve supplied artists by name, alias or identifier, never resolving them.
 
     Text keys use the foundation's whitespace, case and NFC normalisation;
     identifiers require an exact namespace and value. Variants not present in
-    the supplied names or identifiers are not retrieved. Multiple matches are
+    the supplied names, aliases or identifiers are not retrieved. Multiple matches are
     retained in input order without ranking or deduplication.
 
     :param query: Sourced artist description to investigate.
@@ -345,7 +377,10 @@ def retrieve_artists(
         candidate
         for candidate in candidates
         if _retrieval_match(
-            query.names, candidate.names, query.identifiers, candidate.identifiers
+            query.names + query.aliases,
+            candidate.names + candidate.aliases,
+            query.identifiers,
+            candidate.identifiers,
         )
     )
     report = compare_artists(query, matches, search_scope=search_scope)
@@ -360,7 +395,7 @@ def retrieve_recordings(
     *,
     search_scope: str,
 ) -> RetrievalReport:
-    """Retrieve supplied recordings by title or identifier, without linking them.
+    """Retrieve supplied recordings by title, supplied variant or identifier.
 
     Text keys use the foundation's whitespace, case and NFC normalisation;
     identifiers require an exact namespace and value. Title variants without
@@ -380,7 +415,10 @@ def retrieve_recordings(
         candidate
         for candidate in candidates
         if _retrieval_match(
-            query.titles, candidate.titles, query.identifiers, candidate.identifiers
+            query.titles + query.title_variants,
+            candidate.titles + candidate.title_variants,
+            query.identifiers,
+            candidate.identifiers,
         )
     )
     report = compare_recordings(query, matches, search_scope=search_scope)
