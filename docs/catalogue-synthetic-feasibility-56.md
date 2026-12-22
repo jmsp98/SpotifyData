@@ -238,3 +238,123 @@ without the separate feasibility gate. The sampled 30-second per-operation,
 timeout are not hard system-wide resource protection; they may overshoot, and
 timeout/crash leftovers need inspection. Resource use outside the sandbox, power
 failure, licences, source freshness and realistic coverage remain unresolved.
+
+## Common-workload harness
+
+`common_workload.py` provides a new joint synthetic trial; it does not make the
+historical results above comparable. **Discard the coordinator's earlier
+common-workload run:** the harness and lookup keys have changed since that run.
+The subsequent exploratory run is documented below. From
+`prototypes/catalogue_experiment`, a coordinator may run:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v test_common_workload
+PYTHONDONTWRITEBYTECODE=1 python3 common_workload.py
+```
+
+Record the exact revision and any uncommitted changes alongside the complete
+aggregate JSON, machine resources, filesystem, load, cache conditions and trial
+count. Ask the coordinator to conduct measurements; do not treat the small tests
+as measurements. Each strategy runs once, sequentially in a fresh process, so
+cache and time-of-run effects remain uncontrolled. Only generated records are
+read; there are no external inputs or network access. The parent checks equality
+of generation 1, 2 and 3 compressed source digests across all workers, and
+returns no JSON report if a worker fails or times out.
+
+All five strategies use the same 1,000-record fixture, five initial targets,
+ten refresh targets, three generations and seven keys with three repetitions per
+key. Song and artist target refresh rebuilds the subset; streaming rescans the
+ten-key batch; full already contains every record and hybrid retains its fixed
+five-artist index, so their target refresh is `null`, not a measured zero-time
+operation. The subsequent identical queries still reveal misses: song/artist
+return only retained candidates, full returns all exact matches, hybrid scans on
+every index miss, and streaming scans every time. Per-key counts, latency and
+full-scan counts expose these differences. A missing targeted result is not proof
+of absence; hybrid and streaming count rather than return candidate records.
+The pair `(0, 1)` is absent even though artist 0 is indexed by the hybrid: it
+demonstrates that an exact miss for an indexed artist still triggers a full scan.
+The `(99, 99)` pair is also absent, but its artist is outside the fixture and is
+a trivial negative; neither case tests ambiguous names or realistic near misses.
+
+Initial build, source refresh and retry regenerate, compress, hash, validate and
+fully scan each single gzip stream. Each streaming query and hybrid fallback also
+regenerates and scans it; this overstates the cost of reading an already available
+source. Generation 2 changes every record, not a realistic incremental refresh.
+Counts and digests certify only complete consumption of this toy source, not a
+real source's completeness. The fixed correlated keys, simple records, small
+sample and monitoring overhead preclude representative performance or accuracy
+claims. Source and database sizes, per-phase wall times, worker-lifetime peak RSS
+and sampled sandbox apparent bytes are reported. **Do not compare lookup timings
+as evidence that one strategy is faster:** the timed interval includes checks,
+and each scan checks every 50 generated and scanned records; each check walks the
+sandbox twice, plus phase-hook walks. An index hit only incurs the outer checks.
+This unequal instrumentation and source regeneration systematically burden
+streaming and hybrid misses, and are not separately measured or subtracted.
+Per-key p95 has only three observations. Do not make a comparative performance
+recommendation from this harness; its timings describe instrumented toy paths.
+
+An ordinary exception immediately before publication or streaming return tests
+preservation of the prior active database and a complete retry from scratch.
+Streaming publishes no state, so its preservation check is necessarily trivial.
+This is not a process crash, power-loss, concurrent-writer or durable-publication
+test. Existing catalogue tests cover two crash points only. Exclusive temporary
+directories named `common-workload-*` under the prototype are removed on normal
+exit. A crash or timeout can leave an untracked directory. On worker failure or
+timeout the parent reports the strategy, captured stderr/stdout, and, once
+created, its temporary path and last started operation; inspect that exact path
+manually, never promote it. If the worker dies before reporting its path, inspect
+the prototype directory for the prefix. Never automatically delete leftovers or
+previous unrelated artefacts. A failed trial produces no aggregate JSON.
+
+The 1,000-record and 100-target input caps and SQLite 4 MiB page cap are fixed;
+30 seconds per operation, 256 MiB worker high-water RSS and 32 MiB apparent
+sandbox bytes are **sampled stop checks**, not hard resource ceilings. Checks
+are periodic and at boundaries; operations can overshoot or stall. A 180-second
+per-worker parent timeout is a separate wall-clock stop, not resource isolation.
+Sampling misses transient/deleted files, allocation overhead, external temporary
+locations, swap and other processes; SQLite's page cap excludes its journal and
+source. No free-space reservation or system-wide limits are provided. Do not use
+this harness with real data or infer full-dump feasibility. Investigate targeted,
+streaming and hybrid approaches further; production selection, licensing,
+representative coverage, hard resource controls and a real-source pilot remain
+subject to a separate decision and the existing evaluation gate.
+
+### Coordinator exploratory run
+
+The coordinator reported one run of the corrected common workload, using 1,000
+generated releases, seven keys with three repetitions each, and all five
+strategies. The measured worktree was based on revision
+`5e258ae9dae3cd42de42a7c51c6f1f71436931a4`, with the uncommitted harness
+`common_workload.py` Git blob `e40ae221c0c5d99fbf9733d1eb2b6135e1a9bb25`.
+Its imported `catalogue.py` blob was
+`110bd7ac7224a1a186b33b6e21b1ad3419ab16d6` and `alternatives.py` blob was
+`1dc4d2c9ce3a0aca2d4203c3990b9ece7d0e623d`. These hashes identify the files
+in the worktree when this report was written; the coordinator's run is attributed
+to that corrected source. Only documentation changed after this measurement.
+
+The reported environment was Python 3.12.14, SQLite 3.53.1 and macOS 15.5 arm64.
+Browser smoke testing and agents ran concurrently; filesystem, load and cache
+conditions were uncontrolled. This is a single exploratory trial, not a
+representative benchmark or a basis for a production selection.
+
+| Coordinator-reported aggregate | Song | Artist | Full | Hybrid | Streaming |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Sampled peak sandbox apparent bytes | 90,356 | 196,300 | 327,372 | 122,572 | 7,884 |
+| Full scans across 21 lookups | 0 | 0 | 0 | 12 | 21 |
+| New-target operation | Rescan | Rescan | No rebuild | No rebuild | Rescan |
+| New-source records scanned | 1,000 | 1,000 | 1,000 | 1,000 | 1,000 |
+
+The song, artist and streaming target refreshes each scanned 1,000 records;
+hybrid's 12 lookup scans correspond to four fallback keys with three repetitions.
+The coordinator reported matching synthetic source digests across strategies,
+worker lifetime peak RSS in the range 23–25 MB, and preservation of the previous
+state at the injected ordinary exception. Streaming has no published catalogue,
+so its preservation check is trivial. Per-worker RSS, digest values, candidate
+counts, timings and retry measurements were not supplied and are not inferred.
+
+The apparent disk figures are sampled lower bounds, not instantaneous or
+system-wide peaks. Lookup monitoring is unequal and scans regenerate their source;
+no cross-strategy timing conclusion or full-dump inference is valid. The fixture,
+recovery test and sampled stop checks retain all the limitations described above.
+If the measured source changes, these results remain historical evidence for the
+identified blobs, not measurements of the revised code.
