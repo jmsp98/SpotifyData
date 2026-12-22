@@ -239,6 +239,16 @@ def calculate_coverage(records: list[Record], kind: LabelType) -> dict:
         "excluded_by_first_reason": dict(exclusions),
         "eligible_records": len(eligible),
         "labelled": coverage,
+        "interpretation": {
+            "unambiguous": (
+                "Labelled contexts with ambiguous=false; not verified identity or "
+                "a confidence level. May include stale, retained or artist-estimated results."
+            ),
+            "no_candidate_in_searched_scope": (
+                "A caller-asserted completed search scope, not independently verified "
+                "or evidence of source absence; stale or retained results may be historical."
+            ),
+        },
         "short_only_songs": short_only,
         "partly_classified_songs": partial,
         "conflicting_label_songs": conflicting,

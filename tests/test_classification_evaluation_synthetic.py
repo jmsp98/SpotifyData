@@ -171,6 +171,27 @@ def test_stale_without_retained_is_reported_independently() -> None:
     }
 
 
+def test_interpretation_cautions_accompany_unchanged_coverage() -> None:
+    context = Context(
+        "estimated",
+        available=False,
+        retained=True,
+        stale=True,
+        match="matched",
+        genres=frozenset({"g"}),
+        artist_estimate=True,
+    )
+    result = calculate_coverage([Record("A", "T", 30_000, context)], "genre")
+    expected = {"numerator": 1, "denominator": 1, "value": 1.0}
+    assert result["labelled"]["unambiguous"]["songs"] == expected
+    assert result["labelled"]["artist_estimate"]["songs"] == expected
+    assert result["labelled"]["unambiguous"]["plays"] == expected
+    assert result["interpretation"] == {
+        "unambiguous": "Labelled contexts with ambiguous=false; not verified identity or a confidence level. May include stale, retained or artist-estimated results.",
+        "no_candidate_in_searched_scope": "A caller-asserted completed search scope, not independently verified or evidence of source absence; stale or retained results may be historical.",
+    }
+
+
 def test_labelled_flag_coverage_handles_song_and_estimate_overlaps() -> None:
     both = Context(
         "both", match="matched", genres=frozenset({"g"}), styles=frozenset({"s"})

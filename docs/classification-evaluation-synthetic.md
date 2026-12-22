@@ -58,6 +58,12 @@ requested kind. `unambiguous` means the context ambiguity flag is false, not tha
 the identity is verified; `artist_estimate` is an overlapping flag, not a separate
 confidence tier. Estimates and retained or stale labelled results remain in `any`
 and the applicable flag categories. The supplied adapter does not provide estimates.
+Each coverage object includes `interpretation.unambiguous` and
+`interpretation.no_candidate_in_searched_scope` as displayable cautions: the former
+is not verified identity or confidence and may include stale, retained or estimated
+results; the latter is a caller assertion, not an independently verified search or
+evidence of source absence. Display these cautions alongside the corresponding
+measures and states rather than presenting their names as confidence claims.
 For songs, each category counts an exact artist-track key if any of its contexts
 qualifies, so unambiguous and ambiguous song counts can overlap and need not sum to
 `any`. For records, plays and milliseconds, ambiguity categories partition the

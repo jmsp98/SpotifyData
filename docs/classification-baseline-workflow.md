@@ -83,6 +83,12 @@ counts. For records, plays and time, ambiguity categories partition labelled tot
 estimates overlap either. The lookup adapter cannot represent artist estimates, so
 its estimate counts are zero, not evidence that no estimates exist elsewhere.
 An explicit `artist_estimate` lookup field is rejected, not silently discarded.
+Each coverage object contains `interpretation.unambiguous` and
+`interpretation.no_candidate_in_searched_scope` cautions for display alongside
+those results. The first is not a confidence level and may include stale, retained
+or artist-estimated results in the evaluator; the second is only a caller assertion
+of a completed search, not independent verification or evidence of source absence.
+The adapter cannot model freshness, retained results or artist estimates.
 Play coverage counts individual labelled records of at least 30,000 ms. Time
 coverage counts labelled milliseconds among all eligible records, including short
 ones. Each record counts once regardless of number of labels. Missing album,

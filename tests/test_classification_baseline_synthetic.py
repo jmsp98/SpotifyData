@@ -58,6 +58,10 @@ def test_pipeline_rows_produce_separate_denominators_and_evidence_states() -> No
     report = baseline_report(records, seed=37, draws=2)
     genre = report["coverage"]["genre"]
     style = report["coverage"]["style"]
+    assert "not verified identity" in genre["interpretation"]["unambiguous"]
+    assert (
+        "caller-asserted" in style["interpretation"]["no_candidate_in_searched_scope"]
+    )
     assert genre["labelled"]["any"]["songs"] == {
         "numerator": 1,
         "denominator": 4,
@@ -294,6 +298,16 @@ def test_cli_uses_only_explicit_synthetic_files(tmp_path) -> None:
     report = json.loads(result.stdout)
     assert report["coverage"]["genre"]["labelled"]["any"]["plays"]["numerator"] == 1
     assert report["coverage"]["style"]["labelled"]["any"]["plays"]["numerator"] == 0
+    assert (
+        "not verified identity"
+        in report["coverage"]["genre"]["interpretation"]["unambiguous"]
+    )
+    assert (
+        "caller-asserted"
+        in report["coverage"]["genre"]["interpretation"][
+            "no_candidate_in_searched_scope"
+        ]
+    )
     assert "sample_keys" not in result.stdout
     assert (
         report["coverage"]["genre"]["context_states"]["no_candidate_in_searched_scope"]
