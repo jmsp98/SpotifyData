@@ -279,7 +279,7 @@ def evaluate_accuracy(
         "stratum_names": {value: key for key, value in stratum_ids.items()},
         "pairing": {
             "seed": seed,
-            "draws_requested": draws,
+            "draws_requested": draws if sample != "census" else None,
             "frame": {key: (weights[key], stratum_ids[strata[key]]) for key in songs},
             "records": {
                 key: sorted(

@@ -478,6 +478,34 @@ def test_census_enumeration_is_not_reported_as_random_draws():
     assert "selected_draws" not in json.dumps(result.aggregate) + json.dumps(paired)
 
 
+def test_paired_censuses_ignore_requested_draw_count():
+    records, predictions, reviews, strata = example()
+    before = evaluate_accuracy(
+        records, predictions, reviews, strata, "style", sample="census", draws=0
+    )
+    after = evaluate_accuracy(
+        records, predictions, reviews, strata, "style", sample="census", draws=100
+    )
+    assert before.private["pairing"]["draws_requested"] is None
+    assert after.private["pairing"]["draws_requested"] is None
+    assert compare_accuracy(before, after)["results"]["overall"]["songs"][
+        "label_exact_change"
+    ] == {"numerator": 0, "denominator": 2}
+
+
+@pytest.mark.parametrize("sample", ["uniform", "time"])
+def test_paired_random_samples_still_require_same_requested_draw_count(sample):
+    records, predictions, reviews, strata = example()
+    before = evaluate_accuracy(
+        records, predictions, reviews, strata, "style", sample=sample, draws=4
+    )
+    after = evaluate_accuracy(
+        records, predictions, reviews, strata, "style", sample=sample, draws=5
+    )
+    with pytest.raises(ValueError, match="identical frame"):
+        compare_accuracy(before, after)
+
+
 def test_time_paired_outcomes_are_draw_weighted_not_distinct_song_counts():
     records, predictions, reviews, strata = example()
     changed = dict(predictions)
