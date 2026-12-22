@@ -52,7 +52,7 @@ DEFAULT_REPEATS = 3
 DEFAULT_TIMEOUT_S = 900
 MAX_RECORDS = 1_000_000
 SEED = 68
-DATASET_PROFILES = ("baseline", "catalogue")
+DATASET_PROFILES = ("baseline", "catalogue", "browser")
 RAW_DIR = Path("data/raw/SpotifyExtendedStreamingHistory")
 CACHE_DIR = Path("data/cache")
 CACHE_FILE = "pipeline_cache.pkl"
@@ -87,21 +87,25 @@ def generate_history(
     """
     if profile not in DATASET_PROFILES:
         raise ValueError(f"Unknown dataset profile: {profile}")
+    if profile == "browser" and records < 1000:
+        raise ValueError("Browser profile requires at least 1000 records")
     rng = random.Random(seed)
     raw_dir = root / RAW_DIR
     raw_dir.mkdir(parents=True, exist_ok=True)
     artist_pool = (
-        max(40, records // 100) if profile == "catalogue" else max(20, records // 500)
+        max(40, records // 100)
+        if profile in ("catalogue", "browser")
+        else max(20, records // 500)
     )
     start = datetime(2019, 1, 1, tzinfo=timezone.utc)
     span_s = int((datetime(2025, 1, 1, tzinfo=timezone.utc) - start).total_seconds())
     by_year: dict[int, list[dict[str, Any]]] = {}
-    for _ in range(records):
+    for _ in range(records - (20 if profile == "browser" else 0)):
         # Squaring a uniform draw skews plays towards low-numbered artists.
         artist = int(artist_pool * rng.random() ** 2)
         track = rng.randrange(8)
         album = rng.randrange(3)
-        if profile == "catalogue":
+        if profile in ("catalogue", "browser"):
             # Consistent album membership and titles shared across artists.
             album = track // 4
         when = start + timedelta(seconds=rng.randrange(span_s))
@@ -121,11 +125,25 @@ def generate_history(
                 "master_metadata_album_artist_name": f"Artist {artist}",
                 "master_metadata_album_album_name": (
                     f"Shared Album {album}"
-                    if profile == "catalogue"
+                    if profile in ("catalogue", "browser")
                     else f"Album {artist}-{album}"
                 ),
             }
         )
+    if profile == "browser":
+        for year in (2021, 2024):
+            for artist in ("One", "Two"):
+                for track in range(5):
+                    by_year.setdefault(year, []).append(
+                        {
+                            "ts": f"{year}-07-01T10:00:00Z",
+                            "ms_played": 60000,
+                            "conn_country": "GB",
+                            "master_metadata_track_name": f"Benchmark Track {artist} {track}",
+                            "master_metadata_album_artist_name": f"Benchmark Artist {artist}",
+                            "master_metadata_album_album_name": "Benchmark Shared Album",
+                        }
+                    )
     for year, rows in sorted(by_year.items()):
         rows.sort(key=lambda row: row["ts"])
         path = raw_dir / f"Streaming_History_Audio_{year}.json"

@@ -77,6 +77,46 @@ def test_catalogue_profile_has_shared_titles_and_consistent_albums(
         benchmark.generate_history(tmp_path / "invalid", 10, profile="invalid")
 
 
+def test_browser_profile_qualifying_album_controls(tmp_path: Path) -> None:
+    import pandas as pd
+    from src.dashboard.components import rank_top_albums
+
+    benchmark.generate_history(tmp_path / "a", 1000, profile="browser")
+    benchmark.generate_history(tmp_path / "b", 1000, profile="browser")
+    files = sorted((tmp_path / "a" / benchmark.RAW_DIR).glob("*.json"))
+    assert all(
+        path.read_bytes()
+        == (tmp_path / "b" / benchmark.RAW_DIR / path.name).read_bytes()
+        for path in files
+    )
+    rows = [row for path in files for row in json.loads(path.read_text())]
+    assert len(rows) == 1000
+    valid = pd.DataFrame(
+        [
+            {
+                "albumName": row["master_metadata_album_album_name"],
+                "artistName": row["master_metadata_album_artist_name"],
+                "trackName": row["master_metadata_track_name"],
+                "year": int(row["ts"][:4]),
+            }
+            for row in rows
+            if 30000 <= row["ms_played"] <= 3600000
+        ]
+    )
+    albums = (
+        valid.groupby(["albumName", "artistName"])
+        .agg(unique_tracks=("trackName", "nunique"), play_count=("trackName", "size"))
+        .reset_index()
+    )
+    ranked = rank_top_albums(pd.DataFrame(), albums, valid, n=1000)
+    assert set(zip(ranked["albumName"], ranked["artistName"])) == {
+        ("Benchmark Shared Album", "Benchmark Artist One"),
+        ("Benchmark Shared Album", "Benchmark Artist Two"),
+    }
+    with pytest.raises(ValueError, match="1000"):
+        benchmark.generate_history(tmp_path / "small", 999, profile="browser")
+
+
 def test_library_scenarios_cover_all_kinds_and_validate_page_states() -> None:
     """Each kind exercises search, orders, period and a forward/backward page."""
 

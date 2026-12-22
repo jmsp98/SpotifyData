@@ -37,19 +37,25 @@ def test_existing_symlink_is_not_overwritten(tmp_path):
     assert not (tmp_path / "missing.json").exists()
 
 
-def test_worker_failure_leaves_no_output(tmp_path, monkeypatch):
+def test_worker_failures_are_published(tmp_path, monkeypatch):
     output = tmp_path / "result.json"
     monkeypatch.setattr(benchmark.baseline, "_machine_info", lambda: {})
     monkeypatch.setattr(benchmark.baseline, "generate_history", lambda *a, **k: {})
     monkeypatch.setattr(
-        benchmark.subprocess,
-        "run",
+        benchmark,
+        "_run_process",
         lambda *a, **k: SimpleNamespace(returncode=1, stderr="synthetic failure"),
     )
-    with pytest.raises(RuntimeError, match="synthetic failure"):
+    assert (
         benchmark.main(["--sizes", "1000", "--repeats", "1", "--json-out", str(output)])
-    assert not output.exists()
-    assert list(tmp_path.iterdir()) == []
+        == 1
+    )
+    runs = json.loads(output.read_text())["sizes"]["1000"]["runs"]
+    assert len(runs) == 2 * 2 * len(benchmark.SCENARIOS)
+    assert all(
+        run["status"] == "failure" and "synthetic failure" in run["error"]
+        for run in runs
+    )
 
 
 def test_output_created_during_campaign_is_not_overwritten(tmp_path, monkeypatch):
@@ -61,7 +67,7 @@ def test_output_created_during_campaign_is_not_overwritten(tmp_path, monkeypatch
         output.write_text("concurrent owner")
         return SimpleNamespace(returncode=0, stdout=benchmark.MARKER + "{}\n")
 
-    monkeypatch.setattr(benchmark.subprocess, "run", worker)
+    monkeypatch.setattr(benchmark, "_run_process", worker)
     with pytest.raises(FileExistsError):
         benchmark.main(["--sizes", "1000", "--repeats", "1", "--json-out", str(output)])
     assert output.read_text() == "concurrent owner"
@@ -77,8 +83,8 @@ def test_failed_campaign_does_not_remove_concurrent_output(tmp_path, monkeypatch
         output.write_text("concurrent owner")
         return SimpleNamespace(returncode=1, stderr="synthetic failure")
 
-    monkeypatch.setattr(benchmark.subprocess, "run", worker)
-    with pytest.raises(RuntimeError, match="synthetic failure"):
+    monkeypatch.setattr(benchmark, "_run_process", worker)
+    with pytest.raises(FileExistsError):
         benchmark.main(["--sizes", "1000", "--repeats", "1", "--json-out", str(output)])
     assert output.read_text() == "concurrent owner"
     assert list(tmp_path.iterdir()) == [output]
@@ -91,6 +97,174 @@ def test_serialization_failure_cleans_partial_output(tmp_path):
             json.dump({"partial": object()}, handle)
     assert not output.exists()
     assert list(tmp_path.iterdir()) == []
+
+
+def test_scenario_timeout_does_not_prevent_later_scenarios(tmp_path, monkeypatch):
+    output = tmp_path / "result.json"
+    monkeypatch.setattr(benchmark.baseline, "_machine_info", lambda: {})
+    monkeypatch.setattr(benchmark.baseline, "generate_history", lambda *a, **k: {})
+    monkeypatch.setattr(benchmark, "SCENARIOS", ("custom_lookup", "library"))
+
+    def worker(command, **kwargs):
+        if command[-1] == "custom_lookup":
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        return SimpleNamespace(
+            returncode=0,
+            stdout=benchmark.MARKER
+            + json.dumps(
+                {
+                    "status": "success",
+                    "timings_s": {
+                        key: 0.1 for key in benchmark.SCENARIO_TIMINGS["library"]
+                    },
+                }
+            ),
+        )
+
+    monkeypatch.setattr(benchmark, "_run_process", worker)
+    assert (
+        benchmark.main(["--sizes", "1000", "--repeats", "1", "--json-out", str(output)])
+        == 1
+    )
+    runs = json.loads(output.read_text())["sizes"]["1000"]["runs"]
+    assert len(runs) == 8
+    assert all(
+        run["status"] == "timeout" for run in runs if run["scenario"] == "custom_lookup"
+    )
+    assert all(
+        run["status"] == "success" for run in runs if run["scenario"] == "library"
+    )
+
+
+def test_timeout_kills_worker_and_same_group_child(tmp_path):
+    """A child ignoring TERM cannot outlive a timed-out worker."""
+    child_pid = tmp_path / "child.pid"
+    code = (
+        "import subprocess,sys,time; "
+        "subprocess.Popen([sys.executable,'-c',sys.argv[1],sys.argv[2]]); "
+        "time.sleep(30)"
+    )
+    child_code = (
+        "import os,signal,sys,time; "
+        "signal.signal(signal.SIGTERM,signal.SIG_IGN); "
+        "open(sys.argv[1],'w').write(str(os.getpid())); time.sleep(30)"
+    )
+    with pytest.raises(subprocess.TimeoutExpired):
+        benchmark._run_process(
+            [sys.executable, "-c", code, child_code, str(child_pid)],
+            cwd=tmp_path,
+            env=os.environ.copy(),
+            timeout=1,
+        )
+    assert child_pid.exists()
+    pid = int(child_pid.read_text())
+    # A briefly orphaned zombie is dead but may not yet be reaped by the OS.
+    result = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    )
+    assert result.returncode != 0 or result.stdout.strip().startswith("Z")
+
+
+def test_scenario_and_browser_errors_are_both_preserved(monkeypatch):
+    monkeypatch.setattr(
+        benchmark,
+        "_check_blocked_requests",
+        lambda blocked: (_ for _ in ()).throw(RuntimeError("unexpected request")),
+    )
+    result = benchmark._scenario_diagnostics(
+        "timeout", "selection timed out", ["console failed"], ["blocked"]
+    )
+    assert result["status"] == "timeout"
+    assert result["error"] == "selection timed out"
+    assert result["browser_errors"] == ["console failed"]
+    assert "unexpected request" in result["network_error"]
+
+
+def test_worker_count_limit_rejected_before_start(tmp_path):
+    with pytest.raises(SystemExit):
+        benchmark.main(
+            [
+                "--sizes",
+                "1000",
+                "--repeats",
+                "11",
+                "--json-out",
+                str(tmp_path / "out.json"),
+            ]
+        )
+
+
+@pytest.mark.parametrize(
+    "option,value", [("--max-runtime", "14401"), ("--timeout", "901")]
+)
+def test_time_limits_rejected_before_start(tmp_path, option, value):
+    with pytest.raises(SystemExit):
+        benchmark.main(
+            ["--sizes", "1000", option, value, "--json-out", str(tmp_path / "out.json")]
+        )
+
+
+def test_missing_success_timings_are_failures(tmp_path, monkeypatch):
+    output = tmp_path / "out.json"
+    monkeypatch.setattr(benchmark.baseline, "_machine_info", lambda: {})
+    monkeypatch.setattr(benchmark.baseline, "generate_history", lambda *a, **k: {})
+    monkeypatch.setattr(benchmark, "SCENARIOS", ("lookup",))
+    monkeypatch.setattr(
+        benchmark,
+        "_run_process",
+        lambda *a, **k: SimpleNamespace(
+            returncode=0,
+            stdout=benchmark.MARKER + '{"status":"success","timings_s":{}}',
+        ),
+    )
+    assert (
+        benchmark.main(["--sizes", "1000", "--repeats", "1", "--json-out", str(output)])
+        == 1
+    )
+    runs = json.loads(output.read_text())["sizes"]["1000"]["runs"]
+    assert all(
+        run["status"] == "failure" and run["unavailable_timings"] == ["lookup_handoff"]
+        for run in runs
+    )
+
+
+def test_deadline_marks_unstarted_scenarios_unavailable(tmp_path, monkeypatch):
+    output = tmp_path / "out.json"
+    monkeypatch.setattr(benchmark.baseline, "_machine_info", lambda: {})
+    monkeypatch.setattr(benchmark.baseline, "generate_history", lambda *a, **k: {})
+    monkeypatch.setattr(benchmark, "SCENARIOS", ("lookup",))
+    values = iter([0, 0] + [2] * 4)
+    monkeypatch.setattr(benchmark.time, "monotonic", lambda: next(values))
+    monkeypatch.setattr(
+        benchmark,
+        "_run_process",
+        lambda *a, **k: pytest.fail("deadline should prevent launch"),
+    )
+    assert (
+        benchmark.main(
+            [
+                "--sizes",
+                "1000",
+                "--repeats",
+                "1",
+                "--max-runtime",
+                "1",
+                "--json-out",
+                str(output),
+            ]
+        )
+        == 1
+    )
+    runs = json.loads(output.read_text())["sizes"]["1000"]["runs"]
+    assert len(runs) == 4
+    assert all(run["status"] == "unavailable" for run in runs)
+
+
+def test_output_under_data_is_rejected(tmp_path):
+    with pytest.raises(SystemExit):
+        benchmark.main(
+            ["--sizes", "1000", "--json-out", str(tmp_path / "data" / "result.json")]
+        )
 
 
 def test_loopback_socket_restrictions(monkeypatch):
@@ -195,25 +369,13 @@ def test_synthetic_browser_campaign(tmp_path):
         ],
         cwd=tmp_path,
         check=True,
-        timeout=180,
+        timeout=1800,
     )
     result = json.loads(output.read_text())
     runs = result["sizes"]["1000"]["runs"]
-    assert [(run["viewport"], run["kind"]) for run in runs] == [
-        ("desktop", "cold"),
-        ("desktop", "warm"),
-        ("mobile", "cold"),
-        ("mobile", "warm"),
-    ]
+    assert len(runs) == 4 * len(benchmark.SCENARIOS)
     for run in runs:
+        assert run["status"] == "success", run
         assert run["sample"]["records_all"] + run["sample"]["overlong_records"] == 1000
         assert run["blocked_external_requests"] >= 2
-        assert set(run["timings_s"]) == {
-            "navigation_home",
-            "library_first",
-            "songs_first",
-            "next_page",
-            "previous_page",
-            "search_no_match",
-        }
         assert all(value > 0 for value in run["timings_s"].values())
