@@ -372,12 +372,12 @@ other tabs remain unmeasured by this browser campaign.
 
 ### Batch 5 Runner Status
 
-The coordinator ran a **smoke only**, not a representative performance campaign.
+The coordinator ran a **smoke**, not a representative performance campaign.
 The raw synthetic results are currently at the ephemeral path
 `/tmp/dashboard-browser-batch5-smoke.json`, SHA-256
 `e1b9c071018379b883e66a309f57886ccacc06450ac09185fc4c422bc304f8d9`.
 The coordinator reports that source was unchanged since the run. The current
-Git blob hashes of the two uncommitted benchmark scripts are
+Git blob hashes of the two benchmark scripts are
 `772529018a3af1ab3e3fcfabd7c95155cce6afc5` for
 `scripts/benchmark_dashboard.py` and `0653fa55cbcc38adb2e78a4a48877124da4e48e4`
 for `scripts/benchmark_dashboard_browser.py`. These hashes identify those files,
@@ -418,8 +418,40 @@ include machine characteristics and synthetic names, so review before sharing.
 Browser process memory was not measured, OS caches were not cleared, and
 background activity was not recorded. See the measurement limitations below.
 
-Coordinate a source freeze and machine capacity with the parent before the
-pilot. Use an already-installed interpreter and Chromium; neither command
+### Batch 5 10,000-Record Pilot
+
+The coordinator subsequently ran the published harness at commit
+`9aeab0c40cc7e5e98e8800ac73908f223efaaf9e`; its benchmark script blobs are the
+same two hashes recorded above. The ephemeral raw synthetic JSON is
+`/tmp/dashboard-browser-batch5-pilot-10k.json`, SHA-256
+`8ad6e4eedbc8a0b54cfcb7948ec0b84140db1e9e9855a94019454badf479eff5`.
+The JSON does not itself record a source hash, full source manifest, exact command
+or run time. Preserve the raw file separately if needed, and review its machine
+details and synthetic names before sharing.
+
+The recorded configuration was the browser profile with seed 68, 10,000
+generated records in six files, one repeat, a 120-second worker timeout and a
+900-second scheduling deadline. There were 9,799 included records (8,786 plays
+and 1,013 skips) and 201 excluded overlong records; analytical outputs contained
+102 artist, 809 song and 202 album rows. Seven independent scenarios, desktop
+1440x900 and mobile 390x844 viewports, and cold/warm application cache pairs
+produced 28/28 successes with no missing timings, scenario errors, browser errors
+or unexpected network errors. Each run recorded the two expected blocked CDN
+stylesheet/icon requests. The method, environment, offline limitations and
+measurement caveats described for the smoke above also apply to this pilot.
+
+Across all scenarios, observed server-ready wall time was 0.776-0.961 seconds
+cold and 0.405-0.658 seconds warm. Whole Python worker peak RSS was
+138.95-171.53 MiB; it is a process high-water mark, not incremental memory,
+and excludes Chromium process memory. All-time song Lookup handoff times were
+0.277 seconds desktop cold, 6.398 desktop warm, 5.712 mobile cold and 5.657
+mobile warm. These include browser automation and assertions. The difference is
+unexplained; one sample per cell cannot establish its cause, repeatability,
+typical or tail performance, or a bottleneck. No optimisation or representative
+performance claim follows. Blocked CDN styling changes the browser layout.
+
+Coordinate a source freeze and machine capacity with the parent before further
+campaigns. Use an already-installed interpreter and Chromium; neither command
 installs anything. Choose new output paths rather than overwriting the smoke.
 From `/Users/jackpalmer/Repos/SpotifyData-batch5-bench`:
 
@@ -429,13 +461,14 @@ From `/Users/jackpalmer/Repos/SpotifyData-batch5-bench`:
 ```
 
 The first command launches up to 28 browser workers for the 1,000-record smoke;
-the pilot launches up to 56 workers and Chromium instances sequentially, with
-28 cold pipeline runs. Both are bounded by their scheduling deadline, plus
-dataset generation, process cleanup and output overhead. Actual wall time is
-unknown until measured. The previously proposed five-repeat campaign launches
-280 workers and 140 cold pipeline runs, five times the pilot; it is not approved
-to run yet. The pilot has only one sample per cell and cannot estimate variance
-or tail latency. Run only after smoke succeeds and the parent approves. Choose a
+the proposed two-size pilot launches up to 56 workers and Chromium instances
+sequentially, with 28 cold pipeline runs. Both are bounded by their scheduling
+deadline, plus dataset generation, process cleanup and output overhead. Actual
+wall time is unknown until measured. The previously proposed five-repeat
+campaign launches 280 workers and 140 cold pipeline runs, five times the
+proposed two-size pilot; it is not approved to run yet. The proposed pilot has
+only one sample per cell and cannot estimate variance or tail latency. Run only
+after smoke succeeds and the parent approves. Choose a
 fresh output path. Raw output is published even when a scenario fails; inspect
 every status, error and `unavailable_timings` before interpreting samples. A
 failed smoke requires investigation, not treating partial output as success.
