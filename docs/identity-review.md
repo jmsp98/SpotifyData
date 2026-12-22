@@ -51,13 +51,24 @@ identity link: do not use historical decisions to transfer identities, credits o
 classifications, or to exclude candidates. Source IDs, names, versions and credits
 are evidence, not proof; field differences are not automatically interpreted as
 incompatibility.
-No provider responses, names or raw history are persisted by this API, but the
-stored opaque keys and decisions may still be sensitive. The database is not
-encrypted. The caller must choose and protect the path, obtain consent, manage
+No versioned snapshot or stale-change detector is implemented: comparison
+relations alone lose changes to underlying values, while storing names, provider
+metadata or hashes of them is not a suitable privacy or retention solution. The
+existing `Identifier` type cannot establish that a key is durable, non-sensitive,
+or permitted to persist; it can contain a name or provider metadata. Even random
+local identifiers can be sensitive when linked to decisions. Until a trusted local
+observation-key lifecycle and source-specific consent, expiry and disconnect
+deletion are designed, a snapshot could be misassociated or retained improperly.
+All stored decisions therefore require reconfirmation, not just detected changes.
+Descriptions are not persisted by this API, but keys are stored verbatim and the
+store cannot prevent a caller from supplying a name or provider metadata as a key.
+Even suitable keys and decisions may be sensitive. The database is not encrypted.
+The caller must choose and protect the path, obtain consent, manage
 deletion and provider retention rules, and avoid logging, sharing or committing
 the store; see `docs/identity-corrections.md` for further limitations.
 
 Unresolved integration seams: durable evidence provenance and change detection,
-stable source-observation key construction, catalogue retrieval and completeness,
-confirmed artist-credit modelling, a user-facing confirmation workflow and any
-safe connection to classifications. The existing pipeline remains unchanged.
+stable source-observation key construction and lifecycle, catalogue retrieval and
+completeness, confirmed artist-credit modelling, a user-facing confirmation
+workflow and any safe connection to classifications. The existing pipeline remains
+unchanged.

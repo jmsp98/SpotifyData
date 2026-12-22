@@ -33,8 +33,10 @@ confirmed and rejected paths raises `DecisionConflict`; remove the conflicting
 decision before making a different choice. An explicit same-artist confirmation
 is not appropriate for group membership, collaborations or credit relationships.
 
-The database contains identifiers and decisions, which may themselves be sensitive;
-no names, evidence, raw history or API responses are stored. New database files are
+The database contains identifiers and decisions, which may themselves be sensitive.
+It does not store descriptions or evidence, but identifiers are accepted verbatim:
+the store cannot prevent a caller from supplying names or provider metadata as keys.
+New database files are
 created with owner-only permissions; existing file permissions and directory access
 are the caller's responsibility. The SQLite database is not encrypted. Use a private,
 local, trusted directory, and do not commit, log or share it. No path is chosen by

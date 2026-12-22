@@ -5,9 +5,39 @@ see `docs/identity-review.md`. It does not wire these foundations into the app.
 
 Status: partial, isolated foundation for #57 and #58, not completion of either
 issue. `src/pipeline/identity_evidence.py` compares caller-supplied recording or
-artist candidates in memory. It does not retrieve candidates, search catalogues,
-modify app data or attribution, transfer classifications, persist links or alter
-the dashboard. Production code does not invoke it.
+artist candidates in memory. `retrieve_artists` and `retrieve_recordings` filter a
+finite caller-supplied pool; they do not search catalogues, modify app data or
+attribution, transfer classifications, persist links or alter the dashboard.
+The standalone `IdentityReviewer.inspect` calls the comparison functions on all
+supplied candidates, but does not call retrieval. Neither foundation is wired into
+the dashboard or the existing listening pipeline.
+
+Artist `names` and explicitly supplied `aliases` are retrieval keys; recording
+`titles` and explicitly supplied `title_variants` are retrieval keys. Shared exact
+namespaced identifiers also retrieve candidates. Text keys use the normalisation
+described below. All matches remain unresolved, including namesakes, group members,
+covers and different versions. Original names and titles, aliases and variants are
+compared in separate evidence fields, so a matching alternate key does not hide a
+different original title or name. Neither aliases nor title variants are inferred
+or verified. A caller can supply a base title for a live or remixed title, but this
+does not establish that the recordings are equivalent. Multiple candidates and
+conflicting versions remain visible. Recording credits, including collaborations,
+are compared as supplied, not parsed, and never retrieve a recording on their own.
+Missing keys or no matches say nothing about catalogue completeness. Explicitly
+compare candidates separately when they share no supplied key.
+
+Prototype consumer shape change: artist comparison evidence now includes
+`name_keys`, comparing `names + aliases` on each side; recording evidence includes
+`title_keys`, comparing `titles + title_variants` on each side. These entries appear
+in both direct comparison and retrieval reports, including when a candidate was
+supplied directly or retrieved by identifier alone. Their `left` and `right` tuples
+contain raw combined values; `shared`, `left_only`, `right_only` and `relation`
+use the normal comparison rules below. The original candidate fields retain the
+provenance of each value. The combined entry does not indicate which field supplied
+a key, prove a match, or say which retrieval mechanism was responsible. A `same` or
+`overlap` key relation is only textual evidence and leaves namesakes and conflicting
+versions unresolved. Consumers should select evidence by `field`, not tuple position,
+and handle these additional fields and `unknown` or `different` relations.
 
 Candidate multi-value fields require tuples, not bare strings or lists; each text
 element must be a string and each identifier must be an `Identifier` with string,
@@ -47,7 +77,7 @@ source was searched exhaustively or that an entity is absent.
 Namesakes, aliases, group membership and collaborations require independent
 evidence and review. This foundation does not create user-confirmed or rejected
 links, nor a durable, reversible store across refreshes. Those behaviours,
-candidate retrieval, integration, privacy safeguards for personal evidence,
+catalogue retrieval, integration, privacy safeguards for personal evidence,
 calibration and validation remain future work. Results may contain private
 candidate names or identifiers if callers supply them; keep such data local and
 do not log or publish it. The new tests use synthetic, in-memory examples only.

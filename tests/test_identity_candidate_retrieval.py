@@ -6,6 +6,8 @@ from src.pipeline.identity_evidence import (
     ArtistCandidate,
     Identifier,
     RecordingCandidate,
+    compare_artists,
+    compare_recordings,
     retrieve_artists,
     retrieve_recordings,
 )
@@ -35,6 +37,8 @@ def test_artist_retrieval_keeps_namesakes_aliases_and_identifier_conflicts() -> 
     assert {e.field: e.relation for e in report.candidates[0].evidence} == {
         "identifier:artist": "different",
         "names": "same",
+        "aliases": "unknown",
+        "name_keys": "same",
         "kind": "unknown",
     }
     assert {e.field: e.relation for e in report.candidates[1].evidence}[
@@ -220,6 +224,159 @@ def test_title_variant_without_shared_key_is_not_retrieved() -> None:
     report = retrieve_recordings(query, (variant,), search_scope="fixture")
     assert report.status == "no_retrieved_candidates"
     assert report.supplied_count == 1
+
+
+def test_explicit_title_variants_retrieve_without_hiding_version_conflicts() -> None:
+    query = RecordingCandidate(source="query", titles=("Song",), versions=("studio",))
+    candidate = RecordingCandidate(
+        source="release",
+        titles=("Song - Live",),
+        title_variants=("Song",),
+        credits=("A", "B"),
+        versions=("live",),
+    )
+    result = retrieve_recordings(
+        query, (candidate,), search_scope="fixture"
+    ).candidates[0]
+    fields = {e.field: e for e in result.evidence}
+    assert fields["titles"].relation == "different"
+    assert fields["versions"].relation == "different"
+    assert fields["title_keys"].relation == "overlap"
+    assert fields["title_keys"].shared == ("song",)
+    assert result.candidate.title_variants == ("Song",)
+    assert result.status == "unresolved"
+
+
+def test_supplied_aliases_retrieve_namesakes_and_groups_without_linking() -> None:
+    query = ArtistCandidate(source="query", names=("Alias",), kind="person")
+    person = ArtistCandidate(source="person", names=("Original",), aliases=("Alias",))
+    group = ArtistCandidate(
+        source="group", names=("Another",), aliases=("ALIAS",), kind="group"
+    )
+    report = retrieve_artists(query, (person, group), search_scope="fixture")
+    assert [item.candidate for item in report.candidates] == [person, group]
+    assert all(item.status == "unresolved" for item in report.candidates)
+    fields = {e.field: e for e in report.candidates[1].evidence}
+    assert fields["names"].relation == "different"
+    assert fields["kind"].relation == "different"
+    assert fields["name_keys"].shared == ("alias",)
+
+
+def test_credit_overlap_alone_does_not_retrieve_a_recording() -> None:
+    query = RecordingCandidate(source="query", titles=("Song",), credits=("A", "B"))
+    other = RecordingCandidate(
+        source="other", titles=("Different",), credits=("A", "B")
+    )
+    assert retrieve_recordings(query, (other,), search_scope="fixture").candidates == ()
+
+
+def test_query_variants_are_keys_and_not_inferred_from_credits() -> None:
+    query = RecordingCandidate(
+        source="query", title_variants=("Song",), credits=("A & B",)
+    )
+    candidate = RecordingCandidate(
+        source="release", titles=("Song",), credits=("A", "B")
+    )
+    result = retrieve_recordings(query, (candidate,), search_scope="fixture")
+    assert result.status == "candidates_unresolved"
+    fields = {e.field: e for e in result.candidates[0].evidence}
+    assert fields["titles"].relation == "unknown"
+    assert fields["title_variants"].relation == "unknown"
+    assert fields["title_keys"].relation == "same"
+    assert fields["title_keys"].shared == ("song",)
+    assert fields["credits"].relation == "different"
+    assert result.candidates[0].status == "unresolved"
+
+
+def test_query_alias_alone_is_a_key_and_missing_variants_are_not_keys() -> None:
+    query = ArtistCandidate(source="query", aliases=("Alias",))
+    candidate = ArtistCandidate(source="candidate", names=("Alias",))
+    report = retrieve_artists(query, (candidate,), search_scope="fixture")
+    assert report.status == "candidates_unresolved"
+    fields = {e.field: e for e in report.candidates[0].evidence}
+    assert fields["names"].relation == fields["aliases"].relation == "unknown"
+    assert fields["name_keys"].relation == "same"
+    assert fields["name_keys"].shared == ("alias",)
+    assert report.candidates[0].status == "unresolved"
+    blank = RecordingCandidate(source="query", title_variants=("  ",))
+    assert (
+        retrieve_recordings(blank, (), search_scope="fixture").status == "no_query_keys"
+    )
+
+
+@pytest.mark.parametrize("kind", ["artist", "recording"])
+def test_identifier_only_match_retains_nonmatching_text_key_evidence(kind: str) -> None:
+    identifier = Identifier("fixture", "1")
+    if kind == "artist":
+        query = ArtistCandidate("query", aliases=("First",), identifiers=(identifier,))
+        candidate = ArtistCandidate(
+            "candidate", names=("Second",), identifiers=(identifier,)
+        )
+        result = retrieve_artists(
+            query, (candidate,), search_scope="fixture"
+        ).candidates[0]
+        field = "name_keys"
+    else:
+        query = RecordingCandidate(
+            "query", title_variants=("First",), identifiers=(identifier,)
+        )
+        candidate = RecordingCandidate(
+            "candidate", titles=("Second",), identifiers=(identifier,)
+        )
+        result = retrieve_recordings(
+            query, (candidate,), search_scope="fixture"
+        ).candidates[0]
+        field = "title_keys"
+    evidence = {item.field: item for item in result.evidence}
+    assert evidence[field].relation == "different"
+    assert evidence[field].shared == ()
+    assert evidence["identifier:fixture"].relation == "same"
+    assert result.status == "unresolved"
+
+
+@pytest.mark.parametrize("kind", ["artist", "recording"])
+def test_direct_comparison_distinguishes_different_and_missing_keys(kind: str) -> None:
+    if kind == "artist":
+        query = ArtistCandidate("query", names=(" First ",))
+        candidates = (
+            ArtistCandidate("other", aliases=("Second",)),
+            ArtistCandidate("missing"),
+        )
+        report = compare_artists(query, candidates, search_scope="fixture")
+        field = "name_keys"
+    else:
+        query = RecordingCandidate("query", titles=(" First ",))
+        candidates = (
+            RecordingCandidate("other", title_variants=("Second",)),
+            RecordingCandidate("missing"),
+        )
+        report = compare_recordings(query, candidates, search_scope="fixture")
+        field = "title_keys"
+    different, missing = (
+        next(e for e in candidate.evidence if e.field == field)
+        for candidate in report.candidates
+    )
+    assert (different.relation, different.left, different.right) == (
+        "different",
+        (" First ",),
+        ("Second",),
+    )
+    assert different.shared == ()
+    assert different.left_only == ("first",)
+    assert different.right_only == ("second",)
+    assert missing.relation == "unknown"
+    assert missing.shared == missing.left_only == missing.right_only == ()
+
+
+@pytest.mark.parametrize(
+    ("candidate_type", "field"),
+    [(ArtistCandidate, "aliases"), (RecordingCandidate, "title_variants")],
+)
+def test_variant_fields_require_text_tuples(candidate_type, field) -> None:
+    with pytest.raises(TypeError, match=field):
+        candidate_type(source="query", **{field: "not a tuple"})
+    with pytest.raises(TypeError, match=field):
+        candidate_type(source="query", **{field: ("valid", None)})
 
 
 def test_duplicate_candidates_remain_visible_in_input_order() -> None:

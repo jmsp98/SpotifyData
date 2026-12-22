@@ -112,6 +112,8 @@ def test_identifier_conflicts_and_namespaces_are_preserved() -> None:
         "identifier:A": "different",
         "identifier:B": "unknown",
         "names": "same",
+        "aliases": "unknown",
+        "name_keys": "same",
         "kind": "unknown",
     }
     assert result.status == "unresolved"
@@ -152,7 +154,9 @@ def test_namesakes_aliases_and_group_members_are_not_linked() -> None:
     ]
     assert _relations(report.candidates[2])["kind"] == "different"
     assert all(item.status == "unresolved" for item in report.candidates)
-    assert report.candidates[0].evidence[1].left == ("  Echo  ",)
+    assert next(
+        e for e in report.candidates[0].evidence if e.field == "names"
+    ).left == ("  Echo  ",)
 
 
 def test_supplied_aliases_and_collaborations_remain_evidence_only() -> None:
