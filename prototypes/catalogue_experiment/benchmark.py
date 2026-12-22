@@ -47,7 +47,9 @@ def run_strategy(strategy: str) -> dict:
 
     catalogue._check_limits = checked
     try:
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as temp:
+        with tempfile.TemporaryDirectory(
+            prefix="synthetic-benchmark-", dir=Path(__file__).parent
+        ) as temp:
             path = Path(temp) / "sandbox"
             catalogue.create_sandbox(path)
 

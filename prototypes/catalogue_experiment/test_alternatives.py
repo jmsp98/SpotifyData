@@ -34,6 +34,10 @@ class AlternativesTest(unittest.TestCase):
         self.assertEqual(result["scanned"], 120)
         self.assertEqual(result["source_sha256"], metadata["source_sha256"])
 
+    def test_scan_preserves_order_and_duplicate_targets(self) -> None:
+        result = alternatives.scan(self.path, 1, 120, ((0, 0), (99, 99), (0, 0)))
+        self.assertEqual(result["counts"], [2, 0, 2])
+
     def test_corruption_and_interruption_return_no_partial_results(self) -> None:
         def corrupt(phase: str, stage: Path) -> None:
             if phase == "source":
