@@ -38,6 +38,8 @@ These are separate runs from the integrated browser run above. They used synthet
 
 - The catalogue experiment documented in [PR #175](https://github.com/jmsp98/SpotifyData/pull/175) reported three trials across five strategies, with 1,000 generated records per source. Monitoring affected the measurements, and the small synthetic workload is not representative. Sampled checks and disk peaks are not hard resource limits; no production architecture or real-catalogue feasibility conclusion follows.
 - The cause of the Lookup browser observations remains unresolved; [PR #173](https://github.com/jmsp98/SpotifyData/pull/173) documents a bounded synthetic investigation, not a confirmed diagnosis.
-- The unpublished artwork service and trace work are not included in the integration. This record does not claim a provider UI, a real-data performance baseline, or hard resource limits.
+- The artwork service prototype is uncommitted and excluded from the integration. The parent reported mock regression tests reproducing a remembered-consent result-publication versus revocation race: **3 failed, 1 passed**. No actual provider or personal data was used. The earlier full suite did not test this excluded prototype.
+- The uncommitted trace is also excluded from the integration. The parent reported that the first trace failed handoff correlation and a corrected trace succeeded. In one synthetic, cold, 1,000-record desktop run, the reported heading wait was **0.278 s**, artist visibility wait **5.841 s**, and end-to-end time **6.190 s**. Phase timings are observational and do not establish a cause; event delivery can lag actual browser events. Two CDN requests were blocked, and no real data was used.
+- This record does not claim a provider UI, a real-data performance baseline, or hard resource limits.
 
-The results above are reported evidence, not new runs performed for this documentation record.
+The results above are reported evidence, not new runs performed for this documentation record. The service regression and trace run outputs were not independently available for this record.
