@@ -5,6 +5,13 @@ and abstention experiment for the narrow #60/#61 flow. It is not integrated into
 the app, cannot verify inputs are synthetic, does not search a catalogue, access
 the network, load history or write decisions, and does not complete either issue.
 
+**Private output:** `FlowResult` retains caller-supplied search scope, raw caller
+assertions and identity observations, identifiers, evidence and historical
+decisions. Even if inputs are intended to be synthetic, the result can contain
+private information. Treat the entire result, including aggregates, as private:
+no output is approved for export, publication or treatment as verified data.
+Only fabricated inputs may be used with this experiment.
+
 ## Interface And Safety
 
 Supply a tuple of `SyntheticRecord(query, candidates, duration_ms, search_scope)`

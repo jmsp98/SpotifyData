@@ -1,6 +1,6 @@
 """Synthetic end-to-end abstention and identity evidence tests."""
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import pytest
 
@@ -100,6 +100,29 @@ def test_unambiguous_confirmation_without_history_still_abstains() -> None:
     result = run((_record(),))
     assert result.records[0].review.status == "candidates_for_review"
     assert result.records[0].review.candidates[0].historical_decision is None
+    _assert_abstains(result)
+
+
+def test_aggregates_exclude_caller_assertions_and_keep_input_provenance() -> None:
+    record = _record()
+    result = run((record,))
+    item = result.records[0]
+    assert item.caller_asserted_record == record
+    assert item.caller_asserted_record.candidates[0].release.identity == "confirmed"
+    assert (
+        item.caller_asserted_record.candidates[0].release.labels[0].support
+        == "supported"
+    )
+    assert item.review.search_scope == "fixture subset"
+    assert item.review.candidates[0].evidence.status == "unresolved"
+    assert not hasattr(item, "classification")
+    expected = {
+        "total": {"records": 1, "plays": 1, "milliseconds": 30000},
+        "provisional": {"records": 0, "plays": 0, "milliseconds": 0},
+        "unresolved": {"records": 1, "plays": 1, "milliseconds": 30000},
+        "labels": {},
+    }
+    assert asdict(result.genre) == asdict(result.style) == expected
     _assert_abstains(result)
 
 
