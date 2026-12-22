@@ -19,10 +19,13 @@ The plan was the first-parent starting point; the other tips were merged into th
 
 The full integration run, `RUN_BROWSER_TESTS=0 uv run pytest`, reported **1163 passed, 93 skipped**, with two timezone warnings. Browser tests were disabled for that run.
 
-## Separate browser evidence
+The documentation-only follow-up `0ab1e7b` for [PR #163](https://github.com/jmsp98/SpotifyData/pull/163) was not part of this full suite.
 
+## Browser evidence
+
+- A separate combined browser run on integration commit `09df1ef4a2628b0b2c8ac2fb6f64a0663361a5a9` reported **14 passed** using synthetic data across desktop and mobile, with a mocked service and external stylesheets blocked. Initial setup failed because Playwright was missing; the subsequent run succeeded using a cached package.
 - On the artwork branch, two artwork preview browser tests passed across desktop and mobile before a formatting-only hook. No real providers were used. This is separate from the full integration run.
-- Overview browser tests on unpublished changes reported **6 passed**. Those changes and results were not part of the full integration run above.
+- Overview browser tests in an unpublished worktree reported **6 passed**, with a further **2 passed** for delayed responses. The final release commit and head were not yet pinned, and these changes have no full suite coverage. These results were not part of the full integration run above.
 
 ## Independent synthetic campaign
 
