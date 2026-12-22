@@ -5,12 +5,129 @@ import os
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
 from scripts import benchmark_dashboard_browser as benchmark
+
+
+@pytest.mark.parametrize("slow_stage", ["click", "assertions", "frames"])
+def test_lookup_timing_includes_click_assertions_and_frames(monkeypatch, slow_stage):
+    """Verify timer boundaries with simulated delays, not browser behaviour."""
+    playwright = pytest.importorskip("playwright.sync_api")
+    clock = [0.0]
+    page = MagicMock()
+    page.locator.return_value.get_by_role.return_value.click.side_effect = lambda: (
+        clock.__setitem__(0, clock[0] + (5 if slow_stage == "click" else 0))
+    )
+    page.evaluate.side_effect = lambda *_: clock.__setitem__(
+        0, clock[0] + (5 if slow_stage == "frames" else 0)
+    )
+    assertion = MagicMock()
+    assertion.to_be_visible.side_effect = lambda: clock.__setitem__(
+        0, clock[0] + (2.5 if slow_stage == "assertions" else 0)
+    )
+    monkeypatch.setattr(playwright, "expect", lambda *_: assertion)
+    monkeypatch.setattr(
+        benchmark, "time", SimpleNamespace(perf_counter=lambda: clock[0])
+    )
+    timings = {}
+
+    benchmark._scenario(page, "lookup", timings, {})
+
+    assert timings["lookup_handoff"] == 5
+    assert assertion.to_be_visible.call_count == 2
+    assert assertion.to_have_text.call_count == 2
+    assertion.to_have_text.assert_called_with("2")
+    assert page.evaluate.call_count == 1
+
+
+def test_synthetic_lookup_callback_timing(tmp_path, monkeypatch):
+    """Measure the actual profile callback, separately from browser handoff."""
+    from dash import Dash, html
+
+    from src.dashboard.tabs.lookup import LookupTab
+    from src.pipeline.runner import RunPipeline
+
+    monkeypatch.chdir(tmp_path)
+    benchmark.baseline.generate_history(tmp_path, 1000, profile="browser")
+    pipeline = RunPipeline(
+        data_dir=tmp_path / benchmark.baseline.RAW_DIR,
+        album_enricher=benchmark._SyntheticEnrichment(None).enrich,
+    )
+    pipeline.run()
+    tab = LookupTab(pipeline.get_all_data())
+    app = Dash(__name__)
+    app.layout = html.Div()
+    tab.register_callbacks(app)
+    client = app.server.test_client()
+
+    def stat_value(node, title):
+        if isinstance(node, dict):
+            children = node.get("props", {}).get("children")
+            if isinstance(children, list) and len(children) >= 2:
+                first, second = children[:2]
+                if isinstance(first, dict) and isinstance(second, dict):
+                    if first.get("props", {}).get("children") == title:
+                        return second.get("props", {}).get("children")
+            for value in node.values():
+                result = stat_value(value, title)
+                if result is not None:
+                    return result
+        elif isinstance(node, list):
+            for item in node:
+                result = stat_value(item, title)
+                if result is not None:
+                    return result
+        return None
+
+    samples = {}
+    for period, start, end, expected in (
+        ("all", None, None, "2"),
+        ("custom", "2024-06-30", "2024-07-01", "1"),
+    ):
+        inputs = [
+            {"id": component, "property": prop, "value": value}
+            for component, prop, value in (
+                ("lookup-type", "value", "song"),
+                (
+                    "lookup-search",
+                    "value",
+                    "Benchmark Artist One|||Benchmark Track One 0",
+                ),
+                ("lookup-compare", "value", None),
+                ("genres-period", "value", period),
+                ("genres-year", "value", None),
+                ("genres-dates", "start_date", start),
+                ("genres-dates", "end_date", end),
+            )
+        ]
+        samples[period] = []
+        for _ in range(3):
+            before = time.perf_counter()
+            response = client.post(
+                "/_dash-update-component",
+                json={
+                    "output": "lookup-content.children",
+                    "outputs": {"id": "lookup-content", "property": "children"},
+                    "inputs": inputs,
+                    "state": [],
+                    "changedPropIds": ["lookup-search.value"],
+                },
+            )
+            samples[period].append(time.perf_counter() - before)
+            assert response.status_code == 200
+            profile = response.get_json()["response"]["lookup-content"]["children"]
+            text = json.dumps(profile)
+            assert "Benchmark Track One 0" in text
+            assert "Benchmark Artist One" in text
+            assert stat_value(profile, "Total Plays") == expected
+            assert text.count('"type": "Graph"') == 3
+    print(f"\nSynthetic Lookup callback seconds (first/repeat/repeat): {samples}")
 
 
 def test_worker_refuses_direct_invocation(tmp_path, monkeypatch):
