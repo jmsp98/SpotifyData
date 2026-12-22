@@ -42,11 +42,12 @@ def test_coverage_counts_records_songs_and_contexts_separately() -> None:
         "invalid_duration": 3,
         "non_music": 1,
     }
-    assert result["songs"] == {"numerator": 2, "denominator": 3, "value": 2 / 3}
-    assert result["records"]["numerator"] == 2
-    assert result["plays"] == {"numerator": 2, "denominator": 2, "value": 1.0}
-    assert result["milliseconds"]["numerator"] == 3_630_000
-    assert result["milliseconds"]["denominator"] == 3_660_000
+    labelled = result["labelled"]["any"]
+    assert labelled["songs"] == {"numerator": 2, "denominator": 3, "value": 2 / 3}
+    assert labelled["records"]["numerator"] == 2
+    assert labelled["plays"] == {"numerator": 2, "denominator": 2, "value": 1.0}
+    assert labelled["milliseconds"]["numerator"] == 3_630_000
+    assert labelled["milliseconds"]["denominator"] == 3_660_000
     assert result["short_only_songs"] == 1
     assert result["partly_classified_songs"] == 1
     assert result["missing_album_records"] == 1
@@ -55,16 +56,20 @@ def test_coverage_counts_records_songs_and_contexts_separately() -> None:
     assert result["context_states"] == {
         "matched_with_labels": 2,
         "matched_without_labels": 1,
-        "missing_album": 1,
     }
-    assert calculate_coverage(records, "style")["songs"]["numerator"] == 0
+    assert result["artists_with_missing_album_records"] == 1
+    assert (
+        calculate_coverage(records, "style")["labelled"]["any"]["songs"]["numerator"]
+        == 0
+    )
 
 
 def test_states_and_abstention_are_distinct() -> None:
     contexts = [
         Context("ineligible", eligible=False),
         Context("unavailable", available=False),
-        Context("none"),
+        Context("none", searched_scope="synthetic search"),
+        Context("unknown"),
         Context("unresolved", match="unresolved", ambiguous=True),
         Context("blank", match="matched", artist_estimate=True),
         Context(
@@ -82,6 +87,7 @@ def test_states_and_abstention_are_distinct() -> None:
         "not_eligible": 1,
         "unavailable_or_incomplete": 1,
         "no_candidate_in_searched_scope": 1,
+        "search_outcome_unknown": 1,
         "candidates_unresolved": 1,
         "matched_without_labels": 1,
         "matched_with_labels": 1,
@@ -90,12 +96,193 @@ def test_states_and_abstention_are_distinct() -> None:
         "candidates_unresolved:ambiguous": 1,
         "matched_without_labels:artist_estimate": 1,
         "matched_with_labels:stale": 1,
+        "matched_with_labels:retained": 1,
+        "matched_with_labels:retained_stale": 1,
         "matched_with_labels:retained_incomplete": 1,
     }
-    assert result["plays"]["value"] is None
-    assert result["milliseconds"]["value"] is None
+    assert result["labelled"]["any"]["plays"]["value"] is None
+    assert result["labelled"]["any"]["milliseconds"]["value"] is None
+    assert result["labelled"]["unambiguous"]["songs"]["numerator"] == 1
+    assert result["labelled"]["any"]["records"]["numerator"] == 1
     with pytest.raises(ValueError):
         Context("not a match", match="unresolved", genres=frozenset({"x"}))
+
+
+def test_stale_retained_no_candidate_provenance_is_not_current_search() -> None:
+    contexts = [
+        Context(
+            "scoped",
+            available=False,
+            retained=True,
+            stale=True,
+            searched_scope="private sentinel scope",
+        ),
+        Context("unknown", available=False, retained=True, stale=True),
+        Context(
+            "available",
+            retained=True,
+            stale=True,
+            searched_scope="private sentinel scope",
+        ),
+    ]
+    report = calculate_coverage(
+        [Record("A", "T", 30_000, context) for context in contexts], "genre"
+    )
+    assert report["context_states"] == {
+        "no_candidate_in_searched_scope": 2,
+        "search_outcome_unknown": 1,
+    }
+    assert report["context_flags_by_state"] == {
+        "no_candidate_in_searched_scope:retained": 2,
+        "no_candidate_in_searched_scope:retained_stale": 2,
+        "no_candidate_in_searched_scope:retained_incomplete": 1,
+        "no_candidate_in_searched_scope:stale": 2,
+        "search_outcome_unknown:retained": 1,
+        "search_outcome_unknown:retained_stale": 1,
+        "search_outcome_unknown:retained_incomplete": 1,
+        "search_outcome_unknown:stale": 1,
+    }
+    assert "private sentinel scope" not in str(report)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"searched_scope": ""},
+        {"searched_scope": "  "},
+        {"searched_scope": 42},
+        {"searched_scope": "scope", "match": "matched"},
+        {"searched_scope": "scope", "match": "unresolved"},
+        {"searched_scope": "scope", "available": False},
+        {"searched_scope": "scope", "eligible": False},
+    ],
+)
+def test_context_rejects_invalid_searched_scope(kwargs: dict) -> None:
+    with pytest.raises(ValueError, match="searched scope"):
+        Context("example", **kwargs)
+
+
+def test_stale_without_retained_is_reported_independently() -> None:
+    context = Context("stale", stale=True, searched_scope="earlier search")
+    result = calculate_coverage([Record("A", "T", 30_000, context)], "genre")
+    assert result["context_states"] == {"no_candidate_in_searched_scope": 1}
+    assert result["context_flags_by_state"] == {
+        "no_candidate_in_searched_scope:stale": 1
+    }
+
+
+def test_interpretation_cautions_accompany_unchanged_coverage() -> None:
+    context = Context(
+        "estimated",
+        available=False,
+        retained=True,
+        stale=True,
+        match="matched",
+        genres=frozenset({"g"}),
+        artist_estimate=True,
+    )
+    result = calculate_coverage([Record("A", "T", 30_000, context)], "genre")
+    expected = {"numerator": 1, "denominator": 1, "value": 1.0}
+    assert result["labelled"]["unambiguous"]["songs"] == expected
+    assert result["labelled"]["artist_estimate"]["songs"] == expected
+    assert result["labelled"]["unambiguous"]["plays"] == expected
+    assert result["interpretation"] == {
+        "unambiguous": "Labelled contexts with ambiguous=false; not verified identity or a confidence level. May include stale, retained or artist-estimated results.",
+        "no_candidate_in_searched_scope": "A caller-asserted completed search scope, not independently verified or evidence of source absence; stale or retained results may be historical.",
+    }
+
+
+def test_labelled_flag_coverage_handles_song_and_estimate_overlaps() -> None:
+    both = Context(
+        "both", match="matched", genres=frozenset({"g"}), styles=frozenset({"s"})
+    )
+    ambiguous_genre = Context(
+        "ambiguous genre", match="matched", ambiguous=True, genres=frozenset({"g"})
+    )
+    estimate = Context(
+        "estimate", match="matched", artist_estimate=True, styles=frozenset({"s"})
+    )
+    ambiguous_style = Context(
+        "ambiguous style",
+        match="matched",
+        ambiguous=True,
+        artist_estimate=True,
+        styles=frozenset({"s"}),
+    )
+    records = [
+        Record("A", "T", 30_000, both),
+        Record("A", "T", 40_000, ambiguous_genre),
+        Record("A", "T", 5_000, estimate),
+        Record("B", "T", 30_000, ambiguous_style),
+        Record("A", "Other", 30_000, Context("unavailable", available=False)),
+        Record("A", "Missing", 1),
+        Record("C", "T", 30_000, Context("blank", match="matched", ambiguous=True)),
+        Record("D", "T", 30_000, Context("none", searched_scope="invented search")),
+    ]
+    expected = {
+        "genre": {
+            "any": (1, 2, 2, 70_000),
+            "unambiguous": (1, 1, 1, 30_000),
+            "ambiguous": (1, 1, 1, 40_000),
+            "artist_estimate": (0, 0, 0, 0),
+        },
+        "style": {
+            "any": (2, 3, 2, 65_000),
+            "unambiguous": (1, 2, 1, 35_000),
+            "ambiguous": (1, 1, 1, 30_000),
+            "artist_estimate": (2, 2, 1, 35_000),
+        },
+    }
+    for kind, categories in expected.items():
+        result = calculate_coverage(records, kind)
+        for category, (
+            song_count,
+            record_count,
+            play_count,
+            milliseconds,
+        ) in categories.items():
+            measures = result["labelled"][category]
+            assert measures["songs"] == {
+                "numerator": song_count,
+                "denominator": 6,
+                "value": song_count / 6,
+            }
+            assert measures["plays"] == {
+                "numerator": play_count,
+                "denominator": 6,
+                "value": play_count / 6,
+            }
+            assert measures["records"] == {
+                "numerator": record_count,
+                "denominator": 8,
+                "value": record_count / 8,
+            }
+            assert measures["milliseconds"] == {
+                "numerator": milliseconds,
+                "denominator": 195_001,
+                "value": milliseconds / 195_001,
+            }
+        assert result["context_states"]["no_candidate_in_searched_scope"] == 1
+        assert result["context_states"]["unavailable_or_incomplete"] == 1
+        assert result["missing_album_records"] == 1
+    assert (
+        calculate_coverage(records, "genre")["labelled"]["any"]["songs"]["numerator"]
+        == 1
+    )
+    assert (
+        calculate_coverage(records, "genre")["labelled"]["unambiguous"]["songs"][
+            "numerator"
+        ]
+        + calculate_coverage(records, "genre")["labelled"]["ambiguous"]["songs"][
+            "numerator"
+        ]
+        == 2
+    )
+    for category in calculate_coverage([], "genre")["labelled"].values():
+        assert all(
+            measure == {"numerator": 0, "denominator": 0, "value": None}
+            for measure in category.values()
+        )
 
 
 def test_sampling_is_reproducible_preserves_multiplicity_and_zero_time() -> None:
@@ -279,11 +466,14 @@ def test_missing_album_and_lookup_ineligible_are_distinct_context_states() -> No
     records = [
         Record("A", "First", 1),
         Record("A", "Second", 1),
+        Record("B", "Fourth", 1),
+        Record("B", "Excluded", None),
         Record("A", "Third", 1, Context("known", eligible=False)),
     ]
     result = calculate_coverage(records, "genre")
-    assert result["missing_album_records"] == 2
-    assert result["context_states"] == {"missing_album": 1, "not_eligible": 1}
+    assert result["missing_album_records"] == 3
+    assert result["artists_with_missing_album_records"] == 2
+    assert result["context_states"] == {"not_eligible": 1}
 
 
 def test_paired_error_counts_describe_count_increases_not_changed_labels() -> None:
@@ -413,6 +603,52 @@ def test_uniform_non_census_bound_and_unresolved_identity() -> None:
     )
 
 
+def test_paired_non_census_bound_and_unresolved_review() -> None:
+    before = [
+        Record(
+            "A",
+            str(i),
+            30_000,
+            Context(str(i), match="matched", genres=frozenset({"x"})),
+        )
+        for i in range(10)
+    ]
+    after = [
+        Record(
+            "A",
+            str(i),
+            30_000,
+            Context(str(i), match="matched", genres=frozenset({"y"})),
+        )
+        for i in range(10)
+    ]
+    selected = sample_songs(before, 3, draws=5)["uniform_draws"]
+    reviews = {
+        key: SongReview(
+            {key[1]: Reference("confirmed", frozenset({"x"}), frozenset())}, True
+        )
+        for key in selected
+    }
+    old = evaluate_uniform_sample(before, reviews, "genre", 3, draws=5)
+    new = evaluate_uniform_sample(after, reviews, "genre", 3, draws=5)
+    comparison = compare_uniform_samples(old, new)
+    assert comparison["paired_songs"] == 5
+    assert comparison["exact_label_set_accuracy_change"]["value"] == -1
+    assert comparison["exact_label_set_accuracy_change"][
+        "interval_95"
+    ] == pytest.approx([-1, -0.05908], abs=0.0001)
+
+    reviews[selected[0]] = SongReview(reviews[selected[0]].contexts, False)
+    old = evaluate_uniform_sample(before, reviews, "genre", 3, draws=5)
+    new = evaluate_uniform_sample(after, reviews, "genre", 3, draws=5)
+    comparison = compare_uniform_samples(old, new)
+    assert comparison["paired_songs"] == 4
+    assert comparison["exact_label_set_accuracy_change"] == {
+        "value": -1,
+        "interval_95": None,
+    }
+
+
 def test_synthetic_report_is_executable_and_aggregate_only() -> None:
     import json
     import subprocess
@@ -423,8 +659,8 @@ def test_synthetic_report_is_executable_and_aggregate_only() -> None:
     )
     report = json.loads(output)
     assert report["scope"] == "fabricated demonstration only"
-    assert report["coverage"]["genre"]["songs"]["denominator"] == 4
-    assert report["coverage"]["style"]["plays"]["denominator"] == 3
+    assert report["coverage"]["genre"]["labelled"]["any"]["songs"]["denominator"] == 4
+    assert report["coverage"]["style"]["labelled"]["any"]["plays"]["denominator"] == 3
     assert report["coverage"]["genre"]["context_states"]["candidates_unresolved"] == 1
     assert report["accuracy"]["genre"]["exact_label_set_accuracy"]["denominator"] == 3
     assert (

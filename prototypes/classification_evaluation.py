@@ -34,6 +34,7 @@ class Context:
     ambiguous: bool = False
     artist_estimate: bool = False
     stale: bool = False
+    searched_scope: str | None = None
 
     def __post_init__(self) -> None:
         if self.match not in {"none", "unresolved", "matched"}:
@@ -44,6 +45,14 @@ class Context:
             raise ValueError("an unavailable lookup requires a retained result")
         if not self.eligible and (self.match != "none" or self.retained):
             raise ValueError("ineligible contexts cannot have lookup results")
+        if self.searched_scope is not None and (
+            not isinstance(self.searched_scope, str)
+            or not self.searched_scope.strip()
+            or self.match != "none"
+            or not (self.available or self.retained)
+            or not self.eligible
+        ):
+            raise ValueError("searched scope requires an available no-candidate result")
 
 
 @dataclass(frozen=True)
@@ -144,7 +153,11 @@ def _state(context: Context | None, kind: LabelType) -> str:
     if not context.available and not context.retained:
         return "unavailable_or_incomplete"
     if context.match == "none":
-        return "no_candidate_in_searched_scope"
+        return (
+            "no_candidate_in_searched_scope"
+            if context.searched_scope is not None
+            else "search_outcome_unknown"
+        )
     if context.match == "unresolved":
         return "candidates_unresolved"
     return "matched_with_labels" if _labels(context, kind) else "matched_without_labels"
@@ -155,18 +168,49 @@ def calculate_coverage(records: list[Record], kind: LabelType) -> dict:
 
     :param records: Unexpanded fabricated records, not private history.
     :param kind: Independently evaluate genre or style.
-    :return: Counts, ratios, exclusion reasons and mutually exclusive states.
+    :return: Labelled coverage by flag, exclusions and context states.
     """
     _labels(None, kind)
     songs, exclusions = _group(records)
     eligible = [record for group in songs.values() for record in group]
     plays = [record for record in eligible if record.duration_ms >= 30_000]
-    labelled = [record for record in eligible if _labels(record.context, kind)]
-    labelled_plays = [record for record in plays if _labels(record.context, kind)]
+    coverage = {}
+    for category in ("any", "unambiguous", "ambiguous", "artist_estimate"):
+
+        def included(record: Record) -> bool:
+            context = record.context
+            return bool(
+                context
+                and _labels(context, kind)
+                and (
+                    category == "any"
+                    or (category == "unambiguous" and not context.ambiguous)
+                    or (category == "ambiguous" and context.ambiguous)
+                    or (category == "artist_estimate" and context.artist_estimate)
+                )
+            )
+
+        labelled = [record for record in eligible if included(record)]
+        coverage[category] = {
+            "songs": _ratio(
+                sum(
+                    any(included(record) for record in group)
+                    for group in songs.values()
+                ),
+                len(songs),
+            ),
+            "records": _ratio(len(labelled), len(eligible)),
+            "plays": _ratio(sum(included(record) for record in plays), len(plays)),
+            "milliseconds": _ratio(
+                sum(record.duration_ms for record in labelled),
+                sum(record.duration_ms for record in eligible),
+            ),
+        }
     contexts = {
-        (key[0], record.context.name if record.context else None): record.context
+        (key[0], record.context.name): record.context
         for key, group in songs.items()
         for record in group
+        if record.context is not None
     }
     states: Counter[str] = Counter(
         _state(context, kind) for context in contexts.values()
@@ -175,18 +219,18 @@ def calculate_coverage(records: list[Record], kind: LabelType) -> dict:
     for context in contexts.values():
         if context is not None:
             state = _state(context, kind)
-            for flag in ("ambiguous", "artist_estimate", "stale"):
+            for flag in ("ambiguous", "artist_estimate", "stale", "retained"):
                 if getattr(context, flag):
                     flags[f"{state}:{flag}"] += 1
+            if context.retained and context.stale:
+                flags[f"{state}:retained_stale"] += 1
             if context.retained and not context.available:
                 flags[f"{state}:retained_incomplete"] += 1
     short_only = 0
     partial = 0
     conflicting = 0
-    labelled_songs = 0
     for group in songs.values():
         sets = {_labels(record.context, kind) for record in group}
-        labelled_songs += any(sets)
         short_only += all(record.duration_ms < 30_000 for record in group)
         partial += frozenset() in sets and len(sets) > 1
         conflicting += len(sets - {frozenset()}) > 1
@@ -194,17 +238,24 @@ def calculate_coverage(records: list[Record], kind: LabelType) -> dict:
         "raw_records": len(records),
         "excluded_by_first_reason": dict(exclusions),
         "eligible_records": len(eligible),
-        "songs": _ratio(labelled_songs, len(songs)),
-        "records": _ratio(len(labelled), len(eligible)),
-        "plays": _ratio(len(labelled_plays), len(plays)),
-        "milliseconds": _ratio(
-            sum(record.duration_ms for record in labelled),
-            sum(record.duration_ms for record in eligible),
-        ),
+        "labelled": coverage,
+        "interpretation": {
+            "unambiguous": (
+                "Labelled contexts with ambiguous=false; not verified identity or "
+                "a confidence level. May include stale, retained or artist-estimated results."
+            ),
+            "no_candidate_in_searched_scope": (
+                "A caller-asserted completed search scope, not independently verified "
+                "or evidence of source absence; stale or retained results may be historical."
+            ),
+        },
         "short_only_songs": short_only,
         "partly_classified_songs": partial,
         "conflicting_label_songs": conflicting,
         "missing_album_records": sum(record.context is None for record in eligible),
+        "artists_with_missing_album_records": len(
+            {record.artist for record in eligible if record.context is None}
+        ),
         "missing_uri_records": sum(not record.uri for record in eligible),
         "distinct_available_uris": len(
             {record.uri for record in eligible if record.uri}

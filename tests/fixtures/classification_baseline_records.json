@@ -1,0 +1,5 @@
+[
+  {"artistName": "Fictional Artist", "trackName": "First", "albumName": "One", "msPlayed": 30000, "spotifyTrackURI": "synthetic:one"},
+  {"artistName": "Fictional Artist", "trackName": "First", "albumName": "Two", "msPlayed": 5000, "spotifyTrackURI": "synthetic:one"},
+  {"artistName": "Fictional Artist", "trackName": "Second", "albumName": "Three", "msPlayed": 60000, "spotifyTrackURI": null}
+]
