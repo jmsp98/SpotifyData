@@ -137,13 +137,15 @@ def _render_row(row: dict[str, Any], kind: str) -> html.Li:
             },
         )
     else:
-        title = html.Strong(name or "Missing name")
+        title = html.Strong(name if name.strip() else "Missing name")
     detail = [title]
     if kind != "artists":
-        detail.append(html.Div(f"Artist: {artist or 'Missing name'}"))
+        detail.append(
+            html.Div(f"Artist: {artist if artist.strip() else 'Missing name'}")
+        )
     detail.append(
         html.Div(
-            f"{row['plays']:,} qualifying plays; {row['msPlayed'] / 60000:,.2f} minutes listening time"
+            f"{row['plays']:,} qualifying {'play' if row['plays'] == 1 else 'plays'}; {row['msPlayed'] / 60000:,.2f} minutes listening time"
         )
     )
     if not valid:
@@ -228,7 +230,11 @@ class LibraryTab:
         return html.Div(
             [
                 html.P(
-                    "Search all observed artists, songs and albums, including those with only short records. Album rankings still require five distinct observed tracks.",
+                    "Search all observed artists, songs and albums, including those with only short records. Album browsing has no five-track minimum. Album rankings require at least five different track names with qualifying plays in the ranking's period. Yearly rankings in Albums use the year within the shared period; Your Music in Full uses its own year selection. Observed tracks are not necessarily the complete tracklist.",
+                    style={"color": TEXT_SECONDARY},
+                ),
+                html.P(
+                    "Library treats missing values and empty strings as the same name when grouping records with the same remaining names, so a result may combine different identities. Whitespace-only names are shown as missing but grouped separately. Album rankings exclude null (missing) or exactly empty album titles and null artist values; a whitespace-only album title can still be ranked, as can an empty artist name. You cannot open profiles for such albums in Library, which requires a non-blank title and artist. The import drops records with missing artist or track values before browsing. Other profiles may also be unavailable.",
                     style={"color": TEXT_SECONDARY},
                 ),
                 html.P(
