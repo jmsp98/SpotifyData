@@ -48,6 +48,7 @@ from src.dashboard.history_coverage import history_coverage
 from src.dashboard.import_warning import has_identical_files, import_warning
 from src.dashboard.period_cache import PeriodCache
 from src.artwork import ArtworkService
+from src.pipeline.period import get_period_bounds, select_period_records
 
 logger = logging.getLogger(__name__)
 
@@ -237,6 +238,27 @@ class DashboardApp:
                                             },
                                         ),
                                         self._tabs["genres"].get_period_layout(),
+                                        html.Div(
+                                            [
+                                                html.Button(
+                                                    "Preview artists for period artwork",
+                                                    id="period-artwork-preview-toggle",
+                                                    type="button",
+                                                    n_clicks=0,
+                                                    **{
+                                                        "aria-expanded": "false",
+                                                        "aria-controls": "period-artwork-preview",
+                                                    },
+                                                ),
+                                                html.Div(
+                                                    id="period-artwork-preview",
+                                                    role="status",
+                                                    **{"aria-live": "polite"},
+                                                ),
+                                            ],
+                                            id="period-artwork-preview-section",
+                                            style={"display": "none"},
+                                        ),
                                     ],
                                     id="shared-period-control",
                                     style={"display": "none"},
@@ -578,6 +600,7 @@ class DashboardApp:
         self._register_returns_navigation()
         self._register_album_profile_navigation()
         self._register_artwork()
+        self._register_period_artwork_preview()
 
         # Let each tab register its own callbacks (e.g. Your Music in Full year picker,
         # Lookup search). This must happen at init so Dash knows the IDs.
@@ -585,6 +608,77 @@ class DashboardApp:
             tab.register_callbacks(self._app)
 
         self._register_landing_tiles()
+
+    def _register_period_artwork_preview(self) -> None:
+        """Show a local-only, non-authorising preview on Overview."""
+
+        @self._app.callback(
+            Output("period-artwork-preview-section", "style"),
+            Output("period-artwork-preview-toggle", "aria-expanded"),
+            Output("period-artwork-preview", "children"),
+            Input("active-tab", "data"),
+            Input("period-artwork-preview-toggle", "n_clicks"),
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
+        )
+        def preview_artists(active, clicks, period, year, start, end):
+            visible = active == "overview"
+            is_open = visible and bool((clicks or 0) % 2)
+            style = {
+                "display": "block" if visible else "none",
+                "color": TEXT_SECONDARY,
+                "marginTop": "16px",
+            }
+            if not is_open:
+                return style, "false", None
+            disclosure = html.P(
+                "Local preview only: no artwork is loaded or requested here, "
+                "and no permission is changed. Artwork for selected periods "
+                "is not available yet."
+            )
+            if period not in ("year", "custom"):
+                return (
+                    style,
+                    "true",
+                    [
+                        disclosure,
+                        "Choose a year or custom dates to preview artists.",
+                    ],
+                )
+            try:
+                bounds = get_period_bounds(
+                    period, year=year, start_date=start, end_date=end
+                )
+                selected = select_period_records(
+                    self._data["expanded_valid_plays"],
+                    period,
+                    year=year,
+                    start_date=start,
+                    end_date=end,
+                )
+            except ValueError:
+                return style, "true", [disclosure, "Choose a valid year or date range."]
+            start_bound, end_bound = bounds
+            names = rank_top_artists(selected, n=10)["artistName"].tolist()
+            return (
+                style,
+                "true",
+                [
+                    disclosure,
+                    html.P(
+                        f"UTC record-end dates: {start_bound.date().isoformat()} to "
+                        f"{end_bound.date().isoformat()} (inclusive). "
+                        "Top artists by plays, including credited artists."
+                    ),
+                    (
+                        html.Ol([html.Li(name) for name in names])
+                        if names
+                        else html.P("No qualifying artist plays in this period.")
+                    ),
+                ],
+            )
 
     def _register_sidebar_toggle(self) -> None:
         """Register sidebar collapse / expand callback."""

@@ -128,7 +128,24 @@ def dashboard_url(
 
 
 @pytest.fixture
-def page(dashboard_url: str, request: pytest.FixtureRequest):
+def browser_route_log() -> list[tuple[str, str, str]]:
+    """Record URL, resource type and routing decision from initial page load."""
+    return []
+
+
+@pytest.fixture
+def browser_request_log() -> list[tuple[str, str]]:
+    """Record page requests, including those made during initial navigation."""
+    return []
+
+
+@pytest.fixture
+def page(
+    dashboard_url: str,
+    request: pytest.FixtureRequest,
+    browser_route_log: list,
+    browser_request_log: list,
+):
     """Use a fresh headless Chromium context with all external requests blocked."""
     try:
         from playwright.sync_api import Error, sync_playwright
@@ -177,6 +194,9 @@ def page(dashboard_url: str, request: pytest.FixtureRequest):
                     and url.port == int(dashboard_url.rsplit(":", 1)[1])
                 ):
                     route.continue_()
+                    browser_route_log.append(
+                        (route.request.url, route.request.resource_type, "continued")
+                    )
                 else:
                     blocked.append(route.request.url)
                     try:
@@ -190,10 +210,19 @@ def page(dashboard_url: str, request: pytest.FixtureRequest):
                     ):
                         blocked_stylesheets.add(route.request.url)
                     route.abort()
+                    browser_route_log.append(
+                        (route.request.url, route.request.resource_type, "blocked")
+                    )
 
             context.route("**/*", route_request)
             context.route_web_socket("**/*", lambda ws: ws.close())
             page = context.new_page()
+            page.on(
+                "request",
+                lambda outgoing: browser_request_log.append(
+                    (outgoing.url, outgoing.resource_type)
+                ),
+            )
             page.on("pageerror", lambda error: errors.append(str(error)))
 
             def record_console_error(message) -> None:
