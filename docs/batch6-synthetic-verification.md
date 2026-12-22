@@ -1,0 +1,35 @@
+# Batch 6 synthetic verification record
+
+## Integration scope
+
+The synthetic integration commit was `f26e179e6bb82291f2cc52f65b0d1fba8412ef34`, based on `main` at `5a7fd7e`. Its history combines these branch heads:
+
+| Work | Head |
+| --- | --- |
+| Plan | `0205bb2` |
+| Preview ([PR #167](https://github.com/jmsp98/SpotifyData/pull/167)) | `c30f771` |
+| Identity | `045b994` |
+| Classification | `c50ade3` |
+| Performance | `434a486` |
+| Dashboard | `ef00b7c` |
+| Catalogue | `5caca11` |
+| Evaluation | `bad65a6` |
+| Library | `010f013` |
+
+The reported full integration run, `RUN_BROWSER_TESTS=0 uv run pytest`, had **1,286 passed, 97 skipped**, with two timezone warnings. Browser tests were disabled in that run.
+
+## Independent browser evidence
+
+These are separate runs, not a browser run on the exact integrated commit. They used synthetic data and mocks, with external CDN stylesheets blocked; no real data was used.
+
+- Preview: **2 passed** across desktop and mobile before a formatting-only commit hook. The browser run was not repeated after that hook; see [PR #167](https://github.com/jmsp98/SpotifyData/pull/167).
+- Library: **22 passed** across desktop and mobile, reported for `010f013`. However, [PR #177](https://github.com/jmsp98/SpotifyData/pull/177) describes the earlier run as preceding a final copy-only edit and says browser tests were not rerun there. The exact tested revision therefore remains uncertain.
+- Dashboard: **9 passed** in synthetic desktop/mobile browser and delayed-detail checks at `ef00b7c`; see [PR #174](https://github.com/jmsp98/SpotifyData/pull/174).
+
+## Observations and limits
+
+- The catalogue experiment documented in [PR #175](https://github.com/jmsp98/SpotifyData/pull/175) reported three trials across five strategies, with 1,000 generated records per source. Monitoring affected the measurements, and the small synthetic workload is not representative. Sampled checks and disk peaks are not hard resource limits; no production architecture or real-catalogue feasibility conclusion follows.
+- The cause of the Lookup browser observations remains unresolved; [PR #173](https://github.com/jmsp98/SpotifyData/pull/173) documents a bounded synthetic investigation, not a confirmed diagnosis.
+- The unpublished artwork service and trace work are not included in the integration. This record does not claim a provider UI, a real-data performance baseline, or hard resource limits.
+
+The results above are reported evidence, not new runs performed for this documentation record.
