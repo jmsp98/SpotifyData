@@ -47,6 +47,12 @@ def test_empty_and_sparse_ranked_credits():
     assert "leading 1 artist," in sparse
 
 
+def test_concentration_section_has_an_accessible_name():
+    section = build_artist_concentration(pd.DataFrame({"artistName": ["A"]}))
+    assert getattr(section, "aria-labelledby") == section.children[0].id
+    assert section.children[0].children == "Artist concentration"
+
+
 def test_ties_do_not_include_artists_below_the_cutoff():
     expanded = pd.DataFrame(
         {

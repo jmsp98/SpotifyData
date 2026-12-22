@@ -75,6 +75,7 @@ def test_hierarchy_and_existing_content(pipeline_data, year):
     } <= ids
     assert sum(isinstance(c, html.Table) for c in _components(sections[3])) == 3
     assert sections[3].children[0].id == "overview-details-heading"
+    assert sections[3].children[0].tabIndex == -1
     assert any(
         isinstance(c, html.A) and c.href == "#overview-details-heading"
         for c in _components(sections[1])
@@ -144,6 +145,86 @@ def test_detail_groups_and_empty_selection_controls(pipeline_data):
             if getattr(component, "id", None) == f"overview-{kind}-close"
         )
         assert close.style["display"] == "none"
+
+
+def test_empty_period_explains_unavailable_highlights_and_detail_choices(pipeline_data):
+    selected = select_period(pipeline_data, "year", year=2022)
+    layout = OverviewTab(selected, pipeline_data).get_layout()
+    text = [
+        c.children
+        for c in _components(layout)
+        if isinstance(getattr(c, "children", None), str)
+    ]
+    assert "No qualifying plays in this period." in text
+    assert (
+        "No eligible album with at least five distinct tracks in this period." in text
+    )
+    assert "No ranked artists available in this period." in text
+    assert "No ranked songs available in this period." in text
+    assert "No ranked albums available in this period." in text
+    assert not any("N/A -" in item or item.startswith(" - ") for item in text)
+    assert any(
+        "estimated local dates" in item
+        and "otherwise UTC" in item
+        and "dates can differ" in item
+        for item in text
+    )
+
+
+def test_weekly_chart_uses_day_month_year_in_hover(pipeline_data):
+    graph = OverviewTab(pipeline_data)._build_listening_over_time(
+        pipeline_data["listeningpattern_daily"]
+    )
+    assert "%d %B %Y" in graph.figure.data[0].hovertemplate
+
+
+@pytest.mark.parametrize("track_count", [1, 4, 5])
+def test_album_highlight_explains_existing_track_threshold(history_dir, track_count):
+    from src.pipeline.runner import RunPipeline
+
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    template = json.loads(path.read_text(encoding="utf-8"))[1]
+    records = [
+        {**template, "master_metadata_track_name": f"Track {index}"}
+        for index in range(track_count)
+    ]
+    path.write_text(json.dumps(records), encoding="utf-8")
+    pipeline = RunPipeline(history_dir)
+    pipeline.run()
+    layout = OverviewTab(pipeline.get_all_data()).get_layout()
+    text = [
+        c.children
+        for c in _components(layout)
+        if isinstance(getattr(c, "children", None), str)
+    ]
+    assert (
+        "No eligible album with at least five distinct tracks in this period." in text
+    ) is (track_count < 5)
+    assert (
+        "Album highlights and rankings require at least five distinct tracks "
+        "with qualifying plays in the period." in text
+    )
+    if track_count == 5:
+        assert "Artist A - 5 plays" in text
+
+
+def test_skip_only_period_has_listening_time_but_no_play_highlights(history_dir):
+    from src.pipeline.runner import RunPipeline
+
+    path = history_dir / "Streaming_History_Audio_2024.json"
+    records = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(records[:1]), encoding="utf-8")
+    pipeline = RunPipeline(history_dir)
+    pipeline.run()
+    layout = OverviewTab(pipeline.get_all_data()).get_layout()
+    text = [
+        c.children
+        for c in _components(layout)
+        if isinstance(getattr(c, "children", None), str)
+    ]
+    assert "No included records in this period." not in text
+    assert "No qualifying plays in this period." in text
+    assert "Sunday 31st December 2023" in text
 
 
 @pytest.mark.parametrize("kind", ["artist", "song", "album"])
