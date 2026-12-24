@@ -16,6 +16,7 @@ import pandas as pd
 from src.pipeline.constants import MAX_PLAY_MS, MIN_PLAY_MS
 
 TOP_LIMIT = 10
+ALL_TIME = "all"
 MS_PER_MINUTE = 60_000
 MS_PER_SECOND = 1_000
 _YEAR_PATTERN = re.compile(r"\d{4}")
@@ -32,21 +33,26 @@ _PLAY_COLUMNS = [
 
 
 def history(data: dict, params: Mapping[str, str]) -> dict:
-    """Build the History response for one year and, optionally, one month.
+    """Build the History response for all time, one year, or one month within a year.
 
-    Blank or absent ``year`` selects the latest observed year. Absent ``month``
-    selects that year's peak positive month, or none when the year has no listening.
-    Songs, artists, weekdays and days are scoped to the selected month only. Weekdays
-    and days are empty when no month is selected.
+    ``year=all`` returns the all-time view: an annual series covering every year from the
+    first to the last observed year (empty years included as zero) and the busiest year.
+    Month, songs, artists, weekdays and days are not part of that view. Blank or absent
+    ``year`` keeps the original behaviour and selects the latest observed year. Absent
+    ``month`` selects that year's peak positive month, or none when the year has no
+    listening. Songs, artists, weekdays and days are scoped to the selected month only.
+    Weekdays and days are empty when no month is selected.
 
     :param data: Pipeline outputs; ``records`` is the unexpanded records frame
-    :param params: Optional ``year`` (four digits) and ``month`` (1 to 12) as text
-    :return: Dictionary with years, year, month, peakMonth, months, rules, weekdays,
-        days, songs and artists
+    :param params: Optional ``year`` (four digits, or ``all``) and ``month`` (1 to 12) as text
+    :return: Dictionary with years, year, month, selectedMonth (``YYYY-MM`` or None),
+        allTime, peakMonth, months, annual, busiestYear, rules, weekdays, days, songs and artists
     :raises ValueError: If a parameter is malformed, out of range, or names an unobserved year
     """
     year_text = _clean_text(params.get("year"))
     month_text = _clean_text(params.get("month"))
+    if year_text is not None and year_text.lower() == ALL_TIME:
+        return _all_time(data.get("records"))
     requested_year = _parse_int(year_text, _YEAR_PATTERN, "year")
     requested_month = _parse_int(month_text, _MONTH_PATTERN, "month")
     if requested_month is not None and not 1 <= requested_month <= 12:
@@ -74,14 +80,96 @@ def history(data: dict, params: Mapping[str, str]) -> dict:
         "years": years,
         "year": requested_year,
         "month": month,
+        "selectedMonth": _year_month(requested_year, month),
+        "allTime": False,
         "peakMonth": peak,
         "months": months,
+        "annual": [],
+        "busiestYear": None,
         "rules": _rules(),
         "weekdays": _weekday_totals(scope) if month else [],
         "days": _day_totals(scope, requested_year, month) if month else [],
         "songs": _top_songs(scope),
         "artists": _top_artists(scope),
     }
+
+
+def _all_time(records: pd.DataFrame | None) -> dict:
+    """Build the all-time response: annual series over the observed span and busiest year.
+
+    :param records: Unexpanded pipeline records, or None when absent
+    :return: Response with ``allTime`` true, ``annual`` entries for every year from the
+        first to the last observed year, and ``busiestYear``
+    """
+    plays = _qualifying_plays(records)
+    observed = sorted({int(value) for value in plays["year"].unique()})
+    if not observed:
+        return _empty_response()
+    annual = _annual_totals(plays, range(observed[0], observed[-1] + 1))
+    busiest = _busiest_year(annual)
+    for entry in annual:
+        entry["busiest"] = entry["year"] == busiest
+    return {
+        "years": observed,
+        "year": None,
+        "month": None,
+        "selectedMonth": None,
+        "allTime": True,
+        "peakMonth": None,
+        "months": [],
+        "annual": annual,
+        "busiestYear": busiest,
+        "rules": _rules(),
+        "weekdays": [],
+        "days": [],
+        "songs": [],
+        "artists": [],
+    }
+
+
+def _annual_totals(plays: pd.DataFrame, span: range) -> list[dict]:
+    """Summarise qualifying plays into one entry per year, zero-filled across the span.
+
+    :param plays: Qualifying plays
+    :param span: Every year to report, in output order
+    :return: One dictionary per year with ``year``, ``minutes``, ``plays`` and ``busiest``
+        (False until the caller marks the busiest year)
+    """
+    totals = _sum_by(plays, "year", span)
+    return [
+        {
+            "year": year,
+            "minutes": _minutes(ms),
+            "plays": count,
+            "busiest": False,
+        }
+        for year, (ms, count) in totals.items()
+    ]
+
+
+def _busiest_year(annual: list[dict]) -> int | None:
+    """Pick the year with the most listening minutes, earliest year on ties.
+
+    :param annual: Entries from ``_annual_totals``
+    :return: Year, or None when no year has listening
+    """
+    positive = [entry for entry in annual if entry["plays"] > 0]
+    if not positive:
+        return None
+    best = max(positive, key=lambda entry: (entry["minutes"], -entry["year"]))
+    return int(best["year"])
+
+
+def _year_month(year: int, month: int | None) -> str | None:
+    """Format a year and optional month as ``YYYY-MM``.
+
+    :param year: Four-digit year
+    :param month: Month number, or None when no month is selected
+    :return: ``YYYY-MM`` text, or None when no month is selected
+    """
+    if month is None:
+        return None
+    return f"{year:04d}-{month:02d}"
 
 
 def _clean_text(value: str | None) -> str | None:
@@ -333,8 +421,12 @@ def _empty_response() -> dict:
         "years": [],
         "year": None,
         "month": None,
+        "selectedMonth": None,
+        "allTime": False,
         "peakMonth": None,
         "months": months,
+        "annual": [],
+        "busiestYear": None,
         "rules": _rules(),
         "weekdays": [],
         "days": [],

@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from src.dashboard.artist_discovery import ArtistDiscovery
-from src.pipeline.constants import MIN_PLAY_MS
+from src.pipeline.constants import MAX_PLAY_MS, MIN_PLAY_MS
 from src.pipeline.hourly import allocate_hourly_utc
 
 MAX_ROWS = 10
@@ -672,6 +672,122 @@ def _artist_summary(credits: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def _flag(value: object) -> bool | None:
+    """Return a Discogs match or ambiguity flag as a boolean, or None when unknown.
+
+    :param value: Raw cell from the matched or ambiguous column
+    :return: True or False for a real boolean, otherwise None
+    """
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    return None
+
+
+def _evidence_status(
+    matched: bool | None, ambiguous: bool | None, labels: set[str]
+) -> str:
+    """Classify one album's Discogs evidence without claiming more than the lookup holds.
+
+    Ambiguity wins over tags, because several masters matched the exact album and
+    its labels are a union across them. Unknown flags are reported as unavailable.
+
+    :param matched: Whether any master matched the exact album and artist, or None
+    :param ambiguous: Whether more than one master matched, or None
+    :param labels: Combined genre and style names for the album
+    :return: One of tagged, ambiguous, no-tags, no-match or unavailable
+    """
+    if matched is None:
+        return "unavailable"
+    if not matched:
+        return "no-match"
+    if ambiguous is None:
+        return "unavailable"
+    if ambiguous:
+        return "ambiguous"
+    return "tagged" if labels else "no-tags"
+
+
+def _evidence_entry(record: Mapping[str, Any], artist: str, album: str) -> dict:
+    """Build one evidence row from the enrichment fields of an observed album.
+
+    :param record: Prepared play row carrying the enrichment columns, possibly partial
+    :param artist: Original artist name, the profile's artist
+    :param album: Exact album name
+    :return: Album, artist, status, genres, styles and masterYear for the output
+    """
+    matched = _flag(record.get("matched"))
+    ambiguous = _flag(record.get("ambiguous"))
+    genres = _label_names(record.get("genres"))
+    styles = _label_names(record.get("styles"))
+    return {
+        "album": album,
+        "artist": artist,
+        "status": _evidence_status(matched, ambiguous, genres | styles),
+        "genres": sorted(genres),
+        "styles": sorted(styles),
+        "masterYear": _master_year(record.get("discogsMasterYear")),
+    }
+
+
+def _evidence(
+    plays: pd.DataFrame,
+    year: int | None,
+    artist: str,
+    *,
+    track: str | None = None,
+    album: str | None = None,
+) -> dict[str, Any]:
+    """Summarise Discogs evidence for the exact albums a profile was heard on.
+
+    Only included main-role listening of the exact original artist counts, so featured
+    and remix credits never add albums. A song profile lists every album carrying
+    that track in the active period, and an album profile lists its own album.
+    Albums keep separate rows, even when titles match across artists. Rows are
+    sorted by album then artist and capped at MAX_ROWS, with the overflow counted.
+
+    :param plays: Prepared rows from _prepare_expanded, with enrichment columns
+    :param year: Calendar year, or None for all time
+    :param artist: Original artist name, exact match
+    :param track: Track name for a song profile, exact match
+    :param album: Album name for an album profile, exact match
+    :return: Dictionary with albums (bounded rows) and omittedAlbums
+    """
+    mask = (
+        (plays["artist_role"] == "main")
+        & (plays["msPlayed"] > 0)
+        & (plays["msPlayed"] <= MAX_PLAY_MS)
+        & (plays["originalArtistName"] == artist)
+        & (plays["albumName"] != "")
+    )
+    if track is not None:
+        mask &= plays["trackName"] == track
+    if album is not None:
+        mask &= plays["albumName"] == album
+    observed = _in_year(plays.loc[mask], year).drop_duplicates("albumName")
+    columns = [
+        "albumName",
+        "matched",
+        "ambiguous",
+        "genres",
+        "styles",
+        "discogsMasterYear",
+    ]
+    ordered = sorted(
+        observed.reindex(columns=columns).to_dict("records"),
+        key=lambda record: (
+            record["albumName"].casefold(),
+            record["albumName"],
+        ),
+    )
+    return {
+        "albums": [
+            _evidence_entry(record, artist, record["albumName"])
+            for record in ordered[:MAX_ROWS]
+        ],
+        "omittedAlbums": max(len(ordered) - MAX_ROWS, 0),
+    }
+
+
 class _History:
     """Canonical play, credit and main-role tables built once per Library.
 
@@ -788,7 +904,9 @@ class Library:
         tracks or albums keys; album profiles have tracks; artist profiles have
         tracks and albums. Track roles list the credits the artist held on it.
         Album profiles also carry releaseEra, the Discogs master year summary,
-        which ignores the optional year because it is release metadata.
+        which ignores the optional year because it is release metadata. Song and
+        album profiles also carry evidence, the Discogs classification of each exact
+        album heard in the active period (see _evidence).
 
         :param params: kind (required: artist, song or album), artist, track (song),
             album (album) and year (optional)
@@ -811,12 +929,18 @@ class Library:
         }
         if request.kind == "song":
             result["track"] = request.track
+            result["evidence"] = _evidence(
+                history.plays, request.year, request.artist, track=request.track
+            )
             return result
         if request.kind == "album":
             result["album"] = request.album
             result["tracks"] = _track_rows(period)
             result["releaseEra"] = _release_era(
                 history.plays, request.artist, request.album or ""
+            )
+            result["evidence"] = _evidence(
+                history.plays, request.year, request.artist, album=request.album
             )
         else:
             result["tracks"] = _track_rows(period)
