@@ -17,7 +17,7 @@ from typing import Optional
 
 import pandas as pd
 import plotly.graph_objects as go
-from dash import html, dcc, Input, Output, State
+from dash import ALL, ClientsideFunction, html, dcc, Input, Output, State, no_update
 import dash_bootstrap_components as dbc
 
 from src.dashboard.theme import (
@@ -39,6 +39,7 @@ from src.dashboard.components import (
     format_number,
     generate_bar_colours,
 )
+from src.dashboard.artist_discovery import ArtistDiscovery, MAX_RESULTS
 from src.pipeline.lookup_analytics import calculate_lookup_data
 from src.pipeline.period import select_period
 
@@ -54,11 +55,39 @@ def _full_date(timestamp: pd.Timestamp) -> str:
     return f"{timestamp.day} {timestamp:%B %Y}"
 
 
+def _summarise_song_depth(artist_songs: pd.DataFrame) -> dict | None:
+    """Summarise how an artist's plays divide between songs in the selected period.
+
+    Ties on play count are broken by song name so the top song is stable.
+
+    :param artist_songs: Artist rows of the artist_song_year table, with trackName, year and plays
+    :return: Dict with top_track, top_plays, total, distinct and top_years (sorted ints),
+        or None when the artist has no song-level plays
+    """
+    if artist_songs.empty:
+        return None
+    totals = artist_songs.groupby("trackName")["plays"].sum()
+    top_track, top_plays = min(totals.items(), key=lambda item: (-item[1], item[0]))
+    top_years = sorted(
+        int(year)
+        for year in artist_songs.loc[
+            artist_songs["trackName"] == top_track, "year"
+        ].unique()
+    )
+    return {
+        "top_track": top_track,
+        "top_plays": int(top_plays),
+        "total": int(totals.sum()),
+        "distinct": int(len(totals)),
+        "top_years": top_years,
+    }
+
+
 class LookupTab:
     """Artist / Song lookup with full listening profile and comparison.
 
     Visualisations:
-      - Searchable dropdown (top 500 by plays)
+      - Artist discovery and searchable song selection
       - Profile summary cards
       - Monthly listening area chart (Item 20)
       - Hour x Day-of-week heatmap
@@ -79,6 +108,12 @@ class LookupTab:
         self._all_time = all_time
         # Pre-compute lookup data for speed (Item 23)
         self._precomputed = calculate_lookup_data(data)
+        summary = self._precomputed["artist_summary"]
+        self._artist_discovery = ArtistDiscovery(
+            summary,
+            all_time._precomputed["artist_summary"] if all_time else summary,
+            data["expanded_records"],
+        )
         self._artist_options = self._build_artist_options()
         self._song_options = self._build_song_options()
         summary = self._precomputed["song_summary"]
@@ -253,6 +288,8 @@ class LookupTab:
                                 ),
                             ],
                             md=5,
+                            id="lookup-primary-control",
+                            style={} if song else {"display": "none"},
                         ),
                         dbc.Col(
                             [
@@ -273,12 +310,135 @@ class LookupTab:
                                 ),
                             ],
                             md=5,
+                            id="lookup-compare-control",
+                            style={} if song or artist else {"display": "none"},
                         ),
                     ],
                     className="mb-4",
                 ),
-                html.Div(id="lookup-content"),
+                self._artist_discovery_layout(hidden=bool(song or artist)),
+                html.Div(
+                    [
+                        html.Button(
+                            "Back to artist results",
+                            id="lookup-artist-back",
+                            n_clicks=0,
+                            className="btn btn-outline-light mb-3",
+                            hidden=bool(song),
+                        ),
+                        html.Div(id="lookup-content"),
+                    ],
+                    id="lookup-profile",
+                    hidden=not (song or artist),
+                ),
             ]
+        )
+
+    def _artist_discovery_layout(self, *, hidden: bool) -> html.Section:
+        """Keep the search controls and results mounted during profile navigation.
+
+        :param hidden: Whether a song or an artist profile is initially open
+        :return: Search controls and bounded artist results region
+        """
+        controls = [
+            (
+                "First heard year",
+                dcc.Dropdown(
+                    id="lookup-artist-first-year",
+                    options=[
+                        {"label": str(year), "value": year}
+                        for year in self._artist_discovery.first_years
+                    ],
+                    placeholder="Any year",
+                ),
+            ),
+            (
+                "Minimum distinct songs",
+                dbc.Input(
+                    id="lookup-artist-minimum",
+                    type="number",
+                    min=1,
+                    step=1,
+                    debounce=True,
+                ),
+            ),
+            (
+                "Genre or style",
+                dcc.Dropdown(id="lookup-artist-label", placeholder="Any label"),
+            ),
+        ]
+        return html.Section(
+            [
+                html.H3("Find an artist"),
+                html.P(
+                    "Search or browse artists in the selected listening period.",
+                    className="text-secondary",
+                ),
+                dbc.Row(
+                    [
+                        dbc.Col(
+                            html.Label(
+                                [
+                                    "Search artists",
+                                    dbc.Input(
+                                        id="lookup-artist-query",
+                                        type="search",
+                                        debounce=0.25,
+                                        placeholder="Type an artist name",
+                                    ),
+                                ],
+                                className="d-block",
+                            ),
+                            md=8,
+                        ),
+                        dbc.Col(
+                            html.Label(
+                                [
+                                    "Rank by",
+                                    dbc.Select(
+                                        id="lookup-artist-measure",
+                                        options=[
+                                            {"label": "Minutes", "value": "time"},
+                                            {"label": "Plays", "value": "plays"},
+                                        ],
+                                        value="time",
+                                    ),
+                                ],
+                                className="d-block",
+                            ),
+                            md=4,
+                        ),
+                    ],
+                    className="g-2 mb-3",
+                ),
+                html.Details(
+                    [
+                        html.Summary("Filters"),
+                        dbc.Row(
+                            [
+                                dbc.Col(
+                                    [html.Label(title, htmlFor=control.id), control],
+                                    md=4,
+                                )
+                                for title, control in controls
+                            ],
+                            className="g-2 my-1",
+                        ),
+                        html.P(
+                            "First heard uses all loaded history. Genre or style matches credited listening in the selected period; totals still cover the whole period.",
+                            className="text-secondary small mb-1",
+                        ),
+                        html.P(
+                            id="lookup-artist-coverage",
+                            className="text-secondary small",
+                        ),
+                    ],
+                    className="mb-3",
+                ),
+                html.Div(id="lookup-artist-results"),
+            ],
+            id="lookup-artist-discovery",
+            hidden=hidden,
         )
 
     def register_callbacks(self, app) -> None:
@@ -286,6 +446,118 @@ class LookupTab:
 
         :param app: Dash app instance
         """
+        period_inputs = (
+            Input("genres-period", "value"),
+            Input("genres-year", "value"),
+            Input("genres-dates", "start_date"),
+            Input("genres-dates", "end_date"),
+        )
+
+        @app.callback(
+            Output("lookup-artist-label", "options"),
+            Output("lookup-artist-label", "disabled"),
+            Output("lookup-artist-label", "value"),
+            Output("lookup-artist-coverage", "children"),
+            *period_inputs,
+            State("lookup-artist-label", "value"),
+        )
+        def discovery_labels(period, year, start, end, selected):
+            try:
+                labels = self._get_period_tab(
+                    period, year, start, end
+                )._artist_discovery.labels
+            except (ValueError, KeyError):
+                return [], True, no_update, "Choose a valid listening period."
+            return (
+                [{"label": label, "value": label} for label in labels],
+                not labels,
+                selected if selected in labels else None,
+                (
+                    ""
+                    if labels
+                    else "No genre or style labels are available for this period."
+                ),
+            )
+
+        @app.callback(
+            Output("lookup-artist-results", "children"),
+            *period_inputs,
+            Input("lookup-artist-query", "value"),
+            Input("lookup-artist-measure", "value"),
+            Input("lookup-artist-first-year", "value"),
+            Input("lookup-artist-minimum", "value"),
+            Input("lookup-artist-label", "value"),
+        )
+        def discover_artists(
+            period, year, start, end, query, measure, first_year, minimum, label
+        ):
+            try:
+                discovery = self._get_period_tab(
+                    period, year, start, end
+                )._artist_discovery
+            except (ValueError, KeyError):
+                return html.P("Choose a valid listening period.", role="status")
+            query = query.strip() if isinstance(query, str) else None
+            rows = discovery.search(query, measure, first_year, minimum, label)
+            if not rows:
+                return html.P(
+                    "No artists match. Try changing the search, filters or listening period.",
+                    role="status",
+                )
+            heading = (
+                f"Artist results (up to {MAX_RESULTS})"
+                if any((query, first_year, minimum, label))
+                else f"Top {MAX_RESULTS} artists by {'plays' if measure == 'plays' else 'minutes'}"
+            )
+            return [
+                html.Div(html.H4(heading), role="status"),
+                html.Ol(
+                    [
+                        html.Li(
+                            html.Button(
+                                [
+                                    html.Strong(row["artistName"]),
+                                    html.Span(
+                                        f"{row['total_ms'] / 60_000:,.1f} min · {row['total_plays']:,} plays · {row['unique_songs']:,} songs",
+                                        className="text-secondary small",
+                                    ),
+                                ],
+                                id={
+                                    "type": "lookup-artist-result",
+                                    "artist": row["artistName"],
+                                },
+                                n_clicks=0,
+                                className="lookup-artist-result list-group-item list-group-item-action d-flex flex-column text-start",
+                            ),
+                            className="mb-2",
+                            key=row["artistName"],
+                        )
+                        for row in rows
+                    ],
+                    className="ps-4",
+                ),
+            ]
+
+        app.clientside_callback(
+            ClientsideFunction(namespace="artistDiscovery", function_name="select"),
+            Output("lookup-search", "value", allow_duplicate=True),
+            Input(
+                {"type": "lookup-artist-result", "artist": ALL}, "n_clicks_timestamp"
+            ),
+            Input("lookup-artist-back", "n_clicks_timestamp"),
+            State({"type": "lookup-artist-result", "artist": ALL}, "id"),
+            prevent_initial_call=True,
+        )
+        app.clientside_callback(
+            ClientsideFunction(namespace="artistDiscovery", function_name="show"),
+            Output("lookup-artist-discovery", "hidden"),
+            Output("lookup-profile", "hidden"),
+            Output("lookup-primary-control", "style"),
+            Output("lookup-compare-control", "style"),
+            Output("lookup-artist-back", "hidden"),
+            Input("lookup-type", "value"),
+            Input("lookup-search", "value"),
+        )
 
         @app.callback(
             [
@@ -467,6 +739,7 @@ class LookupTab:
             stat_cards,
             self._build_first_play_note(artist=True),
             self._build_first_observation_note(artist=True),
+            self._build_artist_song_depth_section(artist_name, compare_with),
             create_section_header("Monthly Plays"),
             self._build_monthly_area_chart(artist_monthly, artist_name, compare_with),
             create_section_header("Listening Heatmap (Hour x Day)"),
@@ -479,6 +752,159 @@ class LookupTab:
             self._build_artist_songs_by_year(artist_name),
         ]
 
+        return html.Div(children)
+
+    def _build_artist_song_depth_section(
+        self, artist_name: str, compare_with: Optional[str] = None
+    ) -> html.Div:
+        """Build the Song Depth block, with a second block when comparing artists.
+
+        Each block is computed only from its own artist's rows, so a comparison
+        never shows numbers for the wrong artist.
+
+        :param artist_name: Artist being viewed
+        :param compare_with: Optional second artist
+        :return: Div holding the Song Depth heading and one block per artist
+        """
+        children: list = [create_section_header("Song Depth")]
+        children.append(self._build_artist_song_depth(artist_name, label=None))
+        if compare_with and compare_with != artist_name:
+            children.append(
+                self._build_artist_song_depth(compare_with, label=compare_with)
+            )
+        return html.Div(children)
+
+    def _build_artist_song_depth(
+        self, artist_name: str, label: Optional[str]
+    ) -> html.Div:
+        """Show how one artist's plays divide between their top song and the rest.
+
+        Shares use the artist's qualifying credits from the artist_song_year table,
+        the same counts behind Songs × Year, so the bar and chart agree.
+
+        :param artist_name: Artist to summarise
+        :param label: Heading for this block when comparing, or None for the main artist
+        :return: Div with a headline, a bar, labelled exact values and scope notes
+        """
+        pc = self._precomputed
+        artist_songs = pc["artist_song_year"]
+        artist_songs = artist_songs[artist_songs["artistName"] == artist_name]
+        depth = _summarise_song_depth(artist_songs)
+        children: list = []
+        if label is not None:
+            children.append(
+                html.H5(label, style={"color": ACCENT, "fontWeight": "600"})
+            )
+        if depth is None:
+            children.append(
+                html.P(
+                    f"No song-level plays for '{artist_name}' in this period.",
+                    style={"color": TEXT_SECONDARY},
+                )
+            )
+            return html.Div(children)
+
+        total = depth["total"]
+        top_plays = depth["top_plays"]
+        rest = total - top_plays
+        others = depth["distinct"] - 1
+        top_share = top_plays / total * 100
+        rest_share = rest / total * 100
+        top_track = depth["top_track"]
+        if depth["distinct"] == 1:
+            headline = f"All {total:,} plays are of one song: {top_track}."
+        elif 2 * top_plays > total:
+            headline = f"{top_track} accounts for most of the plays."
+        elif 2 * top_plays == total:
+            headline = f"{top_track} accounts for half of the plays."
+        else:
+            headline = "No single song accounts for half of the plays."
+
+        bar = html.Div(
+            [
+                html.Div(
+                    style={
+                        "width": f"{top_share:.4f}%",
+                        "backgroundColor": ACCENT,
+                        "height": "100%",
+                    }
+                ),
+                html.Div(
+                    style={
+                        "width": f"{rest_share:.4f}%",
+                        "backgroundColor": TEXT_SECONDARY,
+                        "height": "100%",
+                    }
+                ),
+            ],
+            style={
+                "display": "flex",
+                "height": "14px",
+                "borderRadius": "7px",
+                "overflow": "hidden",
+                "margin": "8px 0",
+            },
+            **{"aria-hidden": "true"},
+        )
+
+        years = depth["top_years"]
+        years_text = ", ".join(str(year) for year in years)
+        other_text = (
+            f"{rest:,} {'play' if rest == 1 else 'plays'} across {others:,} other "
+            f"{'song' if others == 1 else 'songs'} ({rest_share:.1f}%)"
+            if others > 0
+            else "None; every play is of the top song"
+        )
+        first_listen = pd.to_datetime(
+            pc["artist_summary"]
+            .loc[pc["artist_summary"]["artistName"] == artist_name, "first_listen"]
+            .iloc[0]
+        )
+        last_listen = pd.to_datetime(
+            pc["artist_summary"]
+            .loc[pc["artist_summary"]["artistName"] == artist_name, "last_listen"]
+            .iloc[0]
+        )
+        archive = [
+            f"Top song: {top_track}, {top_plays:,} of {total:,} plays "
+            f"({top_share:.1f}%)",
+            f"Other songs: {other_text}",
+            f"Distinct songs: {depth['distinct']:,}",
+            f"Top song years: {years_text} ({len(years)} "
+            f"{'year' if len(years) == 1 else 'years'} with plays)",
+            f"Plays run from {first_listen:%B %Y} to {last_listen:%B %Y}",
+        ]
+        children += [
+            html.P(headline, style={"color": WHITE, "fontWeight": "600"}),
+            html.P(
+                [
+                    html.Span(
+                        "Top song",
+                        style={"color": ACCENT, "marginRight": "16px"},
+                    ),
+                    html.Span("Other songs", style={"color": TEXT_SECONDARY}),
+                ],
+                style={"fontSize": "12px", "margin": "0"},
+            ),
+            bar,
+            html.Ul(
+                [html.Li(line) for line in archive],
+                style={
+                    "color": TEXT_SECONDARY,
+                    "fontSize": "13px",
+                    "listStyle": "none",
+                    "paddingLeft": "0",
+                },
+            ),
+            html.P(
+                "A play is an included record of at least 30 seconds. Each artist "
+                "credit counts separately, so main, featured and remix credits can "
+                "count for more than one artist. These are play counts, not listening "
+                "time. Month-by-month pattern: see Monthly Plays. Song split by year: "
+                "see Songs × Year.",
+                style={"color": TEXT_SECONDARY, "fontSize": "12px"},
+            ),
+        ]
         return html.Div(children)
 
     # ── Song profile ─────────────────────────────────────────────────────

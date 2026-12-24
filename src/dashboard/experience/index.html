@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Your Music in Full</title>
+  <link rel="stylesheet" href="/ui/style.css">
+  <script defer src="/ui/history.js"></script>
+  <script defer src="/ui/taste.js"></script>
+  <script defer src="/ui/library.js"></script>
+  <script defer src="/ui/shell.js"></script>
+</head>
+<body>
+  <a class="skip" href="#view-title">Skip to content</a>
+  <header class="top">
+    <div class="wrap masthead"><a class="brand" href="#history"><span aria-hidden="true">MF</span>Your Music in Full</a><a class="classic-link" href="/classic/">Classic dashboard</a></div>
+    <nav class="wrap navigation" aria-label="Main navigation">
+      <a href="#history" data-view="history">History</a>
+      <a href="#taste" data-view="taste">Taste</a>
+      <a href="#library" data-view="library">Library</a>
+    </nav>
+  </header>
+  <main class="wrap" id="main">
+    <div id="profile-view" hidden></div>
+    <div id="root-view"></div>
+  </main>
+  <footer class="wrap footer"><span>Private listening history &middot; Stored on this computer</span></footer>
+</body>
+</html>

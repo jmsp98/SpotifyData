@@ -168,12 +168,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--debug",
         action="store_true",
-        help="Enable Dash debug mode (without hot reload)",
+        help="Open Classic in Dash debug mode (without hot reload)",
     )
     parser.add_argument(
         "--no-browser",
         action="store_true",
         help="Do not open a browser tab on launch",
+    )
+    parser.add_argument(
+        "--classic",
+        action="store_true",
+        help="Open Classic instead of History",
     )
     return parser.parse_args()
 
@@ -193,17 +198,41 @@ def main() -> None:
     port = args.port if args.port is not None else _find_open_port()
     logger.info("Using port %d", port)
 
-    # 3. Build app
-    logger.info("Building dashboard application …")
-    try:
-        artwork = ArtworkService()
-    except Exception:
-        logger.exception(
-            "Artwork service unavailable; dashboard will continue without artwork"
+    artwork = None
+
+    def build_classic(prefix="/"):
+        nonlocal artwork
+        try:
+            artwork = ArtworkService()
+        except Exception:
+            logger.exception(
+                "Artwork service unavailable; Classic will continue without artwork"
+            )
+        if prefix == "/":
+            return DashboardApp(data, artwork_service=artwork)
+        return DashboardApp(
+            data, artwork_service=artwork, requests_pathname_prefix=prefix
         )
-        artwork = None
+
+    def mounted_classic(authorities):
+        dashboard = build_classic("/classic/")
+        dashboard._authorities = authorities
+        return dashboard.server
+
     try:
-        dashboard = DashboardApp(data, artwork_service=artwork)
+        if not (args.classic or args.debug):
+            from src.dashboard.experience_app import create_experience
+
+            app = create_experience(data, port, mounted_classic)
+            if not args.no_browser:
+                Timer(1.5, _open_browser, args=[port]).start()
+            logger.info("Starting listening dashboard on http://127.0.0.1:%d", port)
+            # Summary URLs can contain names typed into Library or opened in a profile.
+            logging.getLogger("werkzeug").setLevel(logging.WARNING)
+            app.run(host="127.0.0.1", port=port, debug=False)
+            return
+
+        dashboard = build_classic()
 
         # 4. Open browser after a short delay (server needs time to bind)
         if not args.no_browser:
