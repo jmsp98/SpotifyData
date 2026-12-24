@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 import src.pipeline.discogs_catalogue as catalogue
-from src.pipeline.discogs_catalogue import load_catalogue
-from src.pipeline.discogs_catalogue_search import artist_key
+from src.pipeline.discogs_catalogue import CatalogueScope, load_catalogue
+from src.pipeline.discogs_catalogue_search import artist_key, title_key
 
 RELEASES = """<?xml version="1.0" encoding="UTF-8"?>
 <releases>
@@ -398,3 +398,289 @@ def test_existing_catalogue_tables_are_rejected(
 
     with pytest.raises(ValueError, match="already exist"):
         load_catalogue(db, _sources(tmp_path), _no_space_check)
+
+
+# Selective-load fixtures. Each release id is documented next to its rule.
+# Scope under test: artist_ids={10}, selected_names={"Artist Ten"},
+# artist_keys={artist_key("Artist Ten Alias")}, title_keys={title_key("Mu")}.
+SCOPED_RELEASES = """<?xml version="1.0" encoding="UTF-8"?>
+<releases>
+  <release id="901">
+    <artists><artist><id>10</id><name>Artist Ten</name></artist></artists>
+    <title>Dedicated</title>
+    <master_id>9001</master_id>
+    <tracklist>
+      <track><position>1</position><title>Alpha</title></track>
+      <track><position>2</position><title>Beta</title></track>
+    </tracklist>
+  </release>
+  <release id="902">
+    <artists>
+      <artist><id>10</id><name>Artist Ten</name></artist>
+      <artist><id>20</id><name>Other Twenty</name></artist>
+    </artists>
+    <title>Split</title>
+    <tracklist>
+      <track>
+        <position>A1</position>
+        <title>Gamma</title>
+        <extraartists><artist><id>10</id><name>Artist Ten</name><role>Vocals</role></artist></extraartists>
+      </track>
+      <track><position>A2</position><title>Delta</title></track>
+    </tracklist>
+  </release>
+  <release id="903">
+    <artists><artist><id>30</id><name>Various</name></artist></artists>
+    <title>Compiled</title>
+    <formats><format name="CD"><descriptions><description>Compilation</description></descriptions></format></formats>
+    <tracklist>
+      <track>
+        <position>1</position>
+        <title>Epsilon</title>
+        <artists><artist><id>10</id><name>Artist Ten</name></artist></artists>
+      </track>
+      <track><position>2</position><title>Zeta</title></track>
+    </tracklist>
+  </release>
+  <release id="904">
+    <artists><artist><id>30</id><name>Producer Thirty</name></artist></artists>
+    <title>Remixed</title>
+    <extraartists>
+      <artist><id>10</id><name>Artist Ten</name><role>Remix</role><tracks>C1</tracks></artist>
+    </extraartists>
+    <tracklist>
+      <track><position>C1</position><title>Eta</title></track>
+      <track><position>C2</position><title>Theta</title></track>
+    </tracklist>
+  </release>
+  <release id="905">
+    <artists><artist><id>31</id><name>Other Thirty One</name></artist></artists>
+    <title>Unscoped Remix</title>
+    <extraartists>
+      <artist><id>10</id><name>Artist Ten</name><role>Remix</role></artist>
+    </extraartists>
+    <tracklist>
+      <track><position>D1</position><title>Iota</title></track>
+    </tracklist>
+  </release>
+  <release id="906">
+    <artists><artist><id>30</id><name>Producer Thirty</name></artist></artists>
+    <title>Collaborator Only</title>
+    <master_id>9002</master_id>
+    <tracklist>
+      <track>
+        <position>E1</position>
+        <title>Kappa</title>
+        <artists><artist><id>40</id><name>Collab Forty</name></artist></artists>
+      </track>
+    </tracklist>
+  </release>
+  <release id="907">
+    <artists><artist><id>30</id><name>Producer Thirty</name></artist></artists>
+    <title>Reverse Target</title>
+    <tracklist>
+      <track>
+        <position>F1</position>
+        <title>Lambda</title>
+        <extraartists><artist><id>10</id><name>Artist Ten</name><role>Vocals</role></artist></extraartists>
+      </track>
+      <track><position>F2</position><title>Sigma</title></track>
+    </tracklist>
+  </release>
+  <release id="908">
+    <artists><artist><id>50</id><name>Other Name</name></artist></artists>
+    <title>Title And Name</title>
+    <tracklist>
+      <track>
+        <position>G1</position>
+        <title>Mu</title>
+        <extraartists><artist><name>Artist Ten Alias</name><role>Vocals</role></artist></extraartists>
+      </track>
+      <track><position>G2</position><title>Nu</title></track>
+    </tracklist>
+  </release>
+  <release id="909">
+    <artists><artist><id>10</id><name>Artist Ten</name></artist></artists>
+    <title>Final Dedicated</title>
+    <tracklist>
+      <track><position>1</position><title>Omega</title></track>
+    </tracklist>
+  </release>
+</releases>
+"""
+
+SCOPED_MASTERS = """<?xml version="1.0" encoding="UTF-8"?>
+<masters>
+  <master id="9001"><main_release>901</main_release><title>Dedicated</title></master>
+  <master id="9002"><main_release>906</main_release><title>Collaborator Only</title></master>
+</masters>
+"""
+
+SCOPED_ARTISTS = """<?xml version="1.0" encoding="UTF-8"?>
+<artists>
+  <artist><id>10</id><name>Artist Ten</name></artist>
+  <artist><id>20</id><name>Other Twenty</name></artist>
+  <artist><id>30</id><name>Producer Thirty</name></artist>
+  <artist><id>40</id><name>Collab Forty</name></artist>
+  <artist><id>50</id><name>Other Name</name></artist>
+  <artist><id>99</id><name>Unrelated</name></artist>
+</artists>
+"""
+
+
+def _scope() -> CatalogueScope:
+    """Return the synthetic selection used by the selective-load tests.
+
+    :return: A scope selecting artist ID 10, its name, alias key and one title.
+    """
+    return CatalogueScope(
+        artist_ids={10},
+        artist_keys={artist_key("Artist Ten Alias")},
+        title_keys={title_key("Mu")},
+        selected_names={"Artist Ten"},
+    )
+
+
+def _track_titles(db: sqlite3.Connection, release_id: int) -> list[str]:
+    """Return the stored track titles of one release in ID order.
+
+    :param db: Connection holding a loaded catalogue.
+    :param release_id: Release to inspect.
+    :return: Track titles.
+    """
+    rows = db.execute(
+        "SELECT title FROM tracks WHERE release_id = ? ORDER BY id", (release_id,)
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
+def test_selective_load_keeps_only_matching_releases(
+    tmp_path: Path, db: sqlite3.Connection
+) -> None:
+    sources = {
+        "releases": _write_gzip(tmp_path / "r.xml.gz", SCOPED_RELEASES),
+        "masters": _write_gzip(tmp_path / "m.xml.gz", SCOPED_MASTERS),
+        "artists": _write_gzip(tmp_path / "a.xml.gz", SCOPED_ARTISTS),
+    }
+
+    counts = load_catalogue(db, sources, _no_space_check, scope=_scope())
+
+    assert counts["releases_scanned"] == 9
+    assert counts["releases"] == 7
+    assert counts["tracks"] == 8
+    assert counts["masters"] == 1
+    assert counts["artists"] == 4
+    release_ids = [
+        row[0] for row in db.execute("SELECT id FROM releases ORDER BY id").fetchall()
+    ]
+    assert release_ids == [901, 902, 903, 904, 907, 908, 909]
+    assert db.execute("SELECT id FROM masters").fetchall() == [(9001,)]
+    assert [
+        row[0] for row in db.execute("SELECT id FROM artists ORDER BY id").fetchall()
+    ] == [10, 20, 30, 50]
+
+
+def test_selective_reverse_target_by_artist_id(
+    tmp_path: Path, db: sqlite3.Connection
+) -> None:
+    sources = {"releases": _write_gzip(tmp_path / "r.xml.gz", SCOPED_RELEASES)}
+
+    load_catalogue(db, sources, _no_space_check, scope=_scope())
+
+    # Primary artist is someone else; only the scoped track credit reaches it.
+    assert _track_titles(db, 907) == ["Lambda"]
+
+
+def test_selective_split_keeps_only_matching_track(
+    tmp_path: Path, db: sqlite3.Connection
+) -> None:
+    sources = {"releases": _write_gzip(tmp_path / "r.xml.gz", SCOPED_RELEASES)}
+
+    load_catalogue(db, sources, _no_space_check, scope=_scope())
+
+    assert _track_titles(db, 902) == ["Gamma"]
+
+
+def test_selective_compilation_keeps_only_matching_track(
+    tmp_path: Path, db: sqlite3.Connection
+) -> None:
+    sources = {"releases": _write_gzip(tmp_path / "r.xml.gz", SCOPED_RELEASES)}
+
+    load_catalogue(db, sources, _no_space_check, scope=_scope())
+
+    assert _track_titles(db, 903) == ["Epsilon"]
+
+
+def test_selective_remix_role_follows_explicit_track_scope_only(
+    tmp_path: Path, db: sqlite3.Connection
+) -> None:
+    sources = {"releases": _write_gzip(tmp_path / "r.xml.gz", SCOPED_RELEASES)}
+
+    load_catalogue(db, sources, _no_space_check, scope=_scope())
+
+    assert _track_titles(db, 904) == ["Eta"]
+    # An unscoped remixer credit fans out to no tracks and keeps no release.
+    assert db.execute("SELECT COUNT(*) FROM releases WHERE id = 905").fetchone() == (0,)
+    assert db.execute(
+        "SELECT COUNT(*) FROM credits c JOIN tracks t ON t.id = c.track_id "
+        "WHERE t.title = 'Iota'"
+    ).fetchone() == (0,)
+
+
+def test_selective_does_not_expand_collaborators(
+    tmp_path: Path, db: sqlite3.Connection
+) -> None:
+    sources = {"releases": _write_gzip(tmp_path / "r.xml.gz", SCOPED_RELEASES)}
+
+    load_catalogue(db, sources, _no_space_check, scope=_scope())
+
+    assert db.execute("SELECT COUNT(*) FROM releases WHERE id = 906").fetchone() == (0,)
+    assert db.execute(
+        "SELECT COUNT(*) FROM credits WHERE name = 'Collab Forty'"
+    ).fetchone() == (0,)
+
+
+def test_selective_title_and_unresolved_name_match(
+    tmp_path: Path, db: sqlite3.Connection
+) -> None:
+    sources = {"releases": _write_gzip(tmp_path / "r.xml.gz", SCOPED_RELEASES)}
+
+    load_catalogue(db, sources, _no_space_check, scope=_scope())
+
+    assert _track_titles(db, 908) == ["Mu"]
+
+
+def test_selective_dedicated_release_keeps_all_tracks(
+    tmp_path: Path, db: sqlite3.Connection
+) -> None:
+    sources = {"releases": _write_gzip(tmp_path / "r.xml.gz", SCOPED_RELEASES)}
+
+    load_catalogue(db, sources, _no_space_check, scope=_scope())
+
+    assert _track_titles(db, 901) == ["Alpha", "Beta"]
+    assert _track_titles(db, 909) == ["Omega"]
+
+
+def test_progress_reports_records_read(
+    tmp_path: Path, db: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(catalogue, "CHECK_INTERVAL", 1)
+    reported: list[int] = []
+
+    load_catalogue(
+        db,
+        {"releases": _write_gzip(tmp_path / "r.xml.gz", RELEASES)},
+        _no_space_check,
+        progress=reported.append,
+    )
+
+    assert reported == sorted(reported)
+    assert reported[-1] == 2
+
+
+def test_full_load_has_no_releases_scanned_count(
+    tmp_path: Path, db: sqlite3.Connection
+) -> None:
+    counts = load_catalogue(db, _sources(tmp_path), _no_space_check)
+
+    assert "releases_scanned" not in counts

@@ -27,12 +27,18 @@ import re
 import sqlite3
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from src.pipeline.discogs_catalogue_search import artist_key, title_key
 
 CHECK_INTERVAL = 5000
-"""Number of records between calls to the disk-space callback during a dump."""
+"""Number of records between calls to the disk-space and progress callbacks."""
+
+_PERFORMER_ROLE_WORDS = ("performer", "vocal", "featuring", "feat", "remix")
+"""Role words marking an extra-artist credit as a performer, featuring or remix credit."""
+_VARIOUS_KEYS = frozenset({"various", "variousartists"})
+"""``artist_key`` values that mark a Various Artists release."""
 
 _LOAD_ORDER = ("releases", "masters", "artists")
 _DUMP_TAGS = {
@@ -115,10 +121,55 @@ _INDEXES = (
 )
 
 
+@dataclass
+class CatalogueScope:
+    """Selects which parts of the dumps a selective load keeps.
+
+    All sets default to empty. Matching rules:
+
+    - ``artist_ids``: Discogs artist IDs. A release whose primary artist has one
+      of these IDs (or a name in ``selected_names``) is dedicated to that artist
+      and keeps all its tracks, unless it is a compilation or split. Elsewhere,
+      a track is kept when a performer, featuring or remix credit names one of
+      these IDs, or when an explicit extra-artist track scope for such a credit
+      points at it.
+    - ``selected_names``: exact primary artist names (or name variations) used
+      only for the dedicated-release check.
+    - ``artist_keys``: candidate ``artist_key`` values. They never select a
+      release on their own; they match only together with ``title_keys``.
+    - ``title_keys``: ``title_key`` values of tracks. A track matches when its
+      title key is listed and one of its performer credits, or the release's
+      primary artist, has a key in ``artist_keys``.
+
+    Collaborators are never expanded: only the rules above select tracks.
+    Unscoped release-level extra credits do not attach to any track.
+    """
+
+    artist_ids: set[int] = field(default_factory=set)
+    artist_keys: set[str] = field(default_factory=set)
+    title_keys: set[str] = field(default_factory=set)
+    selected_names: set[str] = field(default_factory=set)
+
+
+@dataclass(frozen=True)
+class _Selection:
+    """Which tracks of one release a selective load keeps.
+
+    :param all_tracks: True when every track is kept.
+    :param track_indexes: Indexes into the release's leaf tracks; used only when
+        ``all_tracks`` is False.
+    """
+
+    all_tracks: bool
+    track_indexes: frozenset[int]
+
+
 def load_catalogue(
     db: sqlite3.Connection,
     sources: dict[str, Path],
     check_space: Callable[[], None],
+    scope: CatalogueScope | None = None,
+    progress: Callable[[int], None] | None = None,
 ) -> dict[str, int]:
     """Build the Discogs catalogue tables from gzipped XML dumps.
 
@@ -126,6 +177,12 @@ def load_catalogue(
     Dumps load in the order releases, masters, artists. The schema must not
     already exist in ``db``. The connection is committed on success and rolled
     back on failure, but it is never closed; the caller owns it.
+
+    With ``scope`` the load is selective. Every release record is still read to
+    the end of the dump, but only matching releases and tracks are written.
+    Masters are written only when a kept release links to them, and artists
+    only when they are in ``scope.artist_ids`` or are credited on a written row.
+    Without ``scope`` the dumps load in full.
 
     :param db: Open SQLite connection to a scratch database. Tables are created
         on this connection.
@@ -135,14 +192,19 @@ def load_catalogue(
     :param check_space: Callable invoked periodically while streaming (every
         ``CHECK_INTERVAL`` records per dump), before each dump starts and before
         index creation. It should raise if free disk space is too low.
+    :param scope: Optional selection rules. None loads everything.
+    :param progress: Optional callable receiving the total number of records
+        read so far across all dumps. Called every ``CHECK_INTERVAL`` records
+        and at the end of each dump.
     :return: Row counts written, keyed by ``releases``, ``tracks``, ``credits``,
-        ``masters``, ``artists`` and ``artist_aliases``.
+        ``masters``, ``artists`` and ``artist_aliases``. Selective loads also
+        include ``releases_scanned``, the number of release records read.
     :raises ValueError: If ``releases`` is missing, an unknown source is given,
         the schema already exists, a dump has the wrong root element, a dump is
         malformed or truncated, or a record ID is duplicated or missing.
     """
     _validate_sources(sources)
-    writer = _CatalogueWriter(db, check_space)
+    writer = _CatalogueWriter(db, check_space, scope, progress)
     try:
         writer.create_schema()
         for kind in _LOAD_ORDER:
@@ -173,19 +235,35 @@ def _validate_sources(sources: dict[str, Path]) -> None:
 class _CatalogueWriter:
     """Write streamed Discogs records into the catalogue tables.
 
-    Holds the connection, the disk-space callback and running row counts. It
-    does not commit or close the connection; ``load_catalogue`` does that.
+    Holds the connection, the callbacks, the optional scope and running row
+    counts. It does not commit or close the connection; ``load_catalogue`` does
+    that.
     """
 
-    def __init__(self, db: sqlite3.Connection, check_space: Callable[[], None]) -> None:
-        """Store the connection and disk-space callback.
+    def __init__(
+        self,
+        db: sqlite3.Connection,
+        check_space: Callable[[], None],
+        scope: CatalogueScope | None = None,
+        progress: Callable[[int], None] | None = None,
+    ) -> None:
+        """Store the connection, callbacks and optional scope.
 
         :param db: Open SQLite connection to write into.
         :param check_space: Disk-space callback, called periodically.
+        :param scope: Selection rules for a selective load, or None.
+        :param progress: Callback receiving total records read, or None.
         """
         self._db = db
         self._check_space = check_space
+        self._scope = scope
+        self._progress = progress
+        self._records_read = 0
+        self._relevant_master_ids: set[int] = set()
+        self._supporting_artist_ids: set[int] = set()
         self.counts: dict[str, int] = dict.fromkeys(_COUNT_KEYS, 0)
+        if scope is not None:
+            self.counts["releases_scanned"] = 0
 
     def create_schema(self) -> None:
         """Create all catalogue tables on an empty database.
@@ -260,15 +338,30 @@ class _CatalogueWriter:
                     element.clear()
                     root.clear()
                     seen += 1
+                    self._records_read += 1
                     if seen % CHECK_INTERVAL == 0:
                         self._check_space()
+                        self._report_progress()
+                self._report_progress()
         except (ET.ParseError, EOFError, gzip.BadGzipFile) as error:
             raise ValueError(
                 f"Malformed or truncated {kind} dump {path}: {error}"
             ) from error
 
+    def _report_progress(self) -> None:
+        """Send the total records read so far to the progress callback, if any.
+
+        :return: None.
+        """
+        if self._progress is not None:
+            self._progress(self._records_read)
+
     def _write_release(self, element: ET.Element) -> None:
         """Write one release row with its tracks and credits.
+
+        In a selective load, a release that matches no part of the scope is
+        dropped before any row or JSON is built, and only the matching tracks
+        are written.
 
         :param element: A parsed ``<release>`` element with all children.
         :return: None.
@@ -277,13 +370,24 @@ class _CatalogueWriter:
         release_id = _int(element.get("id"))
         if release_id is None:
             raise ValueError("A release record has no valid id attribute.")
+        keep: set[int] | None = None
+        if self._scope is not None:
+            self.counts["releases_scanned"] += 1
+            selection = _select_tracks(element, self._scope)
+            if selection is None:
+                return
+            if not selection.all_tracks:
+                keep = set(selection.track_indexes)
         released = _text(element, "released")
+        master_id = _nonzero_int(_text(element, "master_id"))
+        if self._scope is not None and master_id is not None:
+            self._relevant_master_ids.add(master_id)
         self._db.execute(
             "INSERT INTO releases (id, master_id, title, year, country, formats, "
             "labels, genres, styles, released) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 release_id,
-                _nonzero_int(_text(element, "master_id")),
+                master_id,
                 _text(element, "title"),
                 _year(released),
                 _text(element, "country"),
@@ -295,11 +399,11 @@ class _CatalogueWriter:
             ),
         )
         self.counts["releases"] += 1
-        positions = self._write_tracks(release_id, element)
+        positions = self._write_tracks(release_id, element, keep)
         self._write_credits(release_id, None, element, positions)
 
     def _write_tracks(
-        self, release_id: int, element: ET.Element
+        self, release_id: int, element: ET.Element, keep: set[int] | None
     ) -> dict[str, list[int]]:
         """Write the tracks of one release, flattening nested sub-tracks.
 
@@ -308,15 +412,17 @@ class _CatalogueWriter:
 
         :param release_id: ID of the owning release.
         :param element: The parsed ``<release>`` element.
+        :param keep: Indexes of the leaf tracks to write, or None to write all.
         :return: Maps a normalised position (for example ``"A1"``) to the track
-            IDs carrying it, used to resolve explicit extra-artist scopes.
+            IDs carrying it, used to resolve explicit extra-artist scopes. Only
+            written tracks appear.
         """
         positions: dict[str, list[int]] = {}
         tracklist = element.find("./tracklist")
         if tracklist is None:
             return positions
-        for track in tracklist.iter("track"):
-            if track.find("./sub_tracks") is not None:
+        for index, track in enumerate(_leaf_tracks(tracklist)):
+            if keep is not None and index not in keep:
                 continue
             title = _text(track, "title")
             position = _text(track, "position")
@@ -398,6 +504,9 @@ class _CatalogueWriter:
         if name is None:
             return
         variation = _text(artist, "anv")
+        artist_id = _int(_text(artist, "id"))
+        if self._scope is not None and artist_id is not None:
+            self._supporting_artist_ids.add(artist_id)
         self._db.execute(
             "INSERT INTO credits (release_id, track_id, artist_id, name, name_key, "
             "variation, variation_key, role, kind, scope) "
@@ -405,7 +514,7 @@ class _CatalogueWriter:
             (
                 release_id,
                 track_id,
-                _int(_text(artist, "id")),
+                artist_id,
                 name,
                 artist_key(name),
                 variation,
@@ -420,6 +529,8 @@ class _CatalogueWriter:
     def _write_master(self, element: ET.Element) -> None:
         """Write one master row, including its main release ID.
 
+        In a selective load only masters linked from a written release are kept.
+
         :param element: A parsed ``<master>`` element.
         :return: None.
         :raises ValueError: If the master ID is missing or invalid.
@@ -427,6 +538,8 @@ class _CatalogueWriter:
         master_id = _int(element.get("id"))
         if master_id is None:
             raise ValueError("A master record has no valid id attribute.")
+        if self._scope is not None and master_id not in self._relevant_master_ids:
+            return
         self._db.execute(
             "INSERT INTO masters (id, main_release_id, title, year, genres, styles, artists) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -465,6 +578,11 @@ class _CatalogueWriter:
         artist_id = _int(_text(element, "id"))
         if artist_id is None:
             raise ValueError("An artist record has no valid id element.")
+        if self._scope is not None and not (
+            artist_id in self._scope.artist_ids
+            or artist_id in self._supporting_artist_ids
+        ):
+            return
         name = _text(element, "name")
         self._db.execute(
             "INSERT INTO artists (id, name, name_key, name_variations) VALUES (?, ?, ?, ?)",
@@ -638,3 +756,166 @@ def _scope_track_ids(
             if track_id not in matched:
                 matched.append(track_id)
     return matched
+
+
+def _leaf_tracks(tracklist: ET.Element) -> list[ET.Element]:
+    """Return the storable tracks of a tracklist, flattening sub-tracks.
+
+    The order matches the order in which ``_CatalogueWriter`` writes tracks, so
+    indexes returned by ``_select_tracks`` line up with written rows.
+
+    :param tracklist: The ``<tracklist>`` element of a release.
+    :return: Non-heading ``<track>`` elements in document order.
+    """
+    return [
+        track for track in tracklist.iter("track") if track.find("./sub_tracks") is None
+    ]
+
+
+def _select_tracks(element: ET.Element, scope: CatalogueScope) -> _Selection | None:
+    """Decide which parts of one release a selective load keeps.
+
+    A release whose primary artist is in scope keeps every track unless it is a
+    split or compilation. Otherwise only tracks that match the scope are kept,
+    along with tracks reached by an explicit extra-artist track scope for a
+    scoped performer or remix credit.
+
+    :param element: A parsed ``<release>`` element with all children.
+    :param scope: The selection rules.
+    :return: The selection, or None when the release matches nothing.
+    """
+    tracklist = element.find("./tracklist")
+    tracks = _leaf_tracks(tracklist) if tracklist is not None else []
+    primary = element.findall("./artists/artist")
+    if any(_matches_selected_artist(artist, scope) for artist in primary) and not (
+        _is_split_or_compilation(element, primary)
+    ):
+        return _Selection(all_tracks=True, track_indexes=frozenset())
+
+    positions: dict[str, list[int]] = {}
+    for index, track in enumerate(tracks):
+        position = _text(track, "position")
+        if position:
+            positions.setdefault(_position_key(position), []).append(index)
+    indexes: set[int] = set()
+    for artist in element.findall("./extraartists/artist"):
+        artist_id = _artist_id(artist)
+        scope_text = _text(artist, "tracks")
+        if (
+            scope_text
+            and artist_id is not None
+            and artist_id in scope.artist_ids
+            and _is_performer_role(_text(artist, "role"))
+        ):
+            indexes.update(_scope_track_ids(scope_text, positions))
+    for index, track in enumerate(tracks):
+        if _track_matches(track, primary, scope):
+            indexes.add(index)
+    if not indexes:
+        return None
+    return _Selection(all_tracks=False, track_indexes=frozenset(indexes))
+
+
+def _track_matches(
+    track: ET.Element, primary: list[ET.Element], scope: CatalogueScope
+) -> bool:
+    """Check whether one track matches the scope by ID or by title and name.
+
+    Only performer, featuring and remix credits count. A track matches when a
+    credit has a scoped artist ID, or when its title key is in the scope and a
+    performer credit or the release's primary artist has a key in
+    ``scope.artist_keys``.
+
+    :param track: A ``<track>`` element.
+    :param primary: The release's primary ``<artist>`` elements.
+    :param scope: The selection rules.
+    :return: True when the track should be kept.
+    """
+    credits = track.findall("./artists/artist") + [
+        artist
+        for artist in track.findall("./extraartists/artist")
+        if _is_performer_role(_text(artist, "role"))
+    ]
+    for artist in credits:
+        artist_id = _artist_id(artist)
+        if artist_id is not None and artist_id in scope.artist_ids:
+            return True
+    primary_keys = (
+        _credit_keys(primary[0]) if len(primary) == 1 and not credits else set()
+    )
+    if not scope.artist_keys and not primary_keys:
+        return False
+    title = _text(track, "title")
+    if not title or title_key(title) not in scope.title_keys:
+        return False
+    return bool(primary_keys & scope.artist_keys) or any(
+        _credit_keys(artist) & scope.artist_keys for artist in credits
+    )
+
+
+def _matches_selected_artist(artist: ET.Element, scope: CatalogueScope) -> bool:
+    """Check whether a primary artist is a scoped ID or a selected name.
+
+    :param artist: An ``<artist>`` element from the release's primary credits.
+    :param scope: The selection rules.
+    :return: True when the artist ID is scoped or its name or variation is
+        listed in ``scope.selected_names``.
+    """
+    artist_id = _artist_id(artist)
+    if artist_id is not None:
+        return artist_id in scope.artist_ids
+    names = {_text(artist, "name"), _text(artist, "anv")}
+    return any(artist_key(name) in scope.selected_names for name in names if name)
+
+
+def _is_split_or_compilation(element: ET.Element, primary: list[ET.Element]) -> bool:
+    """Check whether a release is a split, a compilation or a Various release.
+
+    :param element: A parsed ``<release>`` element.
+    :param primary: The release's primary ``<artist>`` elements.
+    :return: True for several primary artists, a Various artist, or a format
+        described as a compilation.
+    """
+    if len(primary) > 1:
+        return True
+    if any(
+        artist_key(_text(artist, "name") or "") in _VARIOUS_KEYS for artist in primary
+    ):
+        return True
+    descriptions = _texts(element, "./formats/format/descriptions/description")
+    return any(text.lower() == "compilation" for text in descriptions)
+
+
+def _credit_keys(artist: ET.Element) -> set[str]:
+    """Return the normalised name and variation keys of one credit.
+
+    :param artist: An ``<artist>`` element.
+    :return: Non-empty ``artist_key`` values for the name and variation.
+    """
+    keys = {
+        artist_key(_text(artist, "name") or ""),
+        artist_key(_text(artist, "anv") or ""),
+    }
+    keys.discard("")
+    return keys
+
+
+def _artist_id(artist: ET.Element) -> int | None:
+    """Return the Discogs artist ID of one credit.
+
+    :param artist: An ``<artist>`` element.
+    :return: The integer ID, or None when missing or invalid.
+    """
+    return _int(_text(artist, "id"))
+
+
+def _is_performer_role(role: str | None) -> bool:
+    """Check whether an extra-artist role is a performer, featuring or remix role.
+
+    :param role: Role text as supplied, or None.
+    :return: True when the role contains one of the performer role words.
+    """
+    if not role:
+        return False
+    lowered = role.lower()
+    return any(word in lowered for word in _PERFORMER_ROLE_WORDS)

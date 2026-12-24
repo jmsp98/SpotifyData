@@ -1,6 +1,6 @@
 #!/bin/bash
 # Import the Discogs catalogue into a local database. Double-click to run.
-# With no arguments it uses the defaults: data/discogs and data/discogs/discogs.sqlite.
+# With no arguments it builds a selective catalogue for the local listening history.
 # Optional overrides (from a terminal): --dump-dir DIR  --output FILE
 cd "$(dirname "$0")" || exit 1
 
@@ -34,7 +34,11 @@ fi
 
 echo "Importing the Discogs catalogue. This can take a while."
 echo
-uv run --no-sync python -m scripts.import_discogs "$@"
+if [ "$#" -eq 0 ]; then
+    uv run --no-sync python -m scripts.import_discogs --history data/raw/SpotifyExtendedStreamingHistory
+else
+    uv run --no-sync python -m scripts.import_discogs "$@"
+fi
 status=$?
 
 if [ "$status" -ne 0 ]; then

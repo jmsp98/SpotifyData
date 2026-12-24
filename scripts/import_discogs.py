@@ -1,6 +1,7 @@
-"""Build or search the offline Discogs catalogue without loading listening history."""
+"""Build or search a local Discogs catalogue."""
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -14,8 +15,9 @@ from typing import Callable
 
 from src.pipeline.discogs_catalogue import load_catalogue
 from src.pipeline.discogs_catalogue_search import search_tracks
+from src.pipeline.discogs_scope import Scope, collect_scope
 
-_VERSION = 1
+_VERSION = 2
 _KINDS = ("releases", "masters", "artists")
 _GIB = 1024**3
 
@@ -32,12 +34,26 @@ def _sources(directory: Path) -> dict[str, Path]:
     }
 
 
-def _signature(sources: dict[str, Path]) -> str:
+def _signature(sources: dict[str, Path], scope: Scope | None) -> str:
     entries = {}
     for kind, path in sources.items():
         stat = path.stat()
         entries[kind] = [path.name, stat.st_size, stat.st_mtime_ns]
-    return json.dumps({"version": _VERSION, "sources": entries}, sort_keys=True)
+    scope_hash = None
+    if scope is not None:
+        scope_hash = hashlib.sha256(
+            json.dumps(
+                [
+                    sorted(scope.artist_ids),
+                    sorted(scope.resolved_names.items()),
+                    sorted(scope.artist_keys),
+                    sorted(scope.title_keys) if scope.artist_keys else [],
+                ]
+            ).encode()
+        ).hexdigest()
+    return json.dumps(
+        {"version": _VERSION, "sources": entries, "scope": scope_hash}, sort_keys=True
+    )
 
 
 def _read_only(path: Path) -> sqlite3.Connection:
@@ -63,6 +79,8 @@ def refresh_catalogue(
     minimum_free: int,
     force: bool = False,
     allow_tight_space: bool = False,
+    scope: Scope | None = None,
+    progress: Callable[[int], None] | None = None,
 ) -> dict[str, int] | None:
     """Publish a validated replacement, or return None for an unchanged snapshot.
 
@@ -71,6 +89,8 @@ def refresh_catalogue(
     :param minimum_free: Minimum free bytes to leave on the destination volume.
     :param force: Rebuild even if the snapshot signature is unchanged.
     :param allow_tight_space: Skip the initial size estimate, not the free-space floor.
+    :param scope: Optional selection derived from local listening credits.
+    :param progress: Optional callback receiving the number of records read.
     :return: Imported row counts, or None if unchanged.
     """
     output = output.absolute()
@@ -98,13 +118,16 @@ def refresh_catalogue(
                 "Free space is below the requested floor. Use a larger drive."
             )
 
-    signature = _signature(sources)
+    signature = _signature(sources, scope)
     if not force and _already_current(output, signature):
         return None
     check_space()
-    if not allow_tight_space and shutil.disk_usage(
-        output.parent
-    ).free < minimum_free + 2 * sum(path.stat().st_size for path in sources.values()):
+    if (
+        scope is None
+        and not allow_tight_space
+        and shutil.disk_usage(output.parent).free
+        < minimum_free + 2 * sum(path.stat().st_size for path in sources.values())
+    ):
         raise OSError(
             "Not enough headroom for a catalogue build on this drive. Choose a roomier --output, or use --allow-tight-space after measuring the build size."
         )
@@ -125,18 +148,28 @@ def refresh_catalogue(
                 db.execute("PRAGMA cache_size=-32768")
                 db.set_progress_handler(_space_progress(check_space), 100_000)
                 try:
-                    counts = load_catalogue(db, sources, check_space)
+                    counts = load_catalogue(
+                        db, sources, check_space, scope=scope, progress=progress
+                    )
                 except sqlite3.OperationalError:
                     check_space()
                     raise
                 if not counts["releases"] or not counts["tracks"]:
                     raise ValueError("The releases dump did not contain usable tracks.")
-                if signature != _signature(sources):
+                if signature != _signature(sources, scope):
                     raise ValueError(
                         "A source dump changed during the import. Try again."
                     )
                 db.execute("CREATE TABLE catalogue_snapshot(signature TEXT NOT NULL)")
                 db.execute("INSERT INTO catalogue_snapshot VALUES (?)", (signature,))
+                if scope is not None:
+                    db.execute(
+                        "CREATE TABLE catalogue_artist_seeds(name TEXT PRIMARY KEY, artist_id INTEGER NOT NULL)"
+                    )
+                    db.executemany(
+                        "INSERT INTO catalogue_artist_seeds VALUES (?, ?)",
+                        scope.resolved_names.items(),
+                    )
                 db.commit()
                 if db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                     raise ValueError("The replacement database failed validation.")
@@ -186,6 +219,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dump-dir", type=Path, default=Path("data/discogs"))
     parser.add_argument(
+        "--history",
+        type=Path,
+        help="Build a selective catalogue using the artists in this listening history directory.",
+    )
+    parser.add_argument(
         "--output",
         type=Path,
         help="SQLite path; defaults to discogs.sqlite in the dump folder.",
@@ -206,7 +244,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if bool(args.track) != bool(args.artist):
         parser.error("Provide both --track and --artist for a search.")
-    output = args.output or args.dump_dir / "discogs.sqlite"
+    output = args.output or args.dump_dir / (
+        "discogs-listening.sqlite" if args.history else "discogs.sqlite"
+    )
     try:
         if args.track:
             with closing(_read_only(output)) as db:
@@ -219,13 +259,37 @@ def main(argv: list[str] | None = None) -> int:
                 )
             return 0
         sources = _sources(args.dump_dir)
+        scope = None
+        if args.history is not None:
+            if "artists" not in sources:
+                raise ValueError(
+                    "A selective build needs the artists dump from the same snapshot as releases."
+                )
+            print("Resolving listening artists and their Discogs aliases.", flush=True)
+            scope = collect_scope(args.history, sources["artists"])
+            print(json.dumps(scope.report, sort_keys=True), flush=True)
         print(f"Checking Discogs catalogue at {output}.", flush=True)
+        started = time.monotonic()
+        last_report = started
+
+        def progress(records: int) -> None:
+            nonlocal last_report
+            now = time.monotonic()
+            if now - last_report >= 20:
+                last_report = now
+                print(
+                    f"Read {records:,} catalogue records ({now - started:.0f} seconds).",
+                    flush=True,
+                )
+
         counts = refresh_catalogue(
             sources,
             output,
             minimum_free=args.minimum_free_gib * _GIB,
             force=args.force,
             allow_tight_space=args.allow_tight_space,
+            scope=scope,
+            progress=progress if scope is not None else None,
         )
     except KeyboardInterrupt:
         print("Import cancelled.", file=sys.stderr)
@@ -239,6 +303,10 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"Catalogue ready: {counts['releases']:,} releases and {counts['tracks']:,} tracks."
         )
+        if scope is not None:
+            print(
+                f"Read all {counts['releases_scanned']:,} releases. Database: {output.stat().st_size:,} bytes."
+            )
     return 0
 
 

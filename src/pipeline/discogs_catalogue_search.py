@@ -97,7 +97,12 @@ def artist_disambiguator(value: str) -> int | None:
 
 
 def search_tracks(
-    db: sqlite3.Connection, title: str, artist: str, *, limit: int = 20
+    db: sqlite3.Connection,
+    title: str,
+    artist: str,
+    *,
+    limit: int | None = 20,
+    artist_ids: set[int] | None = None,
 ) -> list[dict[str, Any]]:
     """Find catalogue tracks whose title and artist credits fit the query.
 
@@ -122,7 +127,8 @@ def search_tracks(
     :param db: Open catalogue connection. Only reads are issued.
     :param title: Track title from the query.
     :param artist: Artist name from the query.
-    :param limit: Maximum number of candidates to return.
+    :param limit: Maximum results, or None to consider all matching evidence.
+    :param artist_ids: Resolved artist IDs including documented aliases, if known.
     :return: Candidate dicts ordered strongest first. Each dict has ``track_id``,
         ``release_id``, ``master_id``, ``position``, ``duration``, ``version``
         (the track title exactly as stored), ``release`` (title, year, country,
@@ -132,7 +138,7 @@ def search_tracks(
     """
     track_key = title_key(title)
     query_key = artist_key(artist)
-    if not track_key or not query_key or limit < 1:
+    if not track_key or not query_key or (limit is not None and limit < 1):
         return []
 
     tracks = db.execute(_TRACK_SELECT, (track_key,)).fetchall()
@@ -144,7 +150,7 @@ def search_tracks(
 
     candidates = []
     for row in tracks:
-        candidate = _build_candidate(row, credits, artist, query_key)
+        candidate = _build_candidate(row, credits, artist, query_key, artist_ids)
         if candidate is not None:
             candidates.append(candidate)
     candidates.sort(key=lambda item: (-item["_tier"], item["track_id"]))
@@ -212,6 +218,7 @@ def _build_candidate(
     credits: dict[str, list[dict[str, Any]]],
     artist: str,
     query_key: str,
+    artist_ids: set[int] | None,
 ) -> dict[str, Any] | None:
     """Assemble one candidate, or None when the artist has no evidence.
 
@@ -219,6 +226,7 @@ def _build_candidate(
     :param credits: Grouped credits from ``_group_credits``.
     :param artist: Artist name as queried, used for joint-credit splitting.
     :param query_key: Artist key of the query.
+    :param artist_ids: Resolved identity and its documented aliases, if known.
     :return: Candidate dict including a private ``_tier`` sort key, or None.
     """
     track_id, release_id = row[0], row[1]
@@ -240,14 +248,26 @@ def _build_candidate(
         effective = release_primary
         effective_scope = "release"
 
-    primary_hits = _primary_hits(effective, artist, query_key)
+    if artist_ids:
+        ids = [
+            credit["artist_id"]
+            for credit in effective
+            if credit["artist_id"] in artist_ids
+        ]
+        primary_hits = (["artist_identity"], ids) if ids else None
+        track_credits_for_matching = [
+            credit for credit in track_credits if credit["artist_id"] in artist_ids
+        ]
+    else:
+        primary_hits = _primary_hits(effective, artist, query_key)
+        track_credits_for_matching = track_credits
     if primary_hits:
         basis, hit_ids = primary_hits
         evidence.extend(basis)
         matched_ids.extend(hit_ids)
         tier = _TIER_TRACK if effective_scope == "track" else _TIER_RELEASE
 
-    featured_hits = _featured_hits(track_credits, query_key)
+    featured_hits = _featured_hits(track_credits_for_matching, query_key)
     if featured_hits:
         evidence.extend(featured_hits[0])
         matched_ids.extend(featured_hits[1])

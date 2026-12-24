@@ -81,6 +81,44 @@ _FIRST_DUMP = "discogs_20260101_releases.xml.gz"
 _NEWER_DUMP = "discogs_20260201_releases.xml.gz"
 
 
+def test_selective_refresh_keeps_documented_alias_and_skips_repeat_play(
+    tmp_path, capsys
+):
+    dump_dir = tmp_path / "dumps"
+    dump_dir.mkdir()
+    _write_gzip(dump_dir / _FIRST_DUMP, _UPDATED_RELEASES)
+    _write_gzip(
+        dump_dir / "discogs_20260101_artists.xml.gz",
+        "<artists><artist><id>1</id><name>Artist One (2)</name><aliases>"
+        '<name id="2">Artist Two</name></aliases></artist>'
+        "<artist><id>2</id><name>Artist Two</name></artist></artists>",
+    )
+    history = tmp_path / "history"
+    history.mkdir()
+    audio = history / "Streaming_History_Audio_0.json"
+    event = {
+        "ts": "2026-01-01T10:00:00Z",
+        "ms_played": 120000,
+        "master_metadata_album_artist_name": "Artist One (2)",
+        "master_metadata_track_name": "Night Lines (Remix)",
+    }
+    audio.write_text(json.dumps([event]), encoding="utf-8")
+    output = dump_dir / "discogs-listening.sqlite"
+    assert _import(dump_dir, output, "--history", str(history)) == 0
+    with sqlite3.connect(output) as db:
+        assert db.execute("SELECT id FROM releases ORDER BY id").fetchall() == [
+            (101,),
+            (102,),
+        ]
+    old_digest = _digest(output)
+    audio.write_text(
+        json.dumps([event, dict(event, ts="2026-01-02T10:00:00Z")]), encoding="utf-8"
+    )
+    assert _import(dump_dir, output, "--history", str(history)) == 0
+    assert "No import needed" in capsys.readouterr().out
+    assert _digest(output) == old_digest
+
+
 def _write_gzip(path: Path, text: str) -> Path:
     """Write synthetic XML text as a gzipped dump.
 

@@ -1,5 +1,13 @@
 # Reusable Discogs Catalogue
 
+## Selective Catalogue Plan
+
+1. Measure the listening scope locally: distinct tracks and main, featured and remix credits; artist ID resolution, ambiguous names, and additional explicitly linked aliases. Do not retain listening events in the catalogue or publish names.
+2. Scan releases to EOF. Retain the full track list of releases by selected artist IDs and aliases, except multi-artist compilations and unrelated artists on split releases; retain just relevant credited tracks there. A listened title can recover evidence for an unresolved artist only when the release supplies a matching credit. Do not expand through collaborators, group memberships, or incidental credits. Preserve exact versions and scopes.
+3. Keep the existing atomic refresh, make the Mac launcher default to the selective build, and report progress, retained counts and space usage. A new artist or updated dump can trigger a rescan; replaying existing tracks must not. Manual full builds remain available, not the default in the launcher.
+4. Evaluate every eligible distinct listening song and its listening minutes against the built catalogue. Keep old master lookups, new catalogue-supported genre evidence, and unknowns separate. Never equate retrieval with reclassification or assume the Diana Ross instrumental is the regular remix. Do not change dashboard tags as part of this test.
+5. Update PR #192 with evidence from a completed real scan and whole-library evaluation. Report observed database size, runtime, coverage, conflicting candidates and regressions. Do not mark the work done on partial or synthetic evidence alone.
+
 Build one local SQLite catalogue from a releases dump and optional masters and artists dumps. A double-clickable Mac launcher calls the importer. Keep label IDs and names from releases; defer the labels dump. The catalogue contains no listening history and is never built on dashboard launch.
 
 ## First Delivery
@@ -21,24 +29,38 @@ This delivery supplies catalogue evidence, not automatic dashboard reclassificat
 
 ## Use And Refresh
 
-After the normal project setup, double-click `import-discogs.command` on macOS. By default it reads `data/discogs` and writes `data/discogs/discogs.sqlite`. The newest standard `*_releases.xml.gz` filename determines the snapshot; optional masters and artists must have the same filename prefix. The labels dump is ignored.
+After the normal project setup, double-click `import-discogs.command` on macOS. It reads `data/raw/SpotifyExtendedStreamingHistory` and `data/discogs`, and writes `data/discogs/discogs-listening.sqlite`. The newest standard `*_releases.xml.gz` filename determines the snapshot. The selective build requires the artists dump with that same prefix; matching masters are optional. The labels dump is ignored.
 
 Use an existing folder on a larger drive for a full catalogue. Quote paths containing spaces:
 
 ```bash
-./import-discogs.command --dump-dir /path/to/discogs --output "/Volumes/Music SSD/discogs.sqlite"
+./import-discogs.command --history data/raw/SpotifyExtendedStreamingHistory \
+  --dump-dir /path/to/discogs --output "/Volumes/Music SSD/discogs-listening.sqlite"
 ```
 
 To inspect candidates without rebuilding:
 
 ```bash
-./import-discogs.command --output "/Volumes/Music SSD/discogs.sqlite" \
+./import-discogs.command --output "/Volumes/Music SSD/discogs-listening.sqlite" \
   --track "I Go (Soulwax Remix)" --artist "Peggy Gou"
 ```
 
-The importer compares filenames, sizes, modification times and its catalogue version, not complete content hashes. Use `--force` to rebuild files with preserved metadata. When changing the schema or stored normalisation, bump the catalogue version in `scripts/import_discogs.py`. If the machine kills an import and leaves an `.import-lock` directory, verify the importer is no longer running, then remove only that scratch directory before retrying. Do not remove the published database.
+The importer compares filenames, sizes, modification times, its catalogue version and the resolved listening scope, not complete content hashes. An unchanged scope skips the releases scan, but identifying the scope currently still reads the artists dump. New plays alone do not trigger a rebuild. New songs can change the selection for unresolved artists. The SQLite file stores resolved artist seed names for matching, not listening events; keep it private. Use `--force` to rebuild files with preserved metadata. When changing the schema or stored normalisation, bump the catalogue version in `scripts/import_discogs.py`. If the machine kills an import and leaves an `.import-lock` directory, verify the importer is no longer running, then remove only that scratch directory before retrying. Do not remove the published database.
 
-The default guard leaves a 10 GiB free-space floor and initially requires twice the compressed input size above that floor. This is a conservative starting check, not a size forecast or guarantee. Checks monitor the destination filesystem; SQLite may also use the system temporary filesystem for index sorting. Ensure both have headroom. `--allow-tight-space` skips only the initial estimate, and `--minimum-free-gib` changes the floor.
+The selective build leaves a 10 GiB free-space floor without assuming it needs twice the full dump size. An explicit import without `--history` still attempts a full catalogue and applies the larger upfront space guard. Checks monitor the destination filesystem; SQLite may also use the system temporary filesystem for index sorting. Ensure both have headroom. `--allow-tight-space` skips only the full build's upfront estimate, and `--minimum-free-gib` changes the floor.
+
+## Whole-Library Evaluation
+
+Once the selective build reports that it read every release, evaluate the history against the published database without changing the dashboard cache:
+
+```bash
+uv run --no-sync python -m scripts.evaluate_discogs_catalogue \
+  --history data/raw/SpotifyExtendedStreamingHistory \
+  --catalogue data/discogs/discogs-listening.sqlite \
+  --lookup /path/to/existing/discogs_lookup.json
+```
+
+The evaluator uses original export artist and song strings, so its distinct-song count can differ from the dashboard's normalised catalogue. It measures the change from adding supported broad genres to existing tags, not replacement accuracy. All editions and compilation appearances are candidates, not independent votes. Only a direct alias link counts as identity evidence in the evaluation, even though the catalogue retains the whole explicit alias network.
 
 ## Bounded Build Measurements
 
