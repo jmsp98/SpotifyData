@@ -13,6 +13,7 @@ from src.dashboard.app import DashboardApp
 from src.dashboard.tabs.genres import GenresTab
 from src.dashboard.tabs.songs import SongsTab
 from src.pipeline import discogs_lookup
+from src.pipeline.discogs_enrichment import DiscogsEnrichment
 from src.pipeline.discogs_lookup import read_discogs_lookup
 
 
@@ -369,7 +370,15 @@ def test_lookup_files_contain_only_album_identity_and_classifications(
     lookup = Path("data/cache/discogs_lookup.json")
     assert all(
         set(row)
-        == {"albumName", "artistName", "matched", "ambiguous", "genres", "styles"}
+        == {
+            "albumName",
+            "artistName",
+            "matched",
+            "ambiguous",
+            "genres",
+            "styles",
+            "year",
+        }
         for row in json.loads(lookup.read_text(encoding="utf-8"))
     )
     assert b"203.0.113.7" not in lookup.read_bytes()
@@ -404,3 +413,29 @@ def test_corrupt_lookup_with_unavailable_dump_warns(history_dir: Path) -> None:
     assert data["records"]["matched"].isna().all()
     response = DashboardApp(data).server.test_client().get("/_dash-layout")
     assert b"Discogs classifications may be incomplete" not in response.data
+
+
+def test_enrichment_exposes_nullable_master_year(history_dir: Path) -> None:
+    _dump(
+        "<masters>"
+        "<master><title>Dated</title><artists><artist><name>Artist A</name>"
+        "</artist></artists><year>1997</year></master>"
+        "<master><title>Mixed</title><artists><artist><name>Artist A</name>"
+        "</artist></artists><year>1997</year></master>"
+        "<master><title>Mixed</title><artists><artist><name>Artist A</name>"
+        "</artist></artists><year>1998</year></master>"
+        "</masters>"
+    )
+    albums = pd.DataFrame(
+        {
+            "albumName": ["Dated", "Mixed", "Missing"],
+            "artistName": ["Artist A", "Artist A", "Artist A"],
+        }
+    )
+    frame = DiscogsEnrichment("synthetic-history").enrich(albums)
+    assert "year" not in frame.columns
+    assert frame["discogsMasterYear"].dtype == "Int64"
+    years = dict(zip(frame["albumName"], frame["discogsMasterYear"]))
+    assert years["Dated"] == 1997
+    assert pd.isna(years["Mixed"])
+    assert pd.isna(years["Missing"])

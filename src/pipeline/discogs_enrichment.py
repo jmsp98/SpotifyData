@@ -37,8 +37,10 @@ class DiscogsEnrichment:
         self._lookup_hash = None
         self._lookup = {}
         try:
+            # Covers the lookup builder and this module's output shape, so a code
+            # change to either invalidates the lookup and the pipeline cache.
             self._matching_revision = hashlib.sha256(
-                Path(discogs_lookup.__file__).read_bytes()
+                Path(discogs_lookup.__file__).read_bytes() + Path(__file__).read_bytes()
             ).hexdigest()
         except OSError:
             self._matching_revision = None
@@ -131,11 +133,13 @@ class DiscogsEnrichment:
                             "ambiguous": None,
                             "genres": [],
                             "styles": [],
+                            "year": None,
                         }
                     ),
                 }
             )
-        return pd.DataFrame(
+            rows[-1]["discogsMasterYear"] = rows[-1].pop("year")
+        frame = pd.DataFrame(
             rows,
             columns=[
                 "albumName",
@@ -144,5 +148,10 @@ class DiscogsEnrichment:
                 "ambiguous",
                 "genres",
                 "styles",
+                "discogsMasterYear",
             ],
         )
+        # Nullable integer keeps years as whole numbers next to missing values.
+        # Named apart from the play-year column ("year") to avoid a runner clash.
+        frame["discogsMasterYear"] = frame["discogsMasterYear"].astype("Int64")
+        return frame
