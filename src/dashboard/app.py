@@ -123,10 +123,15 @@ class DashboardApp:
 
     :param data: Dictionary of pipeline outputs (DataFrames and objects)
     :param artwork_service: Optional consent-aware artwork service
+    :param requests_pathname_prefix: Browser-facing path prefix for a mounted app
     """
 
     def __init__(
-        self, data: dict, artwork_service: ArtworkService | None = None
+        self,
+        data: dict,
+        artwork_service: ArtworkService | None = None,
+        *,
+        requests_pathname_prefix: str = "/",
     ) -> None:
         self._data = data
         self._artwork = artwork_service
@@ -143,6 +148,7 @@ class DashboardApp:
                 dbc.icons.BOOTSTRAP,
             ],
             suppress_callback_exceptions=True,
+            requests_pathname_prefix=requests_pathname_prefix,
         )
         self._app.title = "Listening History Dashboard"
 

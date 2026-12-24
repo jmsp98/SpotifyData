@@ -297,3 +297,21 @@
     text-decoration: none;
     cursor: not-allowed;
 }
+.lookup-artist-result {
+    width: 100%;
+    min-height: 44px;
+    background: #1E242E;
+    border: 1px solid #2D3643;
+    border-radius: 6px;
+    color: #FFFFFF;
+    padding: 8px 12px;
+    overflow-wrap: anywhere;
+}
+
+.lookup-artist-result:hover,
+.lookup-artist-result:focus-visible {
+    background: #1A2029;
+    color: #FFFFFF;
+    outline: 2px solid #22D3EE;
+    outline-offset: 2px;
+}

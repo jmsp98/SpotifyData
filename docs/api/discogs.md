@@ -88,13 +88,14 @@ Temporary lookups are created in the same directory with a
 `.discogs-lookup-private-` prefix, also ignored by this repository. Abrupt
 termination can leave these private temporary files behind; they should remain
 under the ignored local data directory and must not be committed or shared.
-The destination cannot be the dump or an alias of it. Rebuild with the complete
+The destination cannot be the dump or an alias of it. Lookups written before `year` existed lack the field; reading one raises
+`KeyError`, so the dashboard treats it as absent and rebuilds it. Rebuild with the complete
 changed history to refresh the lookup: this replaces the previous set of albums
 rather than incrementally merging it.
 
 `read_discogs_lookup(path)` returns a dictionary keyed by the original
-`(albumName, artistName)` pair. Each value has `matched`, `ambiguous`, `genres`
-and `styles`: labels are sorted, deduplicated lists. An unmatched album has
+`(albumName, artistName)` pair. Each value has `matched`, `ambiguous`, `genres`,
+`styles` and `year`: labels are sorted, deduplicated lists. An unmatched album has
 `matched=False` and empty lists; a matched master can also have empty lists, so
 missing styles and missing genres can be distinguished from no match. Several
 original pairs may share a normalised match while remaining separate keys. Blank
@@ -108,7 +109,27 @@ preserved. Each individual master artist credit is matched, not a reconstructed
 joint credit; aliases and fuzzy matches are not used. These rules can conflate
 distinct artist names, so even a single match is not proof of identity. Multiple
 matching masters, not repeated credits on one master, set `ambiguous=True` and
-contribute the union of their labels. No release or listening year is used.
+contribute the union of their labels. The only year used is the master's own
+`<year>` (see below); no release date, original recording date or listening date
+is used.
+
+### Master year (`year`)
+
+`year` is the Discogs master-release year, not the original recording date and
+not a play year. It is set only when the album is matched and every matching
+master has exactly one `<year>` element whose text is a plain 4-digit positive
+year (`1000` to `9999`, no surrounding text beyond whitespace). Otherwise it is
+`None` (unknown). Concretely, `year` is set only when:
+
+- all distinct matching masters agree on the same valid year;
+- no matched master lacks a valid year, or repeats the `<year>` element; and
+- the album has at least one match (an unmatched album is always `None`).
+
+A conflict between candidate years, or any single candidate with a missing,
+malformed or `0`-led year, makes the album's year unknown. Year never changes the
+genre or style union, and `ambiguous` is unaffected by it. In the dashboard the
+value is exposed as the nullable integer column `discogsMasterYear` (not `year`,
+which is the play-year column) and is missing for albums without a classification.
 
 The parser discards each master after processing it and keeps only the history's
 album keys and their results in memory. Masters with a missing or blank title or
@@ -124,7 +145,11 @@ fsynced, so the rename is not guaranteed durable across a power loss. This
 interface is local only. Dashboard startup selects the lexicographically latest
 `*masters.xml.gz` in `data/discogs/`, including `masters.xml.gz`. It rebuilds the
 lookup when history, dump path, size or modification time, lookup contents, or
-matching implementation change. An unchanged dump is not scanned on every launch.
+matching implementation change. The matching revision is a SHA-256 of both
+`discogs_lookup.py` and `discogs_enrichment.py`, so changing either (including the
+year rule or the output column) invalidates the lookup. That revision also feeds
+the enrichment fingerprint that the pipeline cache checks, so the pipeline cache
+is rebuilt on the next launch; no separate cache-version bump is needed. An unchanged dump is not scanned on every launch.
 The dashboard never downloads a dump. Lookup and revision state remain in ignored
 `data/cache/`; the lookup contains private album and artist names.
 
@@ -138,7 +163,8 @@ unavailable dump the incomplete-data warning is shown. The dump fingerprint is
 its path, size and modification time (stat); a replacement that keeps the same
 path, size and mtime is not detected, so the lookup is not refreshed until the
 history, lookup or matching implementation changes. Records carry
-`matched`, `ambiguous`, `genres`, and `styles` before artist-role expansion.
+`matched`, `ambiguous`, `genres`, `styles` and `year` before artist-role
+expansion.
 An unmatched album has `matched=False`; a match without styles has `matched=True`
 and an empty styles list. Empty lists therefore mean the enricher was asked and
 the master had no such labels, or there was no match to report any.

@@ -183,15 +183,36 @@ def test_launcher_main_binds_loopback_and_skips_browser(
     """main() runs end to end offline, binding loopback and opening no browser."""
     _write_history_with_ip(history_dir)
     run_dashboard = _load_run_dashboard()
-    from src.artwork import ArtworkService
+    from flask import Flask
 
     monkeypatch.setattr(
-        run_dashboard, "ArtworkService", lambda: ArtworkService(tmp_path / "artwork")
+        run_dashboard, "ArtworkService", lambda: pytest.fail("Classic must be lazy")
     )
     calls: list[dict] = []
     opened: list[int] = []
-    # Observe what Dash itself receives, so the loopback default is what's tested.
-    monkeypatch.setattr(dash.Dash, "run", lambda self, **kw: calls.append(kw))
+
+    def observe_default(app, **kwargs):
+        calls.append(kwargs)
+        response = app.test_client().get("/", base_url="http://127.0.0.1:8052")
+        assert b"Classic dashboard" in response.data
+        assert b"/ui/history.js" in response.data
+        client = app.test_client()
+        assert (
+            client.get(
+                "/classic/", base_url="http://untrusted.invalid:8052"
+            ).status_code
+            == 403
+        )
+        assert (
+            client.get(
+                "/classic/_dash-layout",
+                base_url="http://127.0.0.1:8052",
+                headers={"Sec-Fetch-Site": "cross-site"},
+            ).status_code
+            == 403
+        )
+
+    monkeypatch.setattr(Flask, "run", observe_default)
     monkeypatch.setattr(run_dashboard, "_open_browser", opened.append)
     monkeypatch.setattr(
         run_dashboard.webbrowser, "open", lambda *a, **k: opened.append(-1)
@@ -224,7 +245,7 @@ def test_launcher_closes_artwork_when_dashboard_initialisation_fails(
     )
     monkeypatch.setattr(run_dashboard, "_load_or_run_pipeline", lambda **kwargs: {})
     monkeypatch.setattr(
-        sys, "argv", ["run_dashboard.py", "--port", "8050", "--no-browser"]
+        sys, "argv", ["run_dashboard.py", "--classic", "--port", "8050", "--no-browser"]
     )
 
     def fail(*args, **kwargs):
@@ -331,7 +352,7 @@ def test_launcher_omitted_port_still_auto_detects(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     run_dashboard = _load_run_dashboard()
-    monkeypatch.setattr(sys, "argv", ["run_dashboard.py", "--no-browser"])
+    monkeypatch.setattr(sys, "argv", ["run_dashboard.py", "--classic", "--no-browser"])
     assert run_dashboard.parse_args().port is None
     monkeypatch.setattr(run_dashboard, "_find_open_port", lambda: 8077)
     monkeypatch.setattr(run_dashboard, "_load_or_run_pipeline", lambda **kwargs: {})

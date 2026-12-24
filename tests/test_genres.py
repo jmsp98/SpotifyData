@@ -454,10 +454,11 @@ def test_genres_period_controls_visibility(
         .post(
             "/_dash-update-component",
             json={
-                "output": "..genres-year-control.style...genres-date-control.style..",
+                "output": "..genres-year-control.style...genres-date-control.style...genres-compare-control.style..",
                 "outputs": [
                     {"id": "genres-year-control", "property": "style"},
                     {"id": "genres-date-control", "property": "style"},
+                    {"id": "genres-compare-control", "property": "style"},
                 ],
                 "inputs": [
                     {"id": "genres-period", "property": "value", "value": period}
@@ -471,3 +472,4 @@ def test_genres_period_controls_visibility(
     result = response.get_json()["response"]
     assert result["genres-year-control"]["style"]["display"] == year_display
     assert result["genres-date-control"]["style"]["display"] == date_display
+    assert result["genres-compare-control"]["style"]["display"] == year_display

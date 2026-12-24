@@ -273,6 +273,72 @@ def test_unavailable_ranking_explanation_is_keyboard_reachable(page) -> None:
     expect(explanation).to_be_focused()
 
 
+@pytest.mark.parametrize(
+    "page",
+    [{"width": 1440, "height": 900}, {"width": 390, "height": 844}],
+    indirect=True,
+    ids=["desktop", "mobile"],
+)
+def test_artist_discovery_returns_to_filtered_results(page) -> None:
+    from playwright.sync_api import expect
+
+    if page.viewport_size["width"] == 390:
+        page.get_by_role("button", name="Collapse sidebar").click()
+    page.get_by_role("navigation", name="Main navigation").get_by_role(
+        "button", name="Lookup", exact=True
+    ).click()
+    expect(
+        page.get_by_role("heading", name="Top 10 artists by minutes")
+    ).to_be_visible()
+    expect(page.locator("#lookup-search")).to_be_hidden()
+    query = page.get_by_role("searchbox", name="Search artists")
+    query.fill("not in this export")
+    expect(page.get_by_text("No artists match.", exact=False)).to_be_visible()
+    query.fill("synthetic")
+    page.get_by_text("Filters", exact=True).click()
+    minimum = page.get_by_role("spinbutton", name="Minimum distinct songs")
+    minimum.fill("2")
+    minimum.press("Tab")
+    expect(
+        page.get_by_text("No genre or style labels are available for this period.")
+    ).to_be_visible()
+    measure = page.get_by_label("Rank by")
+    measure.select_option("plays")
+    result = page.locator("#lookup-artist-results").get_by_role(
+        "button", name="Synthetic Artist", exact=False
+    )
+    expect(result).to_be_visible()
+    result.scroll_into_view_if_needed()
+    result.focus()
+    scroll = page.evaluate("window.scrollY")
+    page.keyboard.press("Enter")
+    expect(
+        page.locator("#lookup-content").get_by_role(
+            "heading", name="Synthetic Artist", exact=True
+        )
+    ).to_be_visible()
+    back = page.get_by_role("button", name="Back to artist results")
+    expect(back).to_be_focused()
+    back.press("Enter")
+    expect(result).to_be_focused()
+    expect(query).to_have_value("synthetic")
+    expect(minimum).to_have_value("2")
+    expect(measure).to_have_value("plays")
+    assert abs(page.evaluate("window.scrollY") - scroll) <= 2
+    page.locator("#genres-period").click()
+    page.get_by_text("Year", exact=True).click()
+    expect(page.locator("#genres-year")).to_contain_text("2024")
+    expect(page.get_by_text("No artists match.", exact=False)).to_be_visible()
+    minimum.fill("1")
+    minimum.press("Tab")
+    expect(result).to_contain_text("1.0 min")
+    result.click()
+    expect(back).to_be_focused()
+    back.click()
+    expect(result).to_be_focused()
+    expect(page.locator("#genres-year")).to_contain_text("2024")
+
+
 @pytest.mark.usefixtures("rolling_ranking_history")
 @pytest.mark.parametrize("page", [{"width": 1440, "height": 900}], indirect=True)
 def test_ranking_lookup_preserves_rolling_period(page) -> None:

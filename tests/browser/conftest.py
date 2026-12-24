@@ -147,6 +147,7 @@ def page(
     browser_request_log: list,
 ):
     """Use a fresh headless Chromium context with all external requests blocked."""
+    preview = "experience_preview" in request.fixturenames
     try:
         from playwright.sync_api import Error, sync_playwright
     except ImportError:
@@ -241,6 +242,11 @@ def page(
                 lambda request: (
                     errors.append(f"Request failed: {request.url}: {request.failure}")
                     if request.url not in blocked_stylesheets
+                    and not (
+                        preview
+                        and request.failure == "net::ERR_ABORTED"
+                        and urlsplit(request.url).path.startswith("/api/")
+                    )
                     else None
                 ),
             )
@@ -252,21 +258,29 @@ def page(
                     else None
                 ),
             )
+            css_path = "/ui/style.css" if preview else "/assets/custom.css"
+            selector = ".profile-link" if preview else ".landing-tile:hover"
             with page.expect_response(
-                lambda response: urlsplit(response.url).path == "/assets/custom.css"
+                lambda response: urlsplit(response.url).path == css_path
             ) as stylesheet:
                 page.goto(dashboard_url, wait_until="domcontentloaded")
             assert stylesheet.value.status == 200, "Production local CSS did not load"
             assert page.evaluate(
-                """() => [...document.styleSheets].some(sheet =>
-                    sheet.href && new URL(sheet.href).pathname === '/assets/custom.css'
+                """([path, selector]) => [...document.styleSheets].some(sheet =>
+                    sheet.href && new URL(sheet.href).pathname === path
                     && [...sheet.cssRules].some(rule =>
-                        rule.selectorText === '.landing-tile:hover'))"""
+                        rule.selectorText === selector))""",
+                [css_path, selector],
             ), "Production local CSS rules were not applied"
             yield page
-            assert (
-                sum("bootstrap" in url.lower() for url in blocked) >= 2
-            ), "Expected both external Bootstrap stylesheets to be blocked"
+            if preview:
+                assert (
+                    set(blocked) <= blocked_stylesheets
+                ), "Unexpected external request"
+            else:
+                assert (
+                    sum("bootstrap" in url.lower() for url in blocked) >= 2
+                ), "Expected both external Bootstrap stylesheets to be blocked"
             assert not errors, "Browser errors: " + "\n".join(errors)
         finally:
             browser.close()
