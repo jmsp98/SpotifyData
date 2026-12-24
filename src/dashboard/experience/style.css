@@ -142,4 +142,26 @@ th, td { padding: .32rem; border-bottom: 1px solid var(--rule); text-align: left
   .taste-annual li { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
   .taste-annual .taste-year-name { font-size: 1rem; }
   .taste-hour-list { grid-template-columns: repeat(12, minmax(1.55rem, 1fr)); }
+  .taste-coverage-kind ul li { flex-direction: column; gap: .1rem; }
+  .taste-coverage-body .taste-profiles .profile-link { align-items: start; }
 }
+
+/* Tagged coverage (landing). Collapsed by default; bars are 0 to 100%. */
+.taste-coverage-details > summary { list-style-position: inside; }
+.taste-coverage-details[open] > summary { margin-bottom: .6rem; }
+.taste-coverage-body { display: grid; gap: .9rem; padding-top: .25rem; }
+.taste-coverage-body h4 { margin: .4rem 0 .25rem; font-size: 1rem; }
+.taste-coverage-body p { margin: .25rem 0; }
+.taste-coverage-kind { display: grid; gap: .35rem; padding-top: .7rem; border-top: 1px solid var(--rule); }
+.taste-coverage-scale { height: .9rem; border-radius: 6px; background: #3d4758; overflow: hidden; }
+.taste-coverage-scale .taste-coverage-tagged { height: 100%; }
+.taste-coverage-reasons { list-style: none; margin: .2rem 0 0; padding: 0; display: grid; gap: .3rem; font-size: .85rem; }
+.taste-coverage-reasons li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .2rem 1rem; }
+.taste-coverage-figure { color: var(--muted); white-space: nowrap; }
+.taste-coverage-estimates { border-top: 1px dashed var(--amber); padding-top: .7rem; display: grid; gap: .5rem; }
+.taste-estimate-toggle { display: flex; align-items: center; gap: .5rem; min-height: 44px; cursor: pointer; }
+.taste-estimate-toggle input { width: auto; margin: 0; min-height: 0; accent-color: var(--amber); }
+.taste-estimate-panel { border-left: 3px solid var(--amber); padding-left: .8rem; }
+.taste-estimate-panel h4 { color: var(--amber); }
+.taste-coverage-gaps .profile-link { min-height: 44px; }
+.taste-coverage-body [role="alert"] { color: var(--amber); }
