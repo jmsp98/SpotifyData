@@ -1,6 +1,7 @@
 """Exercise the local lookup with synthetic history and masters only."""
 
 import gzip
+import json
 import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -32,12 +33,14 @@ def test_build_matches_album_and_artist_pair(tmp_path: Path) -> None:
             "ambiguous": False,
             "genres": ["Rock"],
             "styles": ["Indie Rock"],
+            "year": None,
         },
         ("Shared", "Artist B"): {
             "matched": False,
             "ambiguous": False,
             "genres": [],
             "styles": [],
+            "year": None,
         },
     }
 
@@ -72,12 +75,14 @@ def test_normalised_ambiguous_masters_union_labels_once_per_master(
             "ambiguous": True,
             "genres": ["Pop", "Rock"],
             "styles": ["Alternative", "Indie"],
+            "year": None,
         },
         ("Only", "Solo"): {
             "matched": True,
             "ambiguous": False,
             "genres": [],
             "styles": [],
+            "year": None,
         },
     }
 
@@ -106,6 +111,7 @@ def test_refresh_replaces_lookup_for_changed_history(tmp_path: Path) -> None:
             "ambiguous": False,
             "genres": ["Electronic"],
             "styles": [],
+            "year": None,
         }
     }
 
@@ -129,7 +135,13 @@ def test_equivalent_history_pairs_and_missing_values(tmp_path: Path) -> None:
 
     build_discogs_lookup(dump, history, lookup)
 
-    result = {"matched": True, "ambiguous": False, "genres": [], "styles": ["House"]}
+    result = {
+        "matched": True,
+        "ambiguous": False,
+        "genres": [],
+        "styles": ["House"],
+        "year": 1999,
+    }
     assert read_discogs_lookup(lookup) == {
         ("Album", "Artist"): result,
         (" ALBUM ", "artist"): result,
@@ -160,6 +172,7 @@ def test_incomplete_masters_are_skipped_around_valid_matches(tmp_path: Path) -> 
             "ambiguous": False,
             "genres": ["Rock"],
             "styles": [],
+            "year": None,
         }
     }
 
@@ -182,6 +195,7 @@ def test_empty_labels_are_not_classifications(tmp_path: Path) -> None:
         "ambiguous": False,
         "genres": [],
         "styles": [],
+        "year": None,
     }
 
 
@@ -236,6 +250,7 @@ def test_only_empty_masters_yield_unmatched_album(tmp_path: Path) -> None:
         "ambiguous": False,
         "genres": [],
         "styles": [],
+        "year": None,
     }
 
 
@@ -416,4 +431,177 @@ def test_fsync_receives_flushed_data_before_replacement(
     build_discogs_lookup(dump, history, lookup)
 
     assert synced_sizes and synced_sizes[0] > 0
-    assert not read_discogs_lookup(lookup)[("Album", "Artist")]["matched"]
+    result = read_discogs_lookup(lookup)[("Album", "Artist")]
+    assert result["matched"] is False
+    assert result["year"] is None
+
+
+def _build_masters(tmp_path: Path, masters: str, album: str = "Album") -> dict:
+    """Build a lookup from synthetic masters for one album and artist.
+
+    :param tmp_path: Temporary directory for the dump and lookup
+    :param masters: Inner XML of the synthetic masters document
+    :param album: Album title in the synthetic history
+    :return: The lookup records keyed by original album and artist
+    """
+    dump = tmp_path / "masters.xml.gz"
+    with gzip.open(dump, "wt", encoding="utf-8") as stream:
+        stream.write(f"<masters>{masters}</masters>")
+    lookup = tmp_path / "lookup.json"
+    history = pd.DataFrame({"albumName": [album], "artistName": ["Artist"]})
+    build_discogs_lookup(dump, history, lookup)
+    return read_discogs_lookup(lookup)
+
+
+def _master(year: str | None, title: str = "Album", artist: str = "Artist") -> str:
+    """Return one synthetic master, with an optional raw year element.
+
+    :param year: Raw year text to embed, or None to omit the element
+    :param title: Master title
+    :param artist: Single master artist name
+    :return: XML for one master
+    """
+    year_xml = "" if year is None else f"<year>{year}</year>"
+    return (
+        f"<master><title>{title}</title><artists><artist><name>{artist}</name>"
+        f"</artist></artists>{year_xml}</master>"
+    )
+
+
+def test_unanimous_master_year_is_surfaced_for_matched_album(tmp_path: Path) -> None:
+    lookup = _build_masters(
+        tmp_path,
+        _master("1997") + _master("1997", artist="Artist (2)"),
+    )
+
+    record = lookup[("Album", "Artist")]
+    assert record["matched"] is True
+    assert record["ambiguous"] is True
+    assert record["year"] == 1997
+
+
+def test_conflicting_master_years_stay_unknown(tmp_path: Path) -> None:
+    lookup = _build_masters(tmp_path, _master("1997") + _master("2004"))
+
+    record = lookup[("Album", "Artist")]
+    assert record["matched"] is True
+    assert record["ambiguous"] is True
+    assert record["year"] is None
+
+
+@pytest.mark.parametrize(
+    "bad_year",
+    [None, "", "   ", "0", "0000", "0999", "1990s", "199", "19970", "1997.0", "abcd"],
+)
+def test_missing_or_invalid_master_year_makes_album_unknown(
+    tmp_path: Path, bad_year: str | None
+) -> None:
+    lookup = _build_masters(tmp_path, _master("1997") + _master(bad_year))
+
+    record = lookup[("Album", "Artist")]
+    assert record["matched"] is True
+    assert record["year"] is None
+
+
+def test_single_master_with_invalid_year_is_unknown(tmp_path: Path) -> None:
+    lookup = _build_masters(tmp_path, _master("0"))
+
+    assert lookup[("Album", "Artist")]["year"] is None
+
+
+def test_repeated_year_elements_are_unknown(tmp_path: Path) -> None:
+    lookup = _build_masters(
+        tmp_path,
+        "<master><title>Album</title><artists><artist><name>Artist</name>"
+        "</artist></artists><year>1997</year><year>1997</year></master>",
+    )
+
+    assert lookup[("Album", "Artist")]["year"] is None
+
+
+def test_year_is_unknown_when_no_master_matches(tmp_path: Path) -> None:
+    lookup = _build_masters(tmp_path, _master("1997", title="Other"))
+
+    assert lookup[("Album", "Artist")] == {
+        "matched": False,
+        "ambiguous": False,
+        "genres": [],
+        "styles": [],
+        "year": None,
+    }
+
+
+def test_year_does_not_change_genre_and_style_union(tmp_path: Path) -> None:
+    lookup = _build_masters(
+        tmp_path,
+        "<master><title>Album</title><artists><artist><name>Artist</name>"
+        "</artist></artists><year>1997</year><genres><genre>Rock</genre>"
+        "</genres></master>"
+        "<master><title>Album</title><artists><artist><name>Artist</name>"
+        "</artist></artists><year>1997</year><styles><style>Indie</style>"
+        "</styles></master>",
+    )
+
+    assert lookup[("Album", "Artist")] == {
+        "matched": True,
+        "ambiguous": True,
+        "genres": ["Rock"],
+        "styles": ["Indie"],
+        "year": 1997,
+    }
+
+
+def test_year_applies_per_original_pair_not_per_normalised_match(
+    tmp_path: Path,
+) -> None:
+    dump = tmp_path / "masters.xml.gz"
+    with gzip.open(dump, "wt", encoding="utf-8") as stream:
+        stream.write("<masters>" + _master("1997", title="Album") + "</masters>")
+    lookup = tmp_path / "lookup.json"
+    history = pd.DataFrame(
+        {"albumName": ["Album", " ALBUM "], "artistName": ["Artist", "artist"]}
+    )
+
+    build_discogs_lookup(dump, history, lookup)
+
+    records = read_discogs_lookup(lookup)
+    assert records[("Album", "Artist")]["year"] == 1997
+    assert records[(" ALBUM ", "artist")]["year"] == 1997
+
+
+def test_lookup_without_year_field_is_rejected(tmp_path: Path) -> None:
+    lookup = tmp_path / "old.json"
+    lookup.write_text(
+        '[{"albumName": "Album", "artistName": "Artist", "matched": true,'
+        ' "ambiguous": false, "genres": [], "styles": []}]',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(KeyError, match="year"):
+        read_discogs_lookup(lookup)
+
+
+@pytest.mark.parametrize("year", ["1997", 999, 10000, True, 1997.0])
+def test_lookup_with_invalid_year_value_is_rejected(
+    tmp_path: Path, year: object
+) -> None:
+    lookup = tmp_path / "bad.json"
+    lookup.write_text(
+        json.dumps(
+            [
+                {
+                    "albumName": "Album",
+                    "artistName": "Artist",
+                    "matched": True,
+                    "ambiguous": False,
+                    "genres": [],
+                    "styles": [],
+                    "year": year,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="Invalid year"):
+        read_discogs_lookup(lookup)
