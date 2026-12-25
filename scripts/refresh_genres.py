@@ -92,14 +92,17 @@ def _key(row: dict) -> tuple[str, str, str | None]:
 
 
 def _catalogue_revision(path: Path) -> dict | None:
+    """Read the import signature without treating a busy catalogue as absent."""
+    if not path.exists():
+        return None
     try:
         with closing(import_discogs._read_only(path)) as db:
             row = db.execute("SELECT signature FROM catalogue_snapshot").fetchone()
             revision = json.loads(row[0]) if row else None
             if isinstance(revision, dict):
                 return revision
-    except (sqlite3.Error, ValueError, TypeError):
-        pass
+    except (sqlite3.Error, ValueError, TypeError) as error:
+        raise ValueError("Could not read the existing Discogs catalogue") from error
     return None
 
 
@@ -170,9 +173,10 @@ def _classify(db: sqlite3.Connection, pending: list[dict]) -> None:
 
 
 def _workflow(args: argparse.Namespace) -> int:
+    """Plan the refresh against current inputs and publish only after success."""
     snapshot = _read_json(args.snapshot)
     previous = {}
-    if snapshot is not None:
+    if snapshot is not None or args.snapshot.exists():
         decode_genre_snapshot(snapshot)
         previous = {_key(row): row for row in snapshot["decisions"]}
     catalogue = _catalogue_revision(args.catalogue)
@@ -260,7 +264,11 @@ def _workflow(args: argparse.Namespace) -> int:
                 sorted((_key(row) for row in pending), key=repr),
             ]
         )
-        if _read_json(dismissal) == token:
+        try:
+            dismissed = _read_json(dismissal)
+        except ValueError:
+            dismissed = None
+        if dismissed == token:
             return 0
         if rebuild:
             print(
