@@ -16,6 +16,7 @@ from src.pipeline.sources import SourceChangedError
 from src.pipeline.preprocessor import DataPreprocessor
 from src.pipeline.aggregations import Aggregator
 from src.pipeline.constants import MIN_PLAY_MS
+from src.pipeline.genre_snapshot import GenreDecisions
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ class RunPipeline:
         data_dir: Path = DATA_DIR,
         album_enricher: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
         expected_source_hash: str | None = None,
+        genre_decisions: GenreDecisions | None = None,
     ) -> None:
         """Configure the input and optional album enrichment.
 
@@ -58,10 +60,12 @@ class RunPipeline:
         :param data_dir: Directory containing streaming history JSON files
         :param album_enricher: Optional function returning album metadata
         :param expected_source_hash: Required source identity before enrichment, if set
+        :param genre_decisions: Saved broad genres for original listening contexts
         """
         self._data_dir = data_dir
         self._album_enricher = album_enricher
         self._expected_source_hash = expected_source_hash
+        self._genre_decisions = genre_decisions
         self.source_hash: str | None = None
         self._enrichment_columns: list[str] = []
         self._all_plays: pd.DataFrame | None = None
@@ -87,7 +91,7 @@ class RunPipeline:
             raise SourceChangedError()
 
         preprocessor = DataPreprocessor()
-        preprocessor.process(loader.raw_dataframe)
+        preprocessor.process(loader.raw_dataframe, self._genre_decisions)
 
         self._all_plays = preprocessor.all_plays
         self._valid_plays = preprocessor.valid_plays
@@ -131,6 +135,36 @@ class RunPipeline:
             self._all_plays = self._all_plays.merge(
                 metadata, on=keys, how="left", validate="many_to_one", sort=False
             )
+
+        if "_genre_decision" in self._all_plays:
+            decisions = self._all_plays.pop("_genre_decision")
+            if "genres" not in self._all_plays:
+                self._all_plays["genres"] = None
+                self._enrichment_columns.append("genres")
+            genres = self._all_plays["genres"]
+            has_genres = [
+                isinstance(labels, (list, tuple, set)) and bool(labels)
+                for labels in genres
+            ]
+            filled = [
+                None if present else decision
+                for decision, present in zip(decisions, has_genres, strict=True)
+            ]
+            self._all_plays["genres"] = [
+                decision[0] if decision is not None else labels
+                for decision, labels in zip(filled, genres, strict=True)
+            ]
+            self._all_plays["genreSource"] = [
+                (
+                    decision[1]
+                    if decision is not None
+                    else "album_lookup" if present else None
+                )
+                for decision, present in zip(filled, has_genres, strict=True)
+            ]
+            self._enrichment_columns.append("genreSource")
+
+        if self._album_enricher is not None or self._genre_decisions:
             self._valid_plays = self._all_plays[
                 self._all_plays["msPlayed"] >= MIN_PLAY_MS
             ].copy()

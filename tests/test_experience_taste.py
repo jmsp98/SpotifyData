@@ -531,6 +531,19 @@ def test_browse_defaults_to_latest_year_with_unlabelled_denominator(
     ]
 
 
+def test_genre_estimates_are_reported_without_removing_them_from_coverage(
+    data: dict,
+) -> None:
+    records = data["records"].copy()
+    records["genreSource"] = [
+        "artist_estimate" if labels == ["Dance"] else None
+        for labels in records["genres"]
+    ]
+    browse = taste({"records": records}, {"year": "2024"})["browse"]
+    assert browse["classifiedMinutes"] == pytest.approx(48.0)
+    assert browse["estimatedGenreMinutes"] == pytest.approx(45.0)
+
+
 def test_browse_year_param_selects_window_and_matches_profile_total(
     data: dict,
 ) -> None:

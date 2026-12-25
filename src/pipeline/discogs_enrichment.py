@@ -11,12 +11,14 @@ import pandas as pd
 
 from src.pipeline import discogs_lookup
 from src.pipeline.discogs_lookup import build_discogs_lookup, read_discogs_lookup
+from src.pipeline.genre_snapshot import read_genre_snapshot
 
 logger = logging.getLogger(__name__)
 
 DUMP_DIR = Path("data/discogs")
 LOOKUP = Path("data/cache/discogs_lookup.json")
 STATE = Path("data/cache/discogs_lookup_state.json")
+GENRE_SNAPSHOT = Path("data/cache/discogs_genres.json")
 WARNING = (
     "Discogs classifications may be incomplete: the local masters dump could not "
     "be used to update the lookup. Existing classifications are shown where available."
@@ -36,6 +38,9 @@ class DiscogsEnrichment:
         self._dump_revision = None
         self._lookup_hash = None
         self._lookup = {}
+        self.genre_decisions, self._genre_fingerprint = read_genre_snapshot(
+            GENRE_SNAPSHOT
+        )
         try:
             # Covers the lookup builder and this module's output shape, so a code
             # change to either invalidates the lookup and the pipeline cache.
@@ -87,8 +92,11 @@ class DiscogsEnrichment:
     @property
     def fingerprint(self) -> str:
         """Return a digest of lookup, dump, history and availability state."""
+        revisions = [self._state(), self.warning]
+        if self._genre_fingerprint is not None:
+            revisions.append(self._genre_fingerprint)
         return hashlib.sha256(
-            json.dumps([self._state(), self.warning], sort_keys=True).encode()
+            json.dumps(revisions, sort_keys=True).encode()
         ).hexdigest()
 
     def enrich(self, albums: pd.DataFrame) -> pd.DataFrame:
