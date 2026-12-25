@@ -18,7 +18,7 @@ import pytest
 
 from scripts.import_discogs import main
 
-_LAUNCHER = Path(__file__).resolve().parents[1] / "import-discogs.command"
+_LAUNCHER = Path(__file__).resolve().parents[1] / "refresh-genres.command"
 
 _RELEASES = """<?xml version="1.0" encoding="UTF-8"?>
 <releases>

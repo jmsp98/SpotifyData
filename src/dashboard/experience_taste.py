@@ -5,6 +5,7 @@ from collections.abc import Mapping
 
 import numpy as np
 import pandas as pd
+from src.pipeline.genre_snapshot import ESTIMATE_SOURCES
 
 from src.dashboard.genre_clock import (
     ALL_CLASSIFIED,
@@ -634,6 +635,11 @@ def _browse(
         "year": year,
         "allMinutes": all_minutes,
         "classifiedMinutes": float(durations.loc[classified].sum()),
+        "estimatedGenreMinutes": (
+            float(durations.loc[records["genreSource"].isin(ESTIMATE_SOURCES)].sum())
+            if "genreSource" in records
+            else 0.0
+        ),
         "genres": _ranked_labels(records, "genres", all_minutes),
         "styles": _ranked_labels(styles_scope, "styles", all_minutes),
         "songs": songs,
