@@ -82,6 +82,10 @@ def test_launch_reminder_can_be_dismissed_and_new_dump_reminds_again(
     _dump("artists", "20260201")
     assert refresh_genres.main(["--on-launch"]) == 0
     assert len(answers) == 2
+    dismissal = GENRE_SNAPSHOT.with_name(GENRE_SNAPSHOT.name + ".reminder")
+    dismissal.write_text("invalid JSON", encoding="utf-8")
+    assert refresh_genres.main(["--on-launch"]) == 0
+    assert len(answers) == 3
 
 
 def test_failed_refresh_does_not_replace_snapshot(
