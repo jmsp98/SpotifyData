@@ -1,6 +1,7 @@
 """Rank Discogs classifications against all included listening."""
 
 import pandas as pd
+from src.pipeline.genre_snapshot import ESTIMATE_SOURCES
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from dash import Input, Output, State, dcc, html
@@ -48,7 +49,7 @@ def _ranking(records: pd.DataFrame, labels: str, measure: str) -> html.Div:
     """
     totals: dict[str, float] = {}
     ambiguous: set[str] = set()
-    total = classified = unclassified = 0.0
+    total = classified = estimated = unclassified = 0.0
     unclassified_ambiguous = False
     for row in records.to_dict("records"):
         duration = row.get("msPlayed")
@@ -69,6 +70,8 @@ def _ranking(records: pd.DataFrame, labels: str, measure: str) -> html.Div:
             unclassified_ambiguous |= bool(amount and is_ambiguous)
             continue
         classified += amount
+        if labels == "genres" and row.get("genreSource") in ESTIMATE_SOURCES:
+            estimated += amount
         for value in values:
             totals[value] = totals.get(value, 0) + amount
             if amount and is_ambiguous:
@@ -108,6 +111,14 @@ def _ranking(records: pd.DataFrame, labels: str, measure: str) -> html.Div:
             html.P(
                 coverage,
                 style={"color": WHITE},
+            ),
+            (
+                html.P(
+                    f"Genre estimates account for {estimated / total:.1%} of included {unit}.",
+                    style={"color": TEXT_SECONDARY},
+                )
+                if estimated and total
+                else None
             ),
             html.P(
                 "Coverage excludes records longer than one hour.",
@@ -571,11 +582,12 @@ class GenresTab:
         )
 
     def get_layout(self) -> html.Div:
-        """Build the initial styles view.
+        """Build the initial classification view.
 
         :return: Genres tab layout
         """
-        clock_options = _clock_choices(self._records, "styles")
+        labels = "genres" if "genreSource" in self._records else "styles"
+        clock_options = _clock_choices(self._records, labels)
         return html.Div(
             [
                 (
@@ -590,7 +602,7 @@ class GenresTab:
                         {"label": "Styles", "value": "styles"},
                         {"label": "Genres", "value": "genres"},
                     ],
-                    value="styles",
+                    value=labels,
                     inline=True,
                     inputStyle={"marginRight": "6px"},
                     labelStyle={"marginRight": "20px"},
@@ -630,9 +642,7 @@ class GenresTab:
                     ],
                     style={"color": TEXT_SECONDARY},
                 ),
-                html.Div(
-                    _ranking(self._records, "styles", "time"), id="genres-results"
-                ),
+                html.Div(_ranking(self._records, labels, "time"), id="genres-results"),
                 create_section_header("Time of day (UTC)"),
                 html.Label("Label to profile", htmlFor="genres-clock-label"),
                 dcc.Dropdown(
@@ -645,7 +655,7 @@ class GenresTab:
                 html.Div(
                     _clock_view(
                         self._records,
-                        "styles",
+                        labels,
                         _clock_default(clock_options),
                         "selected period",
                     ),
