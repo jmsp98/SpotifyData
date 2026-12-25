@@ -4,7 +4,7 @@
     const profile = document.querySelector('#profile-view');
     const states = {history: {}, taste: {}, library: {kind: 'artist'}};
     const headings = {
-        history: ['Your listening history', 'Find the months that stand out, then explore the music behind them.'],
+        history: ['Your listening history', 'Start with every year, then explore the months and music that stand out.'],
         taste: ['Explore your taste', 'Start with a genre, then find the styles and songs behind it.'],
         library: ['Find and revisit music', 'Search for something you remember, or start with your most-listened music.'],
     };
@@ -19,10 +19,11 @@
     let generation = 0;
     let controller;
 
-    function profiles(rows, group = 'list', year) {
+    function profiles(rows, group = 'list', year, origin) {
         if (!rows.length) return html.raw('<p class="muted">Nothing to show for this selection.</p>');
         return html.raw(html`<ol class="profile-list">${html.raw(rows.map(row => html`<li><button type="button" class="profile-link"
-            data-profile="${identity(row)}" data-profile-year="${year}" data-focus="${group}:${identity(row)}">
+            data-profile="${identity(row)}" data-profile-year="${year}"
+            data-origin="${origin ? JSON.stringify(origin) : ''}" data-focus="${group}:${identity(row)}">
             <span class="row-name"><strong>${row.track || row.album || row.artist}</strong>${row.kind !== 'artist' ? html.raw(html`<small>${row.artist}${row.roles?.length ? ' · ' + row.roles.join(', ') : ''}</small>`) : ''}</span>
             <span class="row-value">${format(row.minutes)} min${row.plays == null ? '' : ` · ${format(row.plays)} plays`}${row.songs == null ? '' : ` · ${format(row.songs)} songs`}</span>
         </button></li>`).join(''))}</ol>`);
@@ -52,6 +53,7 @@
     }
 
     async function render(key, moveToHeading = false, caret) {
+        const previousFocus = document.activeElement;
         const view = active;
         const stamp = ++generation;
         controller?.abort();
@@ -76,7 +78,8 @@
             root.setAttribute('aria-busy', 'false');
             return;
         }
-        const restoreFocus = document.activeElement?.dataset.focus === key;
+        const restoreFocus = document.activeElement?.dataset.focus === key ||
+            (previousFocus === document.activeElement && root.contains(previousFocus));
         root.querySelector('.intro + div')?.remove();
         root.append(node);
         root.setAttribute('aria-busy', 'false');
@@ -108,8 +111,11 @@
 
     async function openProfile(button) {
         const [kind, artist, track, album] = JSON.parse(button.dataset.profile);
-        const year = button.dataset.profileYear;
-        const entry = {key: button.dataset.focus, scroll: window.scrollY, view: document.createElement('div')};
+        const entry = {
+            key: button.dataset.focus, scroll: window.scrollY, view: document.createElement('div'),
+            identity: {kind, artist, track, album},
+            origin: button.dataset.origin ? JSON.parse(button.dataset.origin) : undefined,
+        };
         stack.push(entry);
         root.hidden = true;
         profile.hidden = false;
@@ -117,13 +123,24 @@
         entry.view.innerHTML = '<button type="button" class="back" data-back>Back</button><p role="status">Loading profile…</p>';
         entry.view.querySelector('button').focus();
         window.scrollTo(0, 0);
+        await renderProfile(entry, button.dataset.profileYear);
+    }
+
+    async function renderProfile(entry, year, switching = false) {
+        entry.view.setAttribute('aria-busy', 'true');
         try {
-            const result = await api('profile', {kind, artist, track, album, year});
-            entry.view.innerHTML = window.ListeningViews.profile({result, year, html, profiles, format});
+            const result = await api('profile', {...entry.identity, year});
+            if (!stack.includes(entry)) return;
+            entry.view.innerHTML = window.ListeningViews.profile({result, year, origin: entry.origin, html, profiles, format});
         } catch (error) {
             entry.view.innerHTML = html`<button type="button" class="back" data-back>Back</button><p class="panel" role="alert">${error.message}</p>`;
+        } finally {
+            entry.view.removeAttribute('aria-busy');
         }
-        if (stack.at(-1) === entry) (entry.view.querySelector('h1') || entry.view.querySelector('[data-back]'))?.focus({preventScroll: true});
+        if (stack.at(-1) === entry) {
+            const target = entry.view.querySelector(switching ? '[data-profile-scope]' : 'h1');
+            (target || entry.view.querySelector('[data-back]'))?.focus({preventScroll: true});
+        }
     }
 
     document.addEventListener('click', event => {
@@ -138,6 +155,9 @@
             root.hidden = Boolean(entry);
             focusIn(entry ? profile : root, previous.key);
             window.scrollTo(0, previous.scroll);
+        } else if (button.hasAttribute('data-profile-scope')) {
+            const entry = stack.at(-1);
+            if (entry && !entry.view.hasAttribute('aria-busy')) renderProfile(entry, button.dataset.profileScope, true);
         } else if (button.dataset.profile) {
             openProfile(button);
         } else if (button.dataset.month && active === 'history') {

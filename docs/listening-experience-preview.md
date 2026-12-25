@@ -4,9 +4,9 @@ Double-click `launch.command` in this worktree to open History. It uses the exis
 
 ## Review journeys
 
-1. History: choose a year and month, or the peak. Open a contributing song and use **Back to where you were**. The month, scroll position and originating control should survive. Open **Weekday and calendar detail** for the selected month.
+1. History: start at **All time** and select a year on the chart, then select a month. Open a contributing song or artist to see their full listening history with the originating month marked. Try **Only this year**, then **Back to where you were**. The month, scroll position and originating control should survive. Use **All time** to return to the whole span.
 2. Library: type an artist or browse the short ranked list. Combine a year and filters. Open an artist, open a featured or remix track, and go back twice. The original search and period should still be there.
-3. Taste: start with your top genres in the latest listening year. Pick one to see the styles found alongside it (not a verified taxonomy), and search if your style is outside the first results. Open a contributing song or compare minutes and share across years. Use the UTC hours and weekday/weekend filter to explore timing.
+3. Taste: select a genre bar in the latest listening year. Find a style from its scoped results (not a verified taxonomy). Compare minutes, share of all listening, and tagged coverage across years. Switch between weekdays and weekends and select a UTC hour to open its songs. Open **Why is this here?** on a song or album profile to inspect the available album tags and Discogs match status, then return to the same selection.
 
 History and profiles count qualifying plays (at least 30 seconds; over-one-hour records are excluded). Taste uses included listening time, including short listening and unlabelled time in the denominator. Profile peaks and period labels explicitly use UTC. Local tags can overlap, so label shares do not form a partition.
 

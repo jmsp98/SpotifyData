@@ -61,7 +61,34 @@
         });
     };
 
-    window.ListeningViews.profile = ({result: r, year, html, profiles, format}) => {
+    function evidencePanel(html, evidence, origin) {
+        if (!evidence) return '';
+        const statuses = {
+            tagged: 'Matched to a local Discogs master',
+            ambiguous: 'Multiple local master matches; tags may come from different candidates',
+            'no-tags': 'Matched, but no genre or style tags were available',
+            'no-match': 'No matching master in the local Discogs lookup',
+            unavailable: 'Local match status unavailable',
+        };
+        const tasteLabel = [origin?.genre, origin?.style].filter(Boolean).join(' / ');
+        const matchingTags = item => tasteLabel && item.genres.includes(origin.genre) &&
+            (!origin.style || item.styles.includes(origin.style));
+        return html`<details class="panel"><summary>Why is this here?</summary>
+            <p class="muted">Taste uses tags from the albums in your listening history, not verified tags for individual recordings.</p>
+            ${tasteLabel ? html.raw(html`<p>You came from ${tasteLabel}. This panel shows albums heard in the profile's period, not just at the selected hour or on the selected days.</p>`) : ''}
+            ${evidence.albums.length ? html.raw(evidence.albums.map(item => html`<section class="evidence-album">
+                <h3>${item.album} <small class="muted">${item.artist}</small></h3>
+                <p>${statuses[item.status]}</p>
+                ${matchingTags(item) ? html.raw('<p class="origin-marker">Carries the tags selected in Taste</p>') : ''}
+                <dl><dt>Genres</dt><dd>${item.genres.join(', ') || 'No genre tags'}</dd>
+                    <dt>Styles</dt><dd>${item.styles.join(', ') || 'No style tags'}</dd>
+                    <dt>Discogs master year</dt><dd>${item.masterYear ?? 'Unknown'} (not an original recording date)</dd></dl>
+            </section>`).join('')) : html.raw('<p>No album evidence is available for this period.</p>')}
+            ${evidence.omittedAlbums ? `Showing the first ${evidence.albums.length} albums; ${evidence.omittedAlbums} more not shown.` : ''}
+        </details>`;
+    }
+
+    window.ListeningViews.profile = ({result: r, year, origin, html, profiles, format}) => {
         const releaseEra = era => {
             if (era?.status === 'known') return `${era.year} · ${era.decade}`;
             if (era?.status === 'conflicting') return 'Conflicting years on Discogs';
@@ -76,17 +103,21 @@
         ];
         const list = (title, items, group) => items?.length ? html`<section class="panel"><h2>${title}</h2>${profiles(items.slice(0, 10), group, year)}</section>` : '';
         const max = Math.max(1, ...r.months.map(entry => entry.minutes));
+        const originLabel = origin?.month ? month(origin.month) : origin?.year;
+        const fromOrigin = entry => origin?.month ? entry.month === origin.month : origin?.year && entry.month.startsWith(origin.year + '-');
         return html`<button class="back" type="button" data-back>&larr; Back to where you were</button>
             <header class="panel profile-header"><p class="eyebrow">${r.kind} profile · ${year || 'All loaded history'}</p>
                 <h1 tabindex="-1">${title}</h1>${r.kind === 'artist' ? '' : html.raw(html`<p class="muted">${r.artist}</p>`)}
+                ${originLabel ? html.raw(html`<p>From ${originLabel} in History. <button type="button" data-profile-scope="${year ? '' : origin.year}">${year ? 'Show all loaded history' : `Only this year (${origin.year})`}</button></p>`) : ''}
                 <dl class="stats">${html.raw(stats.map(([name, value]) => html`<div><dt>${name}</dt><dd>${value}</dd></div>`).join(''))}</dl>
                 <p class="muted">Counts use qualifying plays. First heard includes earlier observed skips across all loaded history.</p>
             </header>
             ${html.raw(list('Top tracks', r.tracks, 'tracks'))}
             ${html.raw(list('Top albums', r.albums, 'albums'))}
             <section class="panel"><h2>Listening over time</h2>
-                ${r.months.length ? html.raw(html`<ol class="profile-months" aria-label="Listening by month">${html.raw(r.months.map(entry => html`<li><span>${month(entry.month)}</span><i aria-hidden="true" style="--length:${entry.minutes / max * 100}%"></i><span>${format(entry.minutes)} min · ${format(entry.plays)} plays</span></li>`).join(''))}</ol>`) : html.raw('<p class="muted">No qualifying plays in this period.</p>')}
+                ${r.months.length ? html.raw(html`<ol class="profile-months" aria-label="Listening by month">${html.raw(r.months.map(entry => html`<li><span>${month(entry.month)}${fromOrigin(entry) ? html.raw('<small class="origin-marker"> From History</small>') : ''}</span><i aria-hidden="true" style="--length:${entry.minutes / max * 100}%"></i><span>${format(entry.minutes)} min · ${format(entry.plays)} plays</span></li>`).join(''))}</ol>`) : html.raw('<p class="muted">No qualifying plays in this period.</p>')}
             </section>
+            ${html.raw(evidencePanel(html, r.evidence, origin))}
             ${html.raw(list('Tracks on the most-played day', r.peakDayTracks, 'peak-day'))}`;
     };
 })();
