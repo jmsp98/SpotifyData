@@ -17,7 +17,7 @@ from src.pipeline.discogs_catalogue import load_catalogue
 from src.pipeline.discogs_catalogue_search import search_tracks
 from src.pipeline.discogs_scope import Scope, collect_scope
 
-_VERSION = 2
+_VERSION = 3
 _KINDS = ("releases", "masters", "artists")
 _GIB = 1024**3
 

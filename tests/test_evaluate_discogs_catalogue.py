@@ -323,6 +323,43 @@ def test_end_to_end_counts_are_aggregate_and_exact(
     assert summary == EXPECTED
 
 
+def test_progress_preserves_json_output(
+    workspace: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Progress reports aggregate counts separately from the JSON report."""
+    assert main([*_args(workspace), "--progress"]) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out) == EXPECTED
+    total = EXPECTED["history"]["distinct_songs"]
+    assert f"Checked {total}/{total} pairs (100.0%," in output.err
+
+
+def test_fresh_song_family_pass_adds_only_empty_contexts(
+    workspace: dict[str, Path], capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """The fresh run can add sibling-version evidence without using saved decisions."""
+    baseline = tmp_path / "baseline.json"
+    assert (
+        main([*_args(workspace), "--improved", "--decisions-out", str(baseline)]) == 0
+    )
+    capsys.readouterr()
+    status, summary = _run(
+        capsys,
+        [*_args(workspace), "--song-families", "--compare-decisions", str(baseline)],
+    )
+    assert status == 0
+    assert summary is not None
+    assert summary["comparison"] == {
+        "lost_contexts": 0,
+        "changed_genre_contexts": 0,
+        "changed_source_only_contexts": 0,
+        "added_contexts": 1,
+    }
+    assert summary["refinement"]["added_contexts_by_source"] == {
+        "related_version_estimate": 1
+    }
+
+
 def test_output_contains_no_names_years_or_identifiers(
     workspace: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -489,6 +526,8 @@ def _evaluate_synthetic(
     tmp_path: Path,
     releases: list[str],
     plays: list[dict[str, Any]],
+    *,
+    improved: bool = False,
     **catalogue_options: Any,
 ) -> dict[str, Any]:
     """Evaluate one synthetic history against one synthetic catalogue.
@@ -496,6 +535,7 @@ def _evaluate_synthetic(
     :param tmp_path: Directory that receives the inputs. Must be unique per call.
     :param releases: Release XML fragments.
     :param plays: Raw history records.
+    :param improved: Enable revised matching and artist estimates.
     :param catalogue_options: Passed through to ``_build_catalogue``.
     :return: The evaluation summary.
     """
@@ -507,7 +547,35 @@ def _evaluate_synthetic(
     catalogue = _build_catalogue(
         tmp_path / "discogs.sqlite", releases, **catalogue_options
     )
-    return evaluate(history, catalogue)
+    return evaluate(history, catalogue, improved=improved)
+
+
+def test_improved_report_separates_artist_estimates(tmp_path: Path) -> None:
+    """An artist estimate adds coverage without becoming track evidence."""
+    releases = [
+        _release(1, 40, "Solo", "First", ["Rock"], [("Known", None)]),
+        _release(2, 40, "Solo", "Second", ["Rock"], [("Other", None)]),
+    ]
+    summary = _evaluate_synthetic(
+        tmp_path,
+        releases,
+        [
+            _play("Solo", "Known", "First", MINUTE),
+            _play("Solo", "Missing", "Third", 2 * MINUTE),
+        ],
+        improved=True,
+        seed_table=True,
+        seeds=[("Solo", 40)],
+    )
+
+    assert summary["genre_coverage"]["songs_after"] == 1
+    assert summary["artist_estimates"] == {
+        "additional_songs": 1,
+        "additional_minutes": 2.0,
+        "combined_songs": 2,
+        "combined_minutes": 3.0,
+        "remaining_songs": 0,
+    }
 
 
 def test_seed_id_resolves_name_and_expands_aliases_both_ways(tmp_path: Path) -> None:
