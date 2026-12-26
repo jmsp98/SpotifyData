@@ -13,7 +13,7 @@ from src.dashboard.app import DashboardApp
 from src.dashboard.tabs.genres import GenresTab
 from src.dashboard.tabs.songs import SongsTab
 from src.pipeline import discogs_lookup
-from src.pipeline.discogs_enrichment import DiscogsEnrichment
+from src.pipeline.discogs_enrichment import GENRE_SNAPSHOT, DiscogsEnrichment
 from src.pipeline.discogs_lookup import read_discogs_lookup
 
 
@@ -45,6 +45,43 @@ MASTERS = (
     "</artist></artists><genres><genre>Electronic</genre></genres></master>"
     "</masters>"
 )
+
+
+def test_opt_in_refresh_builds_and_updates_a_masters_only_lookup(
+    history_dir: Path,
+) -> None:
+    from scripts.refresh_genres import main
+
+    lookup = Path("data/cache/discogs_lookup.json")
+    dump = _dump(MASTERS)
+    assert not lookup.exists()
+    assert main([]) == 0
+    records = _load_or_run_pipeline(False, saved_discogs_only=True)[
+        "records"
+    ].set_index("trackName")
+    assert records.loc["Duet (feat. Guest)", "genres"] == ["Rock"]
+    assert records.loc["Duet (feat. Guest)", "styles"] == ["Indie"]
+    assert not Path("data/discogs/discogs-listening.sqlite").exists()
+
+    original = lookup.read_bytes()
+    _dump(
+        MASTERS.replace("<genre>Rock</genre>", "<genre>Pop</genre>").replace(
+            "<style>Indie</style>", "<style>Garage Rock</style>"
+        )
+    )
+    assert main([]) == 0
+    records = _load_or_run_pipeline(False, saved_discogs_only=True)[
+        "records"
+    ].set_index("trackName")
+    assert records.loc["Duet (feat. Guest)", "genres"] == ["Rock"]
+    assert records.loc["Duet (feat. Guest)", "styles"] == ["Garage Rock"]
+    assert lookup.read_bytes() != original
+    accepted = lookup.read_bytes()
+    snapshot = GENRE_SNAPSHOT.read_bytes()
+    dump.write_bytes(b"broken gzip")
+    assert main([]) == 1
+    assert lookup.read_bytes() == accepted
+    assert GENRE_SNAPSHOT.read_bytes() == snapshot
 
 
 def test_classification_before_expansion_and_cache_reuse(
@@ -94,6 +131,72 @@ def test_changed_history_refreshes_lookup(history_dir: Path) -> None:
     data = _load_or_run_pipeline(False)
     assert data["records"].set_index("trackName").loc["New Track", "genres"] == ["Jazz"]
     assert data["discogs_warning"] is None
+
+
+def test_launch_uses_saved_genres_by_original_song_and_album(history_dir: Path) -> None:
+    """Publishing a snapshot invalidates the cache and fills only matching gaps."""
+    _dump(MASTERS.replace("<genres><genre>Electronic</genre></genres>", ""))
+    before = _load_or_run_pipeline(False)["records"].set_index("trackName")
+    assert before.loc["Dance (Mixer Remix)", "genres"] == []
+    assert before.loc["Duet (feat. Guest)", "genres"] == ["Rock"]
+
+    decisions = [
+        ("Artist B", "Dance - Mixer Remix", "Shared", ["Electronic"]),
+        ("Artist A", "Duet (feat. Guest)", "Shared", ["Pop"]),
+        ("Mixer", "Solo", "Wrong album", ["Jazz"]),
+    ]
+    GENRE_SNAPSHOT.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "decisions": [
+                    {
+                        "artist": artist,
+                        "track": track,
+                        "album": album,
+                        "genres": genres,
+                        "source": "related_version_estimate",
+                    }
+                    for artist, track, album, genres in decisions
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    for _ in range(2):
+        data = _load_or_run_pipeline(False)
+        records = data["records"].set_index("trackName")
+        dance = records.loc["Dance (Mixer Remix)"]
+        assert dance["genres"] == ["Electronic"]
+        assert dance["genreSource"] == "related_version_estimate"
+        assert dance["styles"] == []
+        assert records.loc["Duet (feat. Guest)", "genres"] == ["Rock"]
+        assert records.loc["Duet (feat. Guest)", "styles"] == ["Indie"]
+        assert records.loc["Solo", "genres"] == []
+        assert len(records) == len(before)
+        assert "Genre estimates account for" in str(GenresTab(data).get_layout())
+
+    GENRE_SNAPSHOT.write_text('{"schema":1,"decisions":[{}]}', encoding="utf-8")
+    fallback = _load_or_run_pipeline(False)["records"].set_index("trackName")
+    assert fallback.loc["Dance (Mixer Remix)", "genres"] == []
+    assert fallback.loc["Duet (feat. Guest)", "genres"] == ["Rock"]
+
+
+def test_saved_only_launch_does_not_scan_new_masters(history_dir: Path) -> None:
+    """The launcher's saved-only mode does not read a replacement masters dump."""
+    dump = _dump(MASTERS)
+    _load_or_run_pipeline(False)
+    dump.write_bytes(b"not a gzip file")
+
+    def reject(*args, **kwargs):
+        pytest.fail("Launch must not rebuild Discogs data")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("src.pipeline.discogs_enrichment.build_discogs_lookup", reject)
+        data = _load_or_run_pipeline(True, saved_discogs_only=True)
+    assert data["records"].set_index("trackName").loc[
+        "Duet (feat. Guest)", "genres"
+    ] == ["Rock"]
 
 
 def test_failed_refresh_retains_lookup_warns_and_retries(

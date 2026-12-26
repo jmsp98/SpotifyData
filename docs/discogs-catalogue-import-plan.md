@@ -13,7 +13,7 @@ Build one local SQLite catalogue from a releases dump and optional masters and a
 ## First Delivery
 
 1. Stream the XML without retaining earlier releases. Index track title and credited artist. Keep release and master IDs, edition date as supplied, country, formats and descriptors, genre/style tags, label credits, track position/duration, and track/release credits with their role and name variation. Store documented artist aliases as links, not interchangeable profile identities.
-2. Provide `import-discogs.command`, plus a CLI for explicit sources and output on another drive. Skip unchanged source snapshots and schema. Validate a replacement before publishing it, preserve the current catalogue on failure, and prevent overlapping builds. Reserve free space for both databases and scratch work; a free-space check is not a hard quota.
+2. Build through `refresh-genres.command`, or use the importer CLI for explicit sources and output on another drive. Skip unchanged source snapshots and schema. Validate a replacement before publishing it, preserve the current catalogue on failure, and prevent overlapping builds. Reserve free space for both databases and scratch work; a free-space check is not a hard quota.
 3. Offer read-only track-first candidate search with credited artist narrowing. Preserve remix, edit, and instrumental qualifiers. Compare exact and normalised evidence without accepting title-only matches. Expose actual credit scope: featured artists and remixers can be associated with the relevant track; release credits remain release-wide. Do not copy listening to every alias or sum role appearances as independent events.
 4. Verify the import, refresh, failed refresh, indexed search, and matching examples independently. Benchmark several bounded catalogue windows before a full build. Do not run a full build on the internal drive without measured headroom; an external SSD can hold the catalogue.
 
@@ -29,19 +29,19 @@ This delivery supplies catalogue evidence, not automatic dashboard reclassificat
 
 ## Use And Refresh
 
-After the normal project setup, double-click `import-discogs.command` on macOS. It reads `data/raw/SpotifyExtendedStreamingHistory` and `data/discogs`, and writes `data/discogs/discogs-listening.sqlite`. The newest standard `*_releases.xml.gz` filename determines the snapshot. The selective build requires the artists dump with that same prefix; matching masters are optional. The labels dump is ignored.
+After the normal project setup, double-click `refresh-genres.command` on macOS. It reads `data/raw/SpotifyExtendedStreamingHistory` and `data/discogs`, and builds `data/discogs/discogs-listening.sqlite` only when needed. The newest standard `*_releases.xml.gz` filename determines the snapshot. The selective build requires the artists dump with that same prefix; matching masters are optional. The labels dump is ignored.
 
 Use an existing folder on a larger drive for a full catalogue. Quote paths containing spaces:
 
 ```bash
-./import-discogs.command --history data/raw/SpotifyExtendedStreamingHistory \
+uv run --no-sync python -m scripts.import_discogs --history data/raw/SpotifyExtendedStreamingHistory \
   --dump-dir /path/to/discogs --output "/Volumes/Music SSD/discogs-listening.sqlite"
 ```
 
 To inspect candidates without rebuilding:
 
 ```bash
-./import-discogs.command --output "/Volumes/Music SSD/discogs-listening.sqlite" \
+uv run --no-sync python -m scripts.import_discogs --output "/Volumes/Music SSD/discogs-listening.sqlite" \
   --track "I Go (Soulwax Remix)" --artist "Peggy Gou"
 ```
 
@@ -65,6 +65,14 @@ The evaluator uses original export artist and song strings, so its distinct-song
 Add `--song-families --progress` to recompute matching over the full history and then fill only empty album contexts. The song-family index (available after rebuilding the catalogue) finds sibling mixes without treating them as exact recording matches. Related versions, title variants, explicit remix credits and artist estimates are reported separately. These are broad genre decisions; they do not transfer styles or change the dashboard cache.
 
 Use `--decisions-out` with a new path under ignored `data/` to save private per-context decisions, or `--compare-decisions` to compare a fresh run with frozen decisions and report added, lost and changed contexts. For an add-only pass against already accepted classifications, run `python -m scripts.refine_discogs_genres` with `--baseline`, `--expected` (the baseline's summary JSON), `--catalogue` and a new `--decisions-out` path. The refiner checks that every previously classified context is unchanged. A selective snapshot can miss tracks or releases; treat these as catalogue gaps rather than loosening recording identity or inferring genres from unrelated covers.
+
+## Dashboard Snapshot
+
+For a local cutover from an already validated import, use the rebuilt catalogue at `data/discogs/discogs-listening.sqlite` and keep the old file until launch is verified. If there is no live genre snapshot yet, run `./refresh-genres.command --seed <validated-private-decisions.json>` to start with the accepted decisions rather than recomputing them. An existing live snapshot takes precedence over the seed. Keep all decisions and lookup files under ignored local storage.
+
+`launch.command` can read a published broad-genre snapshot at `data/cache/discogs_genres.json`. This does not open the SQLite catalogue. The snapshot uses the evaluator's schema version 1, with one decision per original `(artist, track, album)` context. Existing album genres take precedence and styles are unchanged. A missing or invalid snapshot leaves the existing album lookup in use. The dashboard cache tracks the snapshot contents, so a successful publish takes effect on the next launch.
+
+`refresh-genres.command` preserves accepted decisions, validates the output and replaces the published snapshot atomically. It retries unresolved contexts when the catalogue or matching code changes, and otherwise checks only new contexts. An interactive launch can offer the same refresh or open immediately; an unchanged dismissal is remembered. An existing catalogue may omit releases for new listening. To explicitly rebuild its listening scope against the same dump, run `./refresh-genres.command --rebuild-scope`. Do not point the evaluator at the live snapshot path.
 
 ## Bounded Build Measurements
 

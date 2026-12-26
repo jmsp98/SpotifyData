@@ -128,7 +128,7 @@
       return `<p class="taste-finding">${esc(genre)} took ${share(row.share)} of your ${esc(year)} listening, ${minutes(row.minutes)}.</p>`;
     }
     const top = browse.genres[0];
-    if (!top) return `<p class="taste-finding">None of your listening in ${esc(year)} has local Discogs genre tags.</p>`;
+    if (!top) return `<p class="taste-finding">No genres are available for your listening in ${esc(year)}.</p>`;
     return `<p class="taste-finding">${esc(top.label)} was your biggest genre in ${esc(year)}, with ${share(top.share)} of all listening.</p>`;
   }
 
@@ -159,8 +159,11 @@
   }
 
   function genresSection(result) {
+    const { allMinutes, classifiedMinutes, estimatedGenreMinutes } = result.browse;
+    const coverage = allMinutes ? `<p class="muted">Genres cover ${share(classifiedMinutes / allMinutes)} of listening time${estimatedGenreMinutes ? `; estimates account for ${share(estimatedGenreMinutes / allMinutes)} of listening time` : ""}.</p>` : "";
     return `<section class="panel taste-panel" aria-labelledby="taste-genres-title">
       <h3 id="taste-genres-title" class="eyebrow">Top genres</h3>
+      ${coverage}
       ${rankMarkup(result.browse.genres, "tasteGenre", "taste-genre", null, "genres")}
     </section>`;
   }

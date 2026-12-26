@@ -198,7 +198,7 @@ def test_genre_style_journey(page, browser_route_log):
     page.get_by_role("button", name="All genres").click()
     page.get_by_role("combobox", name="Year").select_option("2023")
     expect(
-        page.get_by_text("None of your listening in 2023 has local Discogs genre tags.")
+        page.get_by_text("No genres are available for your listening in 2023.")
     ).to_be_visible()
 
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
