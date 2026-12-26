@@ -8,9 +8,13 @@ import os
 import sqlite3
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
+import zlib
 from contextlib import closing
 from pathlib import Path
 from typing import Any
+
+import pandas as pd
 
 from scripts import import_discogs
 from scripts.evaluate_discogs_catalogue import (
@@ -23,7 +27,7 @@ from src.pipeline.constants import MIN_PLAY_MS
 from src.pipeline.discogs_enrichment import DUMP_DIR, GENRE_SNAPSHOT, LOOKUP
 from src.pipeline.discogs_evaluation_matching import evaluation_candidates
 from src.pipeline.discogs_evaluation_ranking import STATUS_TAGGED, rank_release_genres
-from src.pipeline.discogs_lookup import read_discogs_lookup
+from src.pipeline.discogs_lookup import build_discogs_lookup, read_discogs_lookup
 from src.pipeline.genre_snapshot import decode_genre_snapshot
 from src.pipeline.loader import DATA_DIR, Loader
 from src.pipeline.sources import SourceChangedError, compute_source_hash
@@ -172,6 +176,26 @@ def _classify(db: sqlite3.Connection, pending: list[dict]) -> None:
         refine(db, pending)
 
 
+def _stage_album_lookup(
+    dump: Path, albums: list[tuple[str, str]], saved: dict, previous: dict
+) -> dict:
+    """Build album metadata privately, retaining existing broad classifications."""
+    with tempfile.TemporaryDirectory(dir=LOOKUP.parent) as directory:
+        candidate = Path(directory) / LOOKUP.name
+        build_discogs_lookup(
+            dump, pd.DataFrame(albums, columns=["albumName", "artistName"]), candidate
+        )
+        updated = read_discogs_lookup(candidate)
+    protected = {
+        (album, artist) for (artist, _, album), row in previous.items() if row["genres"]
+    }
+    for key, metadata in updated.items():
+        existing = saved.get(key, {}).get("genres") or []
+        if existing or key in protected:
+            metadata["genres"] = existing
+    return saved | updated
+
+
 def _workflow(args: argparse.Namespace) -> int:
     """Plan the refresh against current inputs and publish only after success."""
     snapshot = _read_json(args.snapshot)
@@ -179,6 +203,10 @@ def _workflow(args: argparse.Namespace) -> int:
     if snapshot is not None or args.snapshot.exists():
         decode_genre_snapshot(snapshot)
         previous = {_key(row): row for row in snapshot["decisions"]}
+    elif args.seed is not None:
+        seed = _read_json(args.seed)
+        decode_genre_snapshot(seed)
+        previous = {_key(row): row for row in seed["decisions"] if row["genres"]}
     catalogue = _catalogue_revision(args.catalogue)
     try:
         sources = import_discogs._sources(args.dump_dir)
@@ -196,12 +224,21 @@ def _workflow(args: argparse.Namespace) -> int:
             and catalogue.get("sources") != dump_revision["sources"]
         )
     )
+    masters = sorted(args.dump_dir.glob("*masters.xml.gz"))
+    master_dump = masters[-1] if masters else None
+    master_revision = (
+        [master_dump.name, *_file_revision(master_dump)] if master_dump else None
+    )
     if rebuild and "artists" not in sources:
         if sources or not args.on_launch:
             print(
-                "To refresh genres, put matching releases and artists dumps in data/discogs. Existing genres are unchanged."
+                "To use release-based genres, put matching releases and artists dumps in data/discogs."
             )
-        return 0 if args.on_launch else 1
+        if not master_dump and not compatible:
+            return 0 if args.on_launch else 1
+        rebuild = False
+    if not compatible:
+        catalogue = None
 
     matcher = _matcher_revision()
     revision = _digest([matcher, catalogue])
@@ -210,6 +247,8 @@ def _workflow(args: argparse.Namespace) -> int:
         and not rebuild
         and snapshot
         and snapshot.get("revision") == revision
+        and snapshot.get("master_revision") == master_revision
+        and (not master_dump or LOOKUP.is_file())
     ):
         if snapshot.get("history_hash") == compute_source_hash(args.history):
             return 0
@@ -228,10 +267,17 @@ def _workflow(args: argparse.Namespace) -> int:
             ]
         ).items()
     }
+    album_keys = sorted({(album, artist) for artist, _, album in history if album})
+    master_scope = _digest(album_keys)
     try:
         album_lookup = read_discogs_lookup(LOOKUP)
     except (OSError, ValueError, KeyError, TypeError):
         album_lookup = {}
+    refresh_masters = master_dump is not None and (
+        not album_lookup
+        or (snapshot or {}).get("master_revision") != master_revision
+        or (snapshot or {}).get("master_scope") != master_scope
+    )
     active = []
     pending = []
     for (artist, track, album), (events, minutes) in history.items():
@@ -248,12 +294,14 @@ def _workflow(args: argparse.Namespace) -> int:
             genres = album_lookup.get((album, artist), {}).get("genres") or []
             row.update(genres=genres, source="album_lookup" if genres else None)
         active.append(row)
-        if not row["genres"] and (rebuild or row.get("checked") != revision):
+        if not row["genres"] and (
+            rebuild or compatible and row.get("checked") != revision
+        ):
             pending.append(row)
 
     dismissal = args.snapshot.with_name(args.snapshot.name + ".reminder")
     if args.on_launch:
-        if not rebuild and not pending:
+        if not rebuild and not pending and not refresh_masters:
             return 0
         token = _digest(
             [
@@ -261,6 +309,8 @@ def _workflow(args: argparse.Namespace) -> int:
                 matcher,
                 dump_revision,
                 catalogue,
+                master_revision,
+                master_scope if refresh_masters else None,
                 sorted((_key(row) for row in pending), key=repr),
             ]
         )
@@ -274,10 +324,12 @@ def _workflow(args: argparse.Namespace) -> int:
             print(
                 "New Discogs data or a catalogue rebuild is needed. This can take a while."
             )
-        else:
+        elif pending:
             print(
                 f"Genres can be refreshed for {len(pending):,} unclassified song and album combinations."
             )
+        if refresh_masters:
+            print("The Discogs album lookup can be refreshed for genres and styles.")
         print("You can also double-click refresh-genres.command later.")
         if not _confirm("Refresh genres before opening the dashboard? [y/N] "):
             _publish(dismissal, token)
@@ -312,7 +364,21 @@ def _workflow(args: argparse.Namespace) -> int:
             raise ValueError("The Discogs inputs changed. Try the refresh again.")
         revision = _digest([matcher, catalogue])
 
-    catalogue_stat = _file_revision(args.catalogue)
+    if refresh_masters:
+        print("Refreshing the Discogs album lookup for genres and styles.", flush=True)
+        LOOKUP.parent.mkdir(parents=True, exist_ok=True)
+        album_lookup = _stage_album_lookup(
+            master_dump, album_keys, album_lookup, previous
+        )
+        for row in active:
+            key = row["album"], row["artist"]
+            if not row["genres"] and (
+                genres := album_lookup.get(key, {}).get("genres")
+            ):
+                row.update(genres=genres, source="album_lookup")
+        pending = [row for row in pending if not row["genres"]]
+
+    catalogue_stat = _file_revision(args.catalogue) if catalogue else None
     if pending:
         with closing(import_discogs._read_only(args.catalogue)) as db:
             _classify(db, pending)
@@ -322,11 +388,16 @@ def _workflow(args: argparse.Namespace) -> int:
         print("Nothing new to classify.")
     if compute_source_hash(args.history) != loader.source_hash:
         raise SourceChangedError()
-    if (
+    if catalogue and (
         _file_revision(args.catalogue) != catalogue_stat
         or _catalogue_revision(args.catalogue) != catalogue
     ):
         raise ValueError("The catalogue changed during the refresh. Try again.")
+    if (
+        refresh_masters
+        and [master_dump.name, *_file_revision(master_dump)] != master_revision
+    ):
+        raise ValueError("The masters dump changed during the refresh")
     for row in active:
         key = _key(row)
         if row["source"] == "album_lookup":
@@ -339,9 +410,19 @@ def _workflow(args: argparse.Namespace) -> int:
         "schema": 1,
         "revision": revision,
         "history_hash": loader.source_hash,
+        "master_revision": master_revision,
+        "master_scope": master_scope,
         "decisions": list(previous.values()),
     }
     decode_genre_snapshot(payload)
+    if refresh_masters:
+        _publish(
+            LOOKUP,
+            [
+                {"albumName": album, "artistName": artist, **metadata}
+                for (album, artist), metadata in album_lookup.items()
+            ],
+        )
     if snapshot != payload:
         _publish(args.snapshot, payload)
     _coverage(active, qualifying)
@@ -371,6 +452,11 @@ def main(argv: list[str] | None = None) -> int:
         "--catalogue", type=Path, default=DUMP_DIR / "discogs-listening.sqlite"
     )
     parser.add_argument("--snapshot", type=Path, default=GENRE_SNAPSHOT)
+    parser.add_argument(
+        "--seed",
+        type=Path,
+        help="Start from validated private decisions if no snapshot exists yet.",
+    )
     parser.add_argument("--minimum-free-gib", type=int, default=10)
     args = parser.parse_args(argv)
     if args.on_launch and not sys.stdin.isatty():
@@ -397,6 +483,10 @@ def main(argv: list[str] | None = None) -> int:
         TypeError,
         RuntimeError,
         sqlite3.Error,
+        ET.ParseError,
+        zlib.error,
+        EOFError,
+        StopIteration,
     ) as error:
         print(
             f"Genre refresh stopped: {error}. Existing genres are unchanged.",
