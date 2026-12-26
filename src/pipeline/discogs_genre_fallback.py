@@ -1,5 +1,6 @@
 """Conservative song-family evidence for unclassified listening contexts."""
 
+import re
 import sqlite3
 from collections import defaultdict
 from difflib import SequenceMatcher
@@ -132,6 +133,10 @@ def song_family_genres(
         candidate_base = song_key(version)
         exact = title_key(version) == exact_key
         same_song = candidate_base == base_key
+        if not (exact or same_song) and re.findall(
+            r"\d+", candidate_base
+        ) != re.findall(r"\d+", base_key):
+            continue
         master_variant = (
             not same_song
             and _is_single_lead(candidate)
