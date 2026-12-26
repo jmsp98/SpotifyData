@@ -217,6 +217,20 @@ _TRACKS = [
     (701, 4, "Mensuro", "3", "2:20"),
 ]
 
+
+def test_fuzzy_title_does_not_cross_numbered_parts(
+    catalogue: sqlite3.Connection,
+) -> None:
+    """The same performer and album do not make two numbered parts the same song."""
+    catalogue.execute(
+        "UPDATE tracks SET title = 'Chapter 2', title_key = 'chapter2' WHERE id = 401"
+    )
+    matches, _ = song_family_genres(
+        catalogue, "Sol Ardent", "Chapter 1", {"Glass Hour EP"}, {15}
+    )
+    assert not matches
+
+
 # (release_id, track_id, artist_id, name, variation, role, kind)
 _CREDITS = [
     (1, 101, 10, "Sol Ardent", None, None, "primary"),
