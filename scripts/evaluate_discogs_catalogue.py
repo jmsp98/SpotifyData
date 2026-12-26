@@ -39,6 +39,7 @@ import argparse
 import json
 import sqlite3
 import sys
+import time
 from collections import defaultdict
 from contextlib import closing
 from dataclasses import dataclass
@@ -46,7 +47,10 @@ from pathlib import Path
 from typing import Any
 
 from src.pipeline.constants import MAX_PLAY_MS
+from src.pipeline.discogs_artist_estimates import load_artist_genre_estimates
 from src.pipeline.discogs_catalogue_search import search_tracks, title_key
+from src.pipeline.discogs_evaluation_matching import evaluation_candidates
+from src.pipeline.discogs_evaluation_ranking import rank_release_genres
 from src.pipeline.loader import Loader
 
 _SEARCH_LIMIT = 50
@@ -364,16 +368,32 @@ def _stage_totals(
 
 
 def evaluate(
-    history_dir: Path, catalogue: Path, lookup: Path | None = None
+    history_dir: Path,
+    catalogue: Path,
+    lookup: Path | None = None,
+    *,
+    progress: bool = False,
+    improved: bool = False,
+    song_families: bool = False,
+    decisions_out: Path | None = None,
+    compare_decisions: Path | None = None,
 ) -> dict[str, Any]:
     """Evaluate catalogue tagging coverage over a listening history.
 
     :param history_dir: Folder containing ``Streaming_History_Audio_*.json`` files.
     :param catalogue: Built SQLite Discogs catalogue, opened read-only.
     :param lookup: Optional existing lookup JSON used as the "before" tagging.
+    :param progress: Report aggregate progress to stderr.
+    :param improved: Use the experimental matching, ranking and artist fallback.
+    :param song_families: Fill only empty contexts with the song-family refinement.
+    :param decisions_out: Optional new private file for per-context decisions.
+    :param compare_decisions: Optional frozen decisions for aggregate regression counts.
     :return: Aggregate counts and genre totals, with no artist, track or album
         names, years or identifiers.
     """
+    improved = improved or song_families
+    if progress:
+        print("Loading listening history and baseline.", file=sys.stderr, flush=True)
     records = Loader(history_dir).load().raw_records or []
     rows = _aggregate(records)
     lookup_map = _read_lookup(lookup) if lookup is not None else {}
@@ -385,23 +405,70 @@ def evaluate(
     resolutions: dict[tuple[str, str], dict[str | None, _Resolution]] = {}
     uri = catalogue.resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
+        if progress:
+            print("Loading catalogue artist identities.", file=sys.stderr, flush=True)
         seeds = _read_seeds(db)
         graph = _read_alias_graph(db)
-        for (artist, track), albums in pair_albums.items():
+        total = len(pair_albums)
+        started = last_report = time.monotonic()
+        if progress:
+            print(
+                f"Checking {total:,} artist-track pairs.", file=sys.stderr, flush=True
+            )
+        for checked, ((artist, track), albums) in enumerate(pair_albums.items(), 1):
             identity = None
             if seeds is not None and artist.strip() in seeds:
                 seed = seeds[artist.strip()]
                 # Import the whole alias network, but require a direct link as match evidence.
                 identity = {seed} | graph.get(seed, set())
-            resolutions[(artist, track)] = _resolve_pair(
-                db, artist, track, identity, albums
-            )
+            if improved:
+                candidates = evaluation_candidates(db, track, artist, identity, albums)
+                resolutions[(artist, track)] = {
+                    album: _Resolution(
+                        *rank_release_genres(
+                            candidates, album, artist, name_search=identity is None
+                        )
+                    )
+                    for album in albums
+                }
+            else:
+                resolutions[(artist, track)] = _resolve_pair(
+                    db, artist, track, identity, albums
+                )
+            if progress:
+                now = time.monotonic()
+                if checked == total or now - last_report >= 20:
+                    print(
+                        f"Checked {checked:,}/{total:,} pairs "
+                        f"({checked / total:.1%}, {now - started:.0f}s elapsed).",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    last_report = now
+        estimates = {}
+        if improved and seeds:
+            if progress:
+                print(
+                    "Estimating genres from dedicated artist releases.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            estimate_ids = {
+                seeds[artist.strip()]
+                for (artist, track), outcomes in resolutions.items()
+                if artist.strip() in seeds
+                and _pair_status(outcomes) == _STATUS_NO_CANDIDATE
+            }
+            estimates = load_artist_genre_estimates(db, estimate_ids)
 
+    if progress:
+        print("Summarising genre coverage.", file=sys.stderr, flush=True)
     tagged_before: dict[tuple[str, str, str | None], bool] = {}
     tagged_after: dict[tuple[str, str, str | None], bool] = {}
     album_before: dict[tuple[str, str], bool] = defaultdict(bool)
     album_after: dict[tuple[str, str], bool] = defaultdict(bool)
     genres_by_row: dict[tuple[str, str, str | None], frozenset[str]] = {}
+    estimated_rows = {}
     for key in rows:
         artist, track, album = key
         lookup_genres = lookup_map.get((album, artist)) if album is not None else None
@@ -420,6 +487,13 @@ def evaluate(
         if album is not None:
             album_before[(album, artist)] |= before
             album_after[(album, artist)] |= after
+        if not after and resolution.status == _STATUS_NO_CANDIDATE and seeds:
+            genre = estimates.get(seeds.get(artist.strip()))
+            if (
+                genre is not None
+                and _pair_status(resolutions[(artist, track)]) == _STATUS_NO_CANDIDATE
+            ):
+                estimated_rows[key] = genre
 
     pair_status = {pair: _pair_status(res) for pair, res in resolutions.items()}
     statuses = defaultdict(int)
@@ -440,7 +514,7 @@ def evaluate(
     total_events = sum(int(count) for count, _ in rows.values())
     total_minutes = sum(minutes for _, minutes in rows.values())
     distinct_albums = {(album, artist) for (artist, _, album) in rows if album}
-    return {
+    summary = {
         "history": {
             "eligible_events": total_events,
             "eligible_minutes": _round_minutes(total_minutes),
@@ -492,6 +566,101 @@ def evaluate(
             },
         },
     }
+    if improved:
+        supported_songs = {key[:2] for key, tagged in tagged_after.items() if tagged}
+        estimated_songs = {key[:2] for key in estimated_rows} - supported_songs
+        estimate_minutes = sum(rows[key][1] for key in estimated_rows)
+        combined_minutes = sum(
+            rows[key][1]
+            for key, tagged in tagged_after.items()
+            if tagged or key in estimated_rows
+        )
+        summary["artist_estimates"] = {
+            "additional_songs": len(estimated_songs),
+            "additional_minutes": _round_minutes(estimate_minutes),
+            "combined_songs": len(supported_songs) + len(estimated_songs),
+            "combined_minutes": _round_minutes(combined_minutes),
+            "remaining_songs": len(resolutions)
+            - len(supported_songs)
+            - len(estimated_songs),
+        }
+    if decisions_out is not None or song_families or compare_decisions is not None:
+        decisions = []
+        for (artist, track, album), (events, minutes) in rows.items():
+            key = (artist, track, album)
+            genre = estimated_rows.get(key)
+            source = (
+                "lookup"
+                if tagged_before[key]
+                else (
+                    "track"
+                    if tagged_after[key]
+                    else "artist_estimate" if genre else None
+                )
+            )
+            decisions.append(
+                {
+                    "artist": artist,
+                    "track": track,
+                    "album": album,
+                    "events": int(events),
+                    "minutes": minutes,
+                    "genres": [genre] if genre else sorted(genres_by_row[key]),
+                    "source": source,
+                    "status": resolutions[(artist, track)][album].status,
+                }
+            )
+        if song_families:
+            from scripts.refine_discogs_genres import refine
+
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                summary["refinement"] = refine(db, decisions)
+        if compare_decisions is not None:
+            with compare_decisions.open(encoding="utf-8") as stream:
+                frozen = json.load(stream)
+            if (
+                frozen.get("schema") != 1
+                or frozen["summary"]["history"] != summary["history"]
+            ):
+                raise ValueError(
+                    "Frozen decisions must describe the same listening history."
+                )
+            current = {(r["artist"], r["track"], r["album"]): r for r in decisions}
+            previous = {
+                (r["artist"], r["track"], r["album"]): r for r in frozen["decisions"]
+            }
+            if current.keys() != previous.keys():
+                raise ValueError(
+                    "Frozen decisions do not have the same album contexts."
+                )
+            lost = changed = added = source_changed = 0
+            for key, old in previous.items():
+                new = current[key]
+                if new["events"] != old["events"] or new["minutes"] != old["minutes"]:
+                    raise ValueError(
+                        "Frozen decisions do not have the same context totals."
+                    )
+                if old["genres"]:
+                    if not new["genres"]:
+                        lost += 1
+                    elif set(new["genres"]) != set(old["genres"]):
+                        changed += 1
+                    elif new["source"] != old["source"]:
+                        source_changed += 1
+                elif new["genres"]:
+                    added += 1
+            summary["comparison"] = {
+                "lost_contexts": lost,
+                "changed_genre_contexts": changed,
+                "changed_source_only_contexts": source_changed,
+                "added_contexts": added,
+            }
+        if decisions_out is not None:
+            with decisions_out.open("x", encoding="utf-8") as stream:
+                json.dump(
+                    {"schema": 1, "summary": summary, "decisions": decisions}, stream
+                )
+    return summary
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -518,7 +687,32 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="Optional existing Discogs lookup JSON; read-only.",
     )
+    parser.add_argument(
+        "--progress", action="store_true", help="Report aggregate progress to stderr."
+    )
+    parser.add_argument(
+        "--improved",
+        action="store_true",
+        help="Evaluate improved matches and separate artist estimates.",
+    )
+    parser.add_argument(
+        "--song-families",
+        action="store_true",
+        help="Recompute improved matching, then refine only empty contexts.",
+    )
+    parser.add_argument(
+        "--compare-decisions",
+        type=Path,
+        help="Compare the independently computed results with private frozen decisions.",
+    )
+    parser.add_argument(
+        "--decisions-out",
+        type=Path,
+        help="Write private per-context decisions to a new local JSON file.",
+    )
     args = parser.parse_args(argv)
+    if args.decisions_out is not None and args.decisions_out.exists():
+        parser.error("--decisions-out must be a new file")
     if not args.catalogue.is_file():
         print(f"Catalogue not found: {args.catalogue}", file=sys.stderr)
         return 2
@@ -526,7 +720,16 @@ def main(argv: list[str] | None = None) -> int:
         print("Lookup file not found.", file=sys.stderr)
         return 2
     try:
-        summary = evaluate(args.history, args.catalogue, args.lookup)
+        summary = evaluate(
+            args.history,
+            args.catalogue,
+            args.lookup,
+            progress=args.progress,
+            improved=args.improved,
+            song_families=args.song_families,
+            decisions_out=args.decisions_out,
+            compare_decisions=args.compare_decisions,
+        )
     except (OSError, ValueError, sqlite3.Error) as error:
         print(f"Evaluation failed: {type(error).__name__}", file=sys.stderr)
         return 2

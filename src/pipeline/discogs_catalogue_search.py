@@ -18,6 +18,16 @@ _FEATURED_PARENTHESIS = re.compile(
     r"\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring)\b[^\)\]]*[\)\]]", re.IGNORECASE
 )
 _DISAMBIGUATOR = re.compile(r"\s*\((\d+)\)\s*$")
+_FEATURED_DASH = re.compile(
+    r"\s+[-\u2013\u2014]\s*(?:feat\.?|ft\.?|featuring)\s+[^()\[\]]+$", re.I
+)
+_VERSION = re.compile(
+    r"\s*(?:\(([^()]*)\)|\[([^\[\]]*)\]|\s+[-\u2013\u2014]\s+(.+))\s*$"
+)
+_VERSION_WORD = re.compile(
+    r"\b(?:mix|remix|edit|version|remaster(?:ed)?|instrumental|acoustic|live|extended|radio)\b",
+    re.I,
+)
 _JOINT_SEPARATORS = re.compile(
     r"\s*(?:,|&|\+|\band\b|\bx\b|\bwith\b)\s*", re.IGNORECASE
 )
@@ -39,6 +49,7 @@ _TRACK_SELECT = """
     ORDER BY t.id
 """
 
+# Seek by matching releases rather than scanning every credit with a NULL track ID.
 _CREDIT_SELECT = """
     SELECT c.track_id, c.release_id, c.artist_id, c.name, c.name_key,
            c.variation, c.variation_key, c.role, c.kind
@@ -48,10 +59,12 @@ _CREDIT_SELECT = """
     UNION ALL
     SELECT c.track_id, c.release_id, c.artist_id, c.name, c.name_key,
            c.variation, c.variation_key, c.role, c.kind
-    FROM credits AS c
+    FROM credits AS c INDEXED BY idx_credits_release_id
     WHERE c.track_id IS NULL
       AND c.release_id IN (SELECT release_id FROM tracks WHERE title_key = ?)
 """
+_SONG_TRACK_SELECT = _TRACK_SELECT.replace("t.title_key", "t.song_key")
+_SONG_CREDIT_SELECT = _CREDIT_SELECT.replace("title_key", "song_key")
 
 
 def title_key(value: str) -> str:
@@ -86,6 +99,22 @@ def artist_key(value: str) -> str:
     return _alphanumeric(_fold(_DISAMBIGUATOR.sub("", value)))
 
 
+def song_title(value: str) -> str:
+    """Remove featured credits and recognised trailing recording qualifiers."""
+    title = _FEATURED_PARENTHESIS.sub(" ", _FEATURED_DASH.sub("", value)).strip()
+    while match := _VERSION.search(title):
+        qualifier = next(part for part in match.groups() if part is not None)
+        if not match.start() or not _VERSION_WORD.search(qualifier):
+            break
+        title = title[: match.start()].strip()
+    return title
+
+
+def song_key(value: str) -> str:
+    """Return a broad song-family lookup key, not an exact recording key."""
+    return title_key(song_title(value))
+
+
 def artist_disambiguator(value: str) -> int | None:
     """Return the terminal Discogs disambiguator number, if present.
 
@@ -103,6 +132,8 @@ def search_tracks(
     *,
     limit: int | None = 20,
     artist_ids: set[int] | None = None,
+    song_family: bool = False,
+    include_remixers: bool = False,
 ) -> list[dict[str, Any]]:
     """Find catalogue tracks whose title and artist credits fit the query.
 
@@ -129,6 +160,8 @@ def search_tracks(
     :param artist: Artist name from the query.
     :param limit: Maximum results, or None to consider all matching evidence.
     :param artist_ids: Resolved artist IDs including documented aliases, if known.
+    :param song_family: Seek by the indexed song-family key instead of exact title.
+    :param include_remixers: Include explicit track-scoped remix credits as candidates.
     :return: Candidate dicts ordered strongest first. Each dict has ``track_id``,
         ``release_id``, ``master_id``, ``position``, ``duration``, ``version``
         (the track title exactly as stored), ``release`` (title, year, country,
@@ -136,22 +169,31 @@ def search_tracks(
         artist_id, name, variation, scope, kind and role), ``matched_artist_ids``
         and ``evidence`` (a list of evidence codes).
     """
-    track_key = title_key(title)
+    track_key = song_key(title) if song_family else title_key(title)
     query_key = artist_key(artist)
     if not track_key or not query_key or (limit is not None and limit < 1):
         return []
 
-    tracks = db.execute(_TRACK_SELECT, (track_key,)).fetchall()
+    tracks = db.execute(
+        _SONG_TRACK_SELECT if song_family else _TRACK_SELECT, (track_key,)
+    ).fetchall()
     if not tracks:
         return []
     credits = _group_credits(
-        db.execute(_CREDIT_SELECT, (track_key, track_key)).fetchall()
+        db.execute(
+            _SONG_CREDIT_SELECT if song_family else _CREDIT_SELECT,
+            (track_key, track_key),
+        ).fetchall()
     )
 
     candidates = []
     for row in tracks:
-        candidate = _build_candidate(row, credits, artist, query_key, artist_ids)
+        candidate = _build_candidate(
+            row, credits, artist, query_key, artist_ids, include_remixers
+        )
         if candidate is not None:
+            if song_family:
+                candidate["evidence"][0] = "song_key"
             candidates.append(candidate)
     candidates.sort(key=lambda item: (-item["_tier"], item["track_id"]))
     for candidate in candidates:
@@ -219,6 +261,7 @@ def _build_candidate(
     artist: str,
     query_key: str,
     artist_ids: set[int] | None,
+    include_remixers: bool,
 ) -> dict[str, Any] | None:
     """Assemble one candidate, or None when the artist has no evidence.
 
@@ -227,6 +270,7 @@ def _build_candidate(
     :param artist: Artist name as queried, used for joint-credit splitting.
     :param query_key: Artist key of the query.
     :param artist_ids: Resolved identity and its documented aliases, if known.
+    :param include_remixers: Include explicit track remix credits.
     :return: Candidate dict including a private ``_tier`` sort key, or None.
     """
     track_id, release_id = row[0], row[1]
@@ -273,6 +317,19 @@ def _build_candidate(
         matched_ids.extend(featured_hits[1])
         if tier == 0:
             tier = _TIER_FEATURED
+
+    if include_remixers and not primary_hits:
+        remixers = [
+            c["artist_id"]
+            for c in track_credits_for_matching
+            if c["kind"] == "extra"
+            and (c["role"] or "").casefold().strip() in {"remix", "remixed by"}
+            and (artist_ids or _credit_basis(c, query_key))
+        ]
+        if remixers:
+            evidence.append("remixer_credit")
+            matched_ids = remixers
+            tier = max(tier, _TIER_FEATURED)
 
     if tier == 0:
         return None

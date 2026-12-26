@@ -28,7 +28,7 @@ from pathlib import Path
 import pandas as pd
 
 from src.pipeline.column_map import COLUMN_MAP
-from src.pipeline.discogs_catalogue_search import artist_key, title_key
+from src.pipeline.discogs_catalogue_search import artist_key, song_key, title_key
 from src.pipeline.loader import Loader
 from src.pipeline.preprocessor import non_music_mask
 from src.pipeline.text_utils import (
@@ -264,8 +264,9 @@ def _read_history(history: Path) -> _HistoryNames:
         (name, name.lower()) for name in sorted(known, key=len, reverse=True)
     ]
     parse_cache: dict[str, tuple[str | None, str | None, bool]] = {}
+    for track in set(frame["trackName"]):
+        result.title_keys.update((title_key(track), song_key(track)))
     for artist, track in zip(frame["artistName"], frame["trackName"], strict=True):
-        result.title_keys.add(title_key(track))
         parsed = _parsed_title(track)
         if parsed not in parse_cache:
             featured = extract_featured_artist(parsed)
