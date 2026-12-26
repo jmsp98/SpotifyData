@@ -33,7 +33,7 @@ fi
 echo "Starting the dashboard. Your browser will open shortly."
 echo "Keep this window open while you use it. Close it to stop the dashboard."
 echo
-uv run python scripts/run_dashboard.py --saved-discogs-only "$@"
+uv run python scripts/run_dashboard.py "$@"
 status=$?
 
 if [ $status -ne 0 ]; then

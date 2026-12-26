@@ -51,9 +51,13 @@ def _signature(sources: dict[str, Path], scope: Scope | None) -> str:
                 ]
             ).encode()
         ).hexdigest()
-    return json.dumps(
-        {"version": _VERSION, "sources": entries, "scope": scope_hash}, sort_keys=True
-    )
+    signature = {"version": _VERSION, "sources": entries, "scope": scope_hash}
+    if scope is not None:
+        signature["scope_inputs"] = {
+            "names": sorted(scope.history_names),
+            "titles": sorted(scope.title_keys) if scope.artist_keys else None,
+        }
+    return json.dumps(signature, sort_keys=True)
 
 
 def _read_only(path: Path) -> sqlite3.Connection:

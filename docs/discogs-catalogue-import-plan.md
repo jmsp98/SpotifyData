@@ -29,7 +29,7 @@ This delivery supplies catalogue evidence, not automatic dashboard reclassificat
 
 ## Use And Refresh
 
-After the normal project setup, double-click `refresh-genres.command` on macOS. It reads `data/raw/SpotifyExtendedStreamingHistory` and `data/discogs`, and builds `data/discogs/discogs-listening.sqlite` only when needed. The newest standard `*_releases.xml.gz` filename determines the snapshot. The selective build requires the artists dump with that same prefix; matching masters are optional. The labels dump is ignored.
+After the normal project setup, double-click `refresh-genres.command` on macOS. It reads `data/raw/SpotifyExtendedStreamingHistory` and `data/discogs`, and builds a listening catalogue only when needed. Refresh-created catalogues have a generation suffix (`discogs-listening.<generation>.sqlite`); the saved genre snapshot identifies the active generation. The newest standard `*_releases.xml.gz` filename determines the source snapshot. The selective build requires the artists dump with that same prefix; matching masters are optional. The labels dump is ignored.
 
 Use an existing folder on a larger drive for a full catalogue. Quote paths containing spaces:
 
@@ -70,9 +70,9 @@ Use `--decisions-out` with a new path under ignored `data/` to save private per-
 
 For a local cutover from an already validated import, use the rebuilt catalogue at `data/discogs/discogs-listening.sqlite` and keep the old file until launch is verified. If there is no live genre snapshot yet, run `./refresh-genres.command --seed <validated-private-decisions.json>` to start with the accepted decisions rather than recomputing them. An existing live snapshot takes precedence over the seed. Keep all decisions and lookup files under ignored local storage.
 
-`launch.command` can read a published broad-genre snapshot at `data/cache/discogs_genres.json`. This does not open the SQLite catalogue. The snapshot uses the evaluator's schema version 1, with one decision per original `(artist, track, album)` context. Existing album genres take precedence and styles are unchanged. A missing or invalid snapshot leaves the existing album lookup in use. The dashboard cache tracks the snapshot contents, so a successful publish takes effect on the next launch.
+`launch.command` can read a published broad-genre snapshot at `data/cache/discogs_genres.json`. This does not open the SQLite catalogue. The snapshot uses the evaluator's schema version 1, with one decision per original `(artist, track, album)` context. A saved song-context genre takes precedence over album genres; styles are unchanged. A missing or invalid snapshot leaves the existing album lookup in use. The dashboard cache tracks the snapshot contents, so a successful publish takes effect on the next launch.
 
-`refresh-genres.command` preserves accepted decisions, validates the output and replaces the published snapshot atomically. It retries unresolved contexts when the catalogue or matching code changes, and otherwise checks only new contexts. An interactive launch can offer the same refresh or open immediately; an unchanged dismissal is remembered. An existing catalogue may omit releases for new listening. To explicitly rebuild its listening scope against the same dump, run `./refresh-genres.command --rebuild-scope`. Do not point the evaluator at the live snapshot path.
+`refresh-genres.command` preserves accepted genres and styles. It publishes the song decisions, album lookup and active catalogue generation together in one atomic snapshot replacement. It retries unresolved contexts when the catalogue or matching code changes, and otherwise checks only new contexts. An interactive launch can offer the same refresh or open immediately; an unchanged dismissal is remembered. If new listening is outside the recorded catalogue scope, refresh offers a rebuild rather than treating those gaps as no match. To request a rebuild explicitly, run `./refresh-genres.command --rebuild-scope`. Do not point the evaluator at the live snapshot path.
 
 ## Bounded Build Measurements
 

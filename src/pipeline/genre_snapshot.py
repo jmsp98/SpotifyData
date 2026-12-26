@@ -4,6 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from src.pipeline.discogs_lookup import decode_discogs_lookup
+
 GenreKey = tuple[str, str, str | None]
 GenreDecisions = dict[GenreKey, tuple[list[str], str]]
 ESTIMATE_SOURCES = frozenset(
@@ -11,19 +13,28 @@ ESTIMATE_SOURCES = frozenset(
 )
 
 
-def read_genre_snapshot(path: Path) -> tuple[GenreDecisions, str | None]:
+def read_genre_snapshot(path: Path) -> tuple[GenreDecisions, str | None, dict | None]:
     """Load validated, versioned decisions and a fingerprint of the same bytes.
 
     :param path: Published snapshot, never an in-progress evaluator output. Keys
         use exact original export strings; a blank album is equivalent to None.
-    :return: Decision map and fingerprint, or an empty map on invalid input.
+    :return: Decisions, fingerprint and optional album lookup from the same file.
     """
     try:
         contents = path.read_bytes()
-        decisions = decode_genre_snapshot(json.loads(contents))
+        payload = json.loads(contents)
+        decisions = decode_genre_snapshot(payload)
     except (OSError, ValueError, KeyError, TypeError):
-        return {}, None
-    return decisions, hashlib.sha256(contents).hexdigest()
+        return {}, None, None
+    try:
+        lookup = (
+            decode_discogs_lookup(payload["album_lookup"])
+            if "album_lookup" in payload
+            else None
+        )
+    except (ValueError, KeyError, TypeError):
+        lookup = None
+    return decisions, hashlib.sha256(contents).hexdigest(), lookup
 
 
 def decode_genre_snapshot(payload: object) -> GenreDecisions:
