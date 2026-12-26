@@ -22,7 +22,8 @@ _FEATURED_DASH = re.compile(
     r"\s+[-\u2013\u2014]\s*(?:feat\.?|ft\.?|featuring)\s+[^()\[\]]+$", re.I
 )
 _VERSION = re.compile(
-    r"\s*(?:\(([^()]*)\)|\[([^\[\]]*)\]|\s+[-\u2013\u2014]\s+(.+))\s*$"
+    r"\s*(?:\(([^()]*)\)|\[([^\[\]]*)\]|"
+    r"\s+[-\u2013\u2014]\s+((?:(?!\s[-\u2013\u2014]\s).)+))\s*$"
 )
 _VERSION_WORD = re.compile(
     r"\b(?:mix|remix|edit|version|remaster(?:ed)?|instrumental|acoustic|live|extended|radio)\b",

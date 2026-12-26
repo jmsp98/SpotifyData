@@ -367,6 +367,34 @@ def _stage_totals(
     }
 
 
+def _estimate_summary(
+    rows: dict[tuple[str, str, str | None], list[float]],
+    supported: set[tuple[str, str, str | None]],
+    estimated: set[tuple[str, str, str | None]],
+    total_songs: int,
+) -> dict[str, Any]:
+    """Summarise artist-estimate gains beyond evidence-backed songs.
+
+    :param rows: Aggregated plays keyed by (artist, track, album).
+    :param supported: Contexts with song-level genre evidence.
+    :param estimated: Contexts tagged only by an artist estimate; disjoint from
+        ``supported``.
+    :param total_songs: Distinct artist-track pairs in the history.
+    :return: The ``artist_estimates`` summary block.
+    """
+    supported_songs = {key[:2] for key in supported}
+    estimated_songs = {key[:2] for key in estimated} - supported_songs
+    return {
+        "additional_songs": len(estimated_songs),
+        "additional_minutes": _round_minutes(sum(rows[key][1] for key in estimated)),
+        "combined_songs": len(supported_songs) + len(estimated_songs),
+        "combined_minutes": _round_minutes(
+            sum(rows[key][1] for key in supported | estimated)
+        ),
+        "remaining_songs": total_songs - len(supported_songs) - len(estimated_songs),
+    }
+
+
 def evaluate(
     history_dir: Path,
     catalogue: Path,
@@ -487,7 +515,14 @@ def evaluate(
         if album is not None:
             album_before[(album, artist)] |= before
             album_after[(album, artist)] |= after
-        if not after and resolution.status == _STATUS_NO_CANDIDATE and seeds:
+        # Song-family mode leaves artist estimates to the refinement, which tries
+        # sibling-version evidence first and gates the fallback itself.
+        if (
+            not after
+            and not song_families
+            and resolution.status == _STATUS_NO_CANDIDATE
+            and seeds
+        ):
             genre = estimates.get(seeds.get(artist.strip()))
             if (
                 genre is not None
@@ -566,24 +601,13 @@ def evaluate(
             },
         },
     }
-    if improved:
-        supported_songs = {key[:2] for key, tagged in tagged_after.items() if tagged}
-        estimated_songs = {key[:2] for key in estimated_rows} - supported_songs
-        estimate_minutes = sum(rows[key][1] for key in estimated_rows)
-        combined_minutes = sum(
-            rows[key][1]
-            for key, tagged in tagged_after.items()
-            if tagged or key in estimated_rows
+    if improved and not song_families:
+        summary["artist_estimates"] = _estimate_summary(
+            rows,
+            {key for key, tagged in tagged_after.items() if tagged},
+            set(estimated_rows),
+            len(resolutions),
         )
-        summary["artist_estimates"] = {
-            "additional_songs": len(estimated_songs),
-            "additional_minutes": _round_minutes(estimate_minutes),
-            "combined_songs": len(supported_songs) + len(estimated_songs),
-            "combined_minutes": _round_minutes(combined_minutes),
-            "remaining_songs": len(resolutions)
-            - len(supported_songs)
-            - len(estimated_songs),
-        }
     if decisions_out is not None or song_families or compare_decisions is not None:
         decisions = []
         for (artist, track, album), (events, minutes) in rows.items():
@@ -614,7 +638,29 @@ def evaluate(
             from scripts.refine_discogs_genres import refine
 
             with closing(sqlite3.connect(uri, uri=True)) as db:
-                summary["refinement"] = refine(db, decisions)
+                summary["refinement"] = refine(
+                    db,
+                    decisions,
+                    estimate_pairs={
+                        pair
+                        for pair, albums in resolutions.items()
+                        if _pair_status(albums) == _STATUS_NO_CANDIDATE
+                    },
+                )
+            summary["artist_estimates"] = _estimate_summary(
+                rows,
+                {
+                    (row["artist"], row["track"], row["album"])
+                    for row in decisions
+                    if row["genres"] and row["source"] != "artist_estimate"
+                },
+                {
+                    (row["artist"], row["track"], row["album"])
+                    for row in decisions
+                    if row["source"] == "artist_estimate"
+                },
+                len(resolutions),
+            )
         if compare_decisions is not None:
             with compare_decisions.open(encoding="utf-8") as stream:
                 frozen = json.load(stream)

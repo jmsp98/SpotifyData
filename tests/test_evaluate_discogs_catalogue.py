@@ -701,6 +701,50 @@ def test_each_listening_album_uses_its_own_top_tier(
     }
 
 
+def test_song_family_beats_artist_estimate_for_sibling_version(tmp_path: Path) -> None:
+    """A sibling mix is found by song family before the seeded artist estimate.
+
+    The improved pass estimates the artist's genre for the unmatched title. The
+    song-family pass tags the same context from the sibling mix instead, and the
+    summary counts only the contexts that are still estimates.
+    """
+    releases = [
+        _release(1, 40, "Solo", "First", ["Rock"], [("Known", None)]),
+        _release(2, 40, "Solo", "Second", ["Rock"], [("Other", None)]),
+        _release(
+            3,
+            40,
+            "Solo",
+            "Singles",
+            ["Electronic"],
+            [("Glass Hour (Radio Edit)", None)],
+        ),
+    ]
+    plays = [_play("Solo", "Glass Hour", "Nope Album", MINUTE)]
+    history = tmp_path / "history"
+    history.mkdir()
+    (history / "Streaming_History_Audio_2023.json").write_text(
+        json.dumps(plays), encoding="utf-8"
+    )
+    catalogue = _build_catalogue(
+        tmp_path / "discogs.sqlite",
+        releases,
+        seed_table=True,
+        seeds=[("Solo", 40)],
+    )
+
+    improved = evaluate(history, catalogue, improved=True)
+    families = evaluate(history, catalogue, song_families=True)
+
+    assert improved["artist_estimates"]["additional_songs"] == 1
+    assert families["refinement"]["added_contexts_by_source"] == {
+        "related_version_estimate": 1
+    }
+    assert families["artist_estimates"]["additional_songs"] == 0
+    assert families["artist_estimates"]["combined_songs"] == 1
+    assert families["artist_estimates"]["combined_minutes"] == 1.0
+
+
 def test_lookup_with_year_is_accepted_and_ignored(
     workspace: dict[str, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:

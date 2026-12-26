@@ -13,6 +13,7 @@ from typing import Any
 from scripts.evaluate_discogs_catalogue import _read_alias_graph, _read_seeds
 from src.pipeline.discogs_artist_estimates import load_artist_genre_estimates
 from src.pipeline.discogs_evaluation_matching import split_featured_title
+from src.pipeline.discogs_evaluation_ranking import STATUS_NO_CANDIDATE
 from src.pipeline.discogs_genre_fallback import artist_identities, song_family_genres
 
 
@@ -25,10 +26,28 @@ def _coverage(rows: list[dict[str, Any]]) -> dict[str, int | float]:
     }
 
 
-def refine(db: sqlite3.Connection, rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Add tags only to empty contexts and return full-history aggregate gains."""
+def refine(
+    db: sqlite3.Connection,
+    rows: list[dict[str, Any]],
+    *,
+    estimate_pairs: set[tuple[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Add tags only to empty contexts and return full-history aggregate gains.
+
+    :param db: Read-only Discogs catalogue.
+    :param rows: Context decisions updated in place.
+    :param estimate_pairs: Pairs without direct candidates. When omitted, use
+        any recorded direct-match statuses in the supplied decisions.
+    :return: Aggregate classification changes.
+    """
     before = _coverage(rows)
     covered = {(r["artist"], r["track"]) for r in rows if r["genres"]}
+    if estimate_pairs is None:
+        estimate_pairs = {(r["artist"], r["track"]) for r in rows} - {
+            (r["artist"], r["track"])
+            for r in rows
+            if r.get("status") not in (None, STATUS_NO_CANDIDATE)
+        }
     pending: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         if not row["genres"]:
@@ -78,6 +97,7 @@ def refine(db: sqlite3.Connection, rows: list[dict[str, Any]]) -> dict[str, Any]
                     and reason == "no_credible_song_family"
                     and seed is not None
                     and not guests
+                    and (artist, track) in estimate_pairs
                 ):
                     estimate_queue.append((row, seed))
         now = time.monotonic()

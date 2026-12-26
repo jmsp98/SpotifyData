@@ -157,6 +157,7 @@ def song_family_genres(
             continue
         fuzzy = (
             not (exact or same_song)
+            and not _extends_title(base_key, candidate_base)
             and min(len(base_key), len(candidate_base)) >= 6
             and SequenceMatcher(None, base_key, candidate_base, autojunk=False).ratio()
             >= 0.84
@@ -165,6 +166,9 @@ def song_family_genres(
             continue
         matched_ids = set(candidate["matched_artist_ids"])
         outside = identity is not None and not identity.intersection(matched_ids)
+        # An album title alone cannot corroborate a conflicting namesake.
+        if outside and "artist_disambiguator_candidate" in candidate["evidence"]:
+            continue
         track_credit = any(
             c["kind"] == "primary"
             and c["scope"] == "track"
@@ -279,6 +283,20 @@ def song_family_genres(
         else:
             reason = status
     return result, reason
+
+
+def _extends_title(first: str, second: str) -> bool:
+    """Say whether one title key is the other with extra trailing letters.
+
+    Such pairs, like "nightdrive" and "nightdrives", are usually distinct songs,
+    so they must not be admitted as fuzzy spelling variants.
+
+    :param first: Title key.
+    :param second: Title key.
+    :return: True when the shorter key is a prefix of the longer one.
+    """
+    shorter, longer = sorted((first, second), key=len)
+    return bool(shorter) and longer.startswith(shorter)
 
 
 def _is_single_lead(candidate: dict[str, Any]) -> bool:
