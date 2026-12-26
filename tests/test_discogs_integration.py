@@ -63,7 +63,7 @@ def test_opt_in_refresh_builds_and_updates_a_masters_only_lookup(
     assert records.loc["Duet (feat. Guest)", "styles"] == ["Indie"]
     assert not Path("data/discogs/discogs-listening.sqlite").exists()
 
-    original = lookup.read_bytes()
+    original = GENRE_SNAPSHOT.read_bytes()
     _dump(
         MASTERS.replace("<genre>Rock</genre>", "<genre>Pop</genre>").replace(
             "<style>Indie</style>", "<style>Garage Rock</style>"
@@ -74,13 +74,13 @@ def test_opt_in_refresh_builds_and_updates_a_masters_only_lookup(
         "records"
     ].set_index("trackName")
     assert records.loc["Duet (feat. Guest)", "genres"] == ["Rock"]
-    assert records.loc["Duet (feat. Guest)", "styles"] == ["Garage Rock"]
-    assert lookup.read_bytes() != original
-    accepted = lookup.read_bytes()
+    assert records.loc["Duet (feat. Guest)", "styles"] == ["Indie"]
+    assert not lookup.exists()
     snapshot = GENRE_SNAPSHOT.read_bytes()
+    assert snapshot != original
     dump.write_bytes(b"broken gzip")
     assert main([]) == 1
-    assert lookup.read_bytes() == accepted
+    assert not lookup.exists()
     assert GENRE_SNAPSHOT.read_bytes() == snapshot
 
 
@@ -170,8 +170,12 @@ def test_launch_uses_saved_genres_by_original_song_and_album(history_dir: Path) 
         assert dance["genres"] == ["Electronic"]
         assert dance["genreSource"] == "related_version_estimate"
         assert dance["styles"] == []
-        assert records.loc["Duet (feat. Guest)", "genres"] == ["Rock"]
-        assert records.loc["Duet (feat. Guest)", "styles"] == ["Indie"]
+        # The saved decision for the exact context (Artist A, Duet, Shared) wins
+        # over the album lookup genre, and the lookup style is kept as before.
+        duet = records.loc["Duet (feat. Guest)"]
+        assert duet["genres"] == ["Pop"]
+        assert duet["genreSource"] == "related_version_estimate"
+        assert duet["styles"] == ["Indie"]
         assert records.loc["Solo", "genres"] == []
         assert len(records) == len(before)
         assert "Genre estimates account for" in str(GenresTab(data).get_layout())

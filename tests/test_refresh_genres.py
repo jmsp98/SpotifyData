@@ -105,6 +105,54 @@ def test_failed_refresh_does_not_replace_snapshot(
     assert GENRE_SNAPSHOT.read_bytes() == saved
 
 
+def test_new_artist_offers_rebuild_and_publication_failure_keeps_old_catalogue(
+    history_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _dump("artists")
+    _dump("releases")
+    args = ["--yes", "--minimum-free-gib", "0"]
+    assert refresh_genres.main(args) == 0
+    saved = GENRE_SNAPSHOT.read_bytes()
+    dumps = Path("data/discogs")
+    catalogues = set(dumps.glob("*.sqlite"))
+    assert len(catalogues) == 1
+    original_catalogue = next(iter(catalogues))
+
+    history = next(history_dir.glob("*.json"))
+    events = json.loads(history.read_bytes())
+    new_play = dict(events[2], master_metadata_album_artist_name="New Artist")
+    history.write_text(json.dumps([*events, new_play]), encoding="utf-8")
+    monkeypatch.setattr(refresh_genres.sys.stdin, "isatty", lambda: True)
+    prompts = []
+    monkeypatch.setattr(
+        refresh_genres, "_confirm", lambda prompt: prompts.append(prompt)
+    )
+    assert refresh_genres.main(["--on-launch"]) == 0
+    assert len(prompts) == 1
+    assert GENRE_SNAPSHOT.read_bytes() == saved
+    assert set(dumps.glob("*.sqlite")) == catalogues
+
+    publish = refresh_genres._publish
+
+    def fail(path, payload):
+        assert path == GENRE_SNAPSHOT
+        assert len(set(dumps.glob("*.sqlite")) - catalogues) == 1
+        raise OSError("Synthetic publication failure")
+
+    monkeypatch.setattr(refresh_genres, "_publish", fail)
+    assert refresh_genres.main(args) == 1
+    assert GENRE_SNAPSHOT.read_bytes() == saved
+    assert set(dumps.glob("*.sqlite")) == catalogues
+    genres = _load_or_run_pipeline(False, saved_discogs_only=True)["records"]["genres"]
+    assert ["Electronic"] in genres.tolist()
+
+    monkeypatch.setattr(refresh_genres, "_publish", publish)
+    assert refresh_genres.main(args) == 0
+    assert GENRE_SNAPSHOT.read_bytes() != saved
+    assert not original_catalogue.exists()
+    assert len(list(dumps.glob("*.sqlite"))) == 1
+
+
 def test_new_dump_does_not_replace_an_accepted_genre(history_dir: Path) -> None:
     """Rebuilding can change the evidence without replacing saved positive decisions."""
     _dump("artists")
@@ -121,6 +169,33 @@ def test_new_dump_does_not_replace_an_accepted_genre(history_dir: Path) -> None:
     assert [row["genres"] for row in updated["decisions"] if row["genres"]] == [
         ["Electronic"]
     ]
+
+
+def test_new_scope_without_dumps_is_not_recorded_as_a_no_match(
+    history_dir: Path,
+) -> None:
+    _dump("artists")
+    _dump("releases")
+    args = ["--yes", "--minimum-free-gib", "0"]
+    assert refresh_genres.main(args) == 0
+    (Path("data/discogs") / "discogs_20260101_artists.xml.gz").unlink()
+
+    history = next(history_dir.glob("*.json"))
+    events = json.loads(history.read_bytes())
+    new_play = dict(events[2], master_metadata_track_name="A New Song")
+    history.write_text(json.dumps([*events, new_play]), encoding="utf-8")
+    assert refresh_genres.main(args) == 0
+    snapshot = json.loads(GENRE_SNAPSHOT.read_bytes())
+    assert snapshot["catalogue_out_of_scope"]
+    row = next(row for row in snapshot["decisions"] if row["track"] == "A New Song")
+    assert "checked" not in row
+
+    _dump("artists")
+    assert refresh_genres.main(args) == 0
+    snapshot = json.loads(GENRE_SNAPSHOT.read_bytes())
+    assert not snapshot["catalogue_out_of_scope"]
+    row = next(row for row in snapshot["decisions"] if row["track"] == "A New Song")
+    assert row["checked"] == snapshot["revision"]
 
 
 def test_first_refresh_can_seed_accepted_private_decisions(history_dir: Path) -> None:

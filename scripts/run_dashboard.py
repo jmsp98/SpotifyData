@@ -181,9 +181,6 @@ def parse_args() -> argparse.Namespace:
         help="Do not open a browser tab on launch",
     )
     parser.add_argument(
-        "--saved-discogs-only", action="store_true", help=argparse.SUPPRESS
-    )
-    parser.add_argument(
         "--classic",
         action="store_true",
         help="Open Classic instead of History",
@@ -195,11 +192,9 @@ def main() -> None:
     """Entry point: process data, build dashboard, and start server."""
     args = parse_args()
 
-    # 1. Data
+    # Discogs rebuilds are handled by the separate refresh command.
     try:
-        data = _load_or_run_pipeline(
-            reprocess=args.reprocess, saved_discogs_only=args.saved_discogs_only
-        )
+        data = _load_or_run_pipeline(reprocess=args.reprocess, saved_discogs_only=True)
     except (FileNotFoundError, SourceChangedError) as error:
         logger.error("%s", error)
         sys.exit(1)

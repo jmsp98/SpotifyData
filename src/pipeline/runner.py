@@ -137,6 +137,10 @@ class RunPipeline:
             )
 
         if "_genre_decision" in self._all_plays:
+            # A saved decision for the exact original context (artist, track, album)
+            # wins over album lookup genres. Other rows keep album lookup genres.
+            # Styles are never changed here, so they do not transfer to related
+            # recordings.
             decisions = self._all_plays.pop("_genre_decision")
             if "genres" not in self._all_plays:
                 self._all_plays["genres"] = None
@@ -146,13 +150,9 @@ class RunPipeline:
                 isinstance(labels, (list, tuple, set)) and bool(labels)
                 for labels in genres
             ]
-            filled = [
-                None if present else decision
-                for decision, present in zip(decisions, has_genres, strict=True)
-            ]
             self._all_plays["genres"] = [
                 decision[0] if decision is not None else labels
-                for decision, labels in zip(filled, genres, strict=True)
+                for decision, labels in zip(decisions, genres, strict=True)
             ]
             self._all_plays["genreSource"] = [
                 (
@@ -160,7 +160,7 @@ class RunPipeline:
                     if decision is not None
                     else "album_lookup" if present else None
                 )
-                for decision, present in zip(filled, has_genres, strict=True)
+                for decision, present in zip(decisions, has_genres, strict=True)
             ]
             self._enrichment_columns.append("genreSource")
 

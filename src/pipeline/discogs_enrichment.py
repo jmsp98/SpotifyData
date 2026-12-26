@@ -38,8 +38,8 @@ class DiscogsEnrichment:
         self._dump_revision = None
         self._lookup_hash = None
         self._lookup = {}
-        self.genre_decisions, self._genre_fingerprint = read_genre_snapshot(
-            GENRE_SNAPSHOT
+        self.genre_decisions, self._genre_fingerprint, saved_lookup = (
+            read_genre_snapshot(GENRE_SNAPSHOT)
         )
         try:
             # Covers the lookup builder and this module's output shape, so a code
@@ -62,21 +62,29 @@ class DiscogsEnrichment:
             logger.warning(
                 "Cannot inspect the local Discogs masters dump", exc_info=True
             )
-        try:
-            self._lookup = read_discogs_lookup(LOOKUP)
-            self._lookup_hash = hashlib.sha256(LOOKUP.read_bytes()).hexdigest()
-        except (OSError, ValueError, KeyError, TypeError):
-            # A malformed local JSON lookup is not usable, but must not block startup.
-            self._lookup = {}
-            self._lookup_hash = None
+        if saved_lookup is not None:
+            self._lookup = saved_lookup
+            self._lookup_hash = self._genre_fingerprint
+        else:
+            try:
+                self._lookup = read_discogs_lookup(LOOKUP)
+                self._lookup_hash = hashlib.sha256(LOOKUP.read_bytes()).hexdigest()
+            except (OSError, ValueError, KeyError, TypeError):
+                # A malformed legacy lookup must not block startup.
+                self._lookup = {}
+                self._lookup_hash = None
         try:
             state = json.loads(STATE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             state = None
-        self.needs_refresh = dump_readable and (
-            self._lookup_hash is None
-            or self._matching_revision is None
-            or state != self._state()
+        self.needs_refresh = (
+            saved_lookup is None
+            and dump_readable
+            and (
+                self._lookup_hash is None
+                or self._matching_revision is None
+                or state != self._state()
+            )
         )
         self.warning = None if dump_readable else WARNING
 

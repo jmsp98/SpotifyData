@@ -8,6 +8,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import uuid
 import xml.etree.ElementTree as ET
 import zlib
 from contextlib import closing
@@ -26,8 +27,17 @@ from scripts.refine_discogs_genres import refine
 from src.pipeline.constants import MIN_PLAY_MS
 from src.pipeline.discogs_enrichment import DUMP_DIR, GENRE_SNAPSHOT, LOOKUP
 from src.pipeline.discogs_evaluation_matching import evaluation_candidates
-from src.pipeline.discogs_evaluation_ranking import STATUS_TAGGED, rank_release_genres
-from src.pipeline.discogs_lookup import build_discogs_lookup, read_discogs_lookup
+from src.pipeline.discogs_evaluation_ranking import (
+    STATUS_NO_CANDIDATE,
+    STATUS_TAGGED,
+    rank_release_genres,
+)
+from src.pipeline.discogs_lookup import (
+    build_discogs_lookup,
+    decode_discogs_lookup,
+    read_discogs_lookup,
+)
+from src.pipeline.discogs_scope import listening_scope_inputs
 from src.pipeline.genre_snapshot import decode_genre_snapshot
 from src.pipeline.loader import DATA_DIR, Loader
 from src.pipeline.sources import SourceChangedError, compute_source_hash
@@ -156,6 +166,7 @@ def _classify(db: sqlite3.Connection, pending: list[dict]) -> None:
     seeds = _read_seeds(db) or {}
     aliases = _read_alias_graph(db)
     pairs: dict[tuple[str, str], list[dict]] = {}
+    estimate_pairs = set()
     for row in pending:
         pairs.setdefault(_key(row)[:2], []).append(row)
     print(f"Looking up Discogs releases for {len(pairs):,} songs.", flush=True)
@@ -164,21 +175,23 @@ def _classify(db: sqlite3.Connection, pending: list[dict]) -> None:
         identity = {seed} | aliases.get(seed, set()) if seed is not None else None
         albums = {row["album"] for row in contexts}
         candidates = evaluation_candidates(db, track, artist, identity, albums)
+        statuses = set()
         for row in contexts:
             status, genres, _ = rank_release_genres(
                 candidates, row["album"], artist, name_search=identity is None
             )
             if status == STATUS_TAGGED and genres:
                 row.update(genres=sorted(genres), source="track")
+            statuses.add(status)
+        if statuses == {STATUS_NO_CANDIDATE}:
+            estimate_pairs.add((artist, track))
         if index % 100 == 0 or index == len(pairs):
             print(f"Searched releases for {index:,}/{len(pairs):,} songs.", flush=True)
     if any(not row["genres"] for row in pending):
-        refine(db, pending)
+        refine(db, pending, estimate_pairs=estimate_pairs)
 
 
-def _stage_album_lookup(
-    dump: Path, albums: list[tuple[str, str]], saved: dict, previous: dict
-) -> dict:
+def _stage_album_lookup(dump: Path, albums: list[tuple[str, str]], saved: dict) -> dict:
     """Build album metadata privately, retaining existing broad classifications."""
     with tempfile.TemporaryDirectory(dir=LOOKUP.parent) as directory:
         candidate = Path(directory) / LOOKUP.name
@@ -186,17 +199,14 @@ def _stage_album_lookup(
             dump, pd.DataFrame(albums, columns=["albumName", "artistName"]), candidate
         )
         updated = read_discogs_lookup(candidate)
-    protected = {
-        (album, artist) for (artist, _, album), row in previous.items() if row["genres"]
-    }
     for key, metadata in updated.items():
-        existing = saved.get(key, {}).get("genres") or []
-        if existing or key in protected:
-            metadata["genres"] = existing
+        for field in ("genres", "styles"):
+            if existing := saved.get(key, {}).get(field):
+                metadata[field] = existing
     return saved | updated
 
 
-def _workflow(args: argparse.Namespace) -> int:
+def _workflow(args: argparse.Namespace, staged: list[Path]) -> int:
     """Plan the refresh against current inputs and publish only after success."""
     snapshot = _read_json(args.snapshot)
     previous = {}
@@ -207,6 +217,18 @@ def _workflow(args: argparse.Namespace) -> int:
         seed = _read_json(args.seed)
         decode_genre_snapshot(seed)
         previous = {_key(row): row for row in seed["decisions"] if row["genres"]}
+    base_catalogue = args.catalogue
+    generation = (snapshot or {}).get("catalogue_generation")
+    if generation is not None:
+        if (
+            not isinstance(generation, str)
+            or uuid.UUID(hex=generation).hex != generation
+        ):
+            raise ValueError("Invalid saved catalogue generation")
+        args.catalogue = base_catalogue.with_name(
+            f"{base_catalogue.stem}.{generation}{base_catalogue.suffix}"
+        )
+    previous_catalogue = args.catalogue
     catalogue = _catalogue_revision(args.catalogue)
     try:
         sources = import_discogs._sources(args.dump_dir)
@@ -229,7 +251,8 @@ def _workflow(args: argparse.Namespace) -> int:
     master_revision = (
         [master_dump.name, *_file_revision(master_dump)] if master_dump else None
     )
-    if rebuild and "artists" not in sources:
+    can_rebuild = "artists" in sources
+    if rebuild and not can_rebuild:
         if sources or not args.on_launch:
             print(
                 "To use release-based genres, put matching releases and artists dumps in data/discogs."
@@ -248,13 +271,31 @@ def _workflow(args: argparse.Namespace) -> int:
         and snapshot
         and snapshot.get("revision") == revision
         and snapshot.get("master_revision") == master_revision
-        and (not master_dump or LOOKUP.is_file())
+        and "album_lookup" in snapshot
+        and not (snapshot.get("catalogue_out_of_scope") and can_rebuild)
     ):
         if snapshot.get("history_hash") == compute_source_hash(args.history):
             return 0
 
     loader = Loader(args.history).load()
     raw = loader.raw_records or []
+    catalogue_out_of_scope = False
+    if compatible and catalogue.get("scope") is not None and not rebuild:
+        inputs = catalogue.get("scope_inputs")
+        if inputs is None:
+            # Older imports cannot prove which artists and titles they covered.
+            catalogue_out_of_scope = True
+        else:
+            required = listening_scope_inputs(loader.raw_dataframe)
+            catalogue_out_of_scope = not required.names.issubset(inputs["names"]) or (
+                inputs["titles"] is not None
+                and not required.title_keys.issubset(inputs["titles"])
+            )
+        rebuild = catalogue_out_of_scope and can_rebuild
+        if catalogue_out_of_scope and not can_rebuild and not args.on_launch:
+            print(
+                "New listening may be outside the catalogue. Add matching Discogs dumps to rebuild it."
+            )
     history = _aggregate(raw)
     qualifying = {
         key: int(value[0])
@@ -269,12 +310,15 @@ def _workflow(args: argparse.Namespace) -> int:
     }
     album_keys = sorted({(album, artist) for artist, _, album in history if album})
     master_scope = _digest(album_keys)
-    try:
-        album_lookup = read_discogs_lookup(LOOKUP)
-    except (OSError, ValueError, KeyError, TypeError):
-        album_lookup = {}
+    if snapshot is not None and "album_lookup" in snapshot:
+        album_lookup = decode_discogs_lookup(snapshot["album_lookup"])
+    else:
+        try:
+            album_lookup = read_discogs_lookup(LOOKUP)
+        except (OSError, ValueError, KeyError, TypeError):
+            album_lookup = {}
     refresh_masters = master_dump is not None and (
-        not album_lookup
+        (not album_lookup and "album_lookup" not in (snapshot or {}))
         or (snapshot or {}).get("master_revision") != master_revision
         or (snapshot or {}).get("master_scope") != master_scope
     )
@@ -295,7 +339,10 @@ def _workflow(args: argparse.Namespace) -> int:
             row.update(genres=genres, source="album_lookup" if genres else None)
         active.append(row)
         if not row["genres"] and (
-            rebuild or compatible and row.get("checked") != revision
+            rebuild
+            or compatible
+            and not catalogue_out_of_scope
+            and row.get("checked") != revision
         ):
             pending.append(row)
 
@@ -309,6 +356,8 @@ def _workflow(args: argparse.Namespace) -> int:
                 matcher,
                 dump_revision,
                 catalogue,
+                # A scope change can require a rebuild even with no untagged rows.
+                loader.source_hash if rebuild and not pending else None,
                 master_revision,
                 master_scope if refresh_masters else None,
                 sorted((_key(row) for row in pending), key=repr),
@@ -345,7 +394,12 @@ def _workflow(args: argparse.Namespace) -> int:
         ):
             print("Refresh skipped. Existing genres are unchanged.")
             return 0
-        if import_discogs.main(
+        generation = uuid.uuid4().hex
+        args.catalogue = base_catalogue.with_name(
+            f"{base_catalogue.stem}.{generation}{base_catalogue.suffix}"
+        )
+        staged.append(args.catalogue)
+        result = import_discogs.main(
             [
                 "--history",
                 str(args.history),
@@ -357,8 +411,9 @@ def _workflow(args: argparse.Namespace) -> int:
                 str(args.minimum_free_gib),
                 *(["--force"] if args.rebuild_scope else []),
             ]
-        ):
-            return 1
+        )
+        if result:
+            return result
         catalogue = _catalogue_revision(args.catalogue)
         if not catalogue or catalogue.get("sources") != dump_revision["sources"]:
             raise ValueError("The Discogs inputs changed. Try the refresh again.")
@@ -367,9 +422,7 @@ def _workflow(args: argparse.Namespace) -> int:
     if refresh_masters:
         print("Refreshing the Discogs album lookup for genres and styles.", flush=True)
         LOOKUP.parent.mkdir(parents=True, exist_ok=True)
-        album_lookup = _stage_album_lookup(
-            master_dump, album_keys, album_lookup, previous
-        )
+        album_lookup = _stage_album_lookup(master_dump, album_keys, album_lookup)
         for row in active:
             key = row["album"], row["artist"]
             if not row["genres"] and (
@@ -412,19 +465,24 @@ def _workflow(args: argparse.Namespace) -> int:
         "history_hash": loader.source_hash,
         "master_revision": master_revision,
         "master_scope": master_scope,
+        "catalogue_generation": generation,
+        "catalogue_out_of_scope": catalogue_out_of_scope and not rebuild,
+        "album_lookup": [
+            {"albumName": album, "artistName": artist, **metadata}
+            for (album, artist), metadata in sorted(album_lookup.items())
+        ],
         "decisions": list(previous.values()),
     }
     decode_genre_snapshot(payload)
-    if refresh_masters:
-        _publish(
-            LOOKUP,
-            [
-                {"albumName": album, "artistName": artist, **metadata}
-                for (album, artist), metadata in album_lookup.items()
-            ],
-        )
+    decode_discogs_lookup(payload["album_lookup"])
     if snapshot != payload:
         _publish(args.snapshot, payload)
+    staged.clear()
+    if previous_catalogue not in (base_catalogue, args.catalogue):
+        try:
+            previous_catalogue.unlink(missing_ok=True)
+        except OSError:
+            print("The previous catalogue could not be removed.", file=sys.stderr)
     _coverage(active, qualifying)
     if any(not row["genres"] for row in active):
         print(
@@ -472,7 +530,24 @@ def main(argv: list[str] | None = None) -> int:
                     "A genre refresh is already running. Using the last saved genres."
                 )
                 return 0 if args.on_launch else 1
-            return _workflow(args)
+            staged: list[Path] = []
+            try:
+                return _workflow(args, staged)
+            finally:
+                for path in staged:
+                    try:
+                        # A cancellation just after publication must not delete its catalogue.
+                        published = _read_json(args.snapshot) or {}
+                        if (
+                            published.get("catalogue_generation")
+                            != path.stem.rsplit(".", 1)[-1]
+                        ):
+                            path.unlink(missing_ok=True)
+                    except (OSError, ValueError):
+                        print(
+                            "An unpublished catalogue may remain on disk.",
+                            file=sys.stderr,
+                        )
     except KeyboardInterrupt:
         print("Genre refresh cancelled.", file=sys.stderr)
         return 130

@@ -57,6 +57,7 @@ class Scope:
     :param resolved_names: Exact stripped history name to the Discogs artist ID
         it resolved to uniquely. Ambiguous and unresolved names are absent.
     :param report: Aggregate counts only. Names and titles are never included.
+    :param history_names: Original credit names included in this private import.
     """
 
     artist_ids: set[int]
@@ -65,6 +66,7 @@ class Scope:
     selected_names: set[str]
     resolved_names: dict[str, int] = field(default_factory=dict)
     report: dict[str, int] = field(default_factory=dict)
+    history_names: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -164,6 +166,7 @@ def collect_scope(history: Path, artists: Path) -> Scope:
         selected_names=selected_names,
         resolved_names=resolution["resolved"],
         report=report,
+        history_names=names.names,
     )
 
 
@@ -253,7 +256,15 @@ def _read_history(history: Path) -> _HistoryNames:
     :param history: Directory of streaming history JSON files.
     :return: Distinct credit names per role, title keys, and the row count.
     """
-    raw = Loader(history).load().raw_dataframe
+    return listening_scope_inputs(Loader(history).load().raw_dataframe)
+
+
+def listening_scope_inputs(raw: pd.DataFrame | None) -> _HistoryNames:
+    """Collect the credit names and title keys that determine catalogue scope.
+
+    :param raw: Raw listening history, before display-name normalisation.
+    :return: Distinct private scope inputs and aggregate credit counts.
+    """
     frame = _credit_frame(raw)
     result = _HistoryNames(rows=len(frame))
     if frame.empty:

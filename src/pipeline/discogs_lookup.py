@@ -175,7 +175,13 @@ def read_discogs_lookup(path: Path) -> dict[tuple[str, str], dict]:
     :raises ValueError: If a record carries an invalid year.
     """
     with path.open(encoding="utf-8") as stream:
-        records = json.load(stream)
+        return decode_discogs_lookup(json.load(stream))
+
+
+def decode_discogs_lookup(records: object) -> dict[tuple[str, str], dict]:
+    """Index album metadata read from either a lookup or a genre snapshot."""
+    if not isinstance(records, list):
+        raise ValueError("Invalid Discogs album lookup")
     lookup = {}
     for record in records:
         year = record["year"]
