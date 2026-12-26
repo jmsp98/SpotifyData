@@ -47,6 +47,43 @@ MASTERS = (
 )
 
 
+def test_opt_in_refresh_builds_and_updates_a_masters_only_lookup(
+    history_dir: Path,
+) -> None:
+    from scripts.refresh_genres import main
+
+    lookup = Path("data/cache/discogs_lookup.json")
+    dump = _dump(MASTERS)
+    assert not lookup.exists()
+    assert main([]) == 0
+    records = _load_or_run_pipeline(False, saved_discogs_only=True)[
+        "records"
+    ].set_index("trackName")
+    assert records.loc["Duet (feat. Guest)", "genres"] == ["Rock"]
+    assert records.loc["Duet (feat. Guest)", "styles"] == ["Indie"]
+    assert not Path("data/discogs/discogs-listening.sqlite").exists()
+
+    original = lookup.read_bytes()
+    _dump(
+        MASTERS.replace("<genre>Rock</genre>", "<genre>Pop</genre>").replace(
+            "<style>Indie</style>", "<style>Garage Rock</style>"
+        )
+    )
+    assert main([]) == 0
+    records = _load_or_run_pipeline(False, saved_discogs_only=True)[
+        "records"
+    ].set_index("trackName")
+    assert records.loc["Duet (feat. Guest)", "genres"] == ["Rock"]
+    assert records.loc["Duet (feat. Guest)", "styles"] == ["Garage Rock"]
+    assert lookup.read_bytes() != original
+    accepted = lookup.read_bytes()
+    snapshot = GENRE_SNAPSHOT.read_bytes()
+    dump.write_bytes(b"broken gzip")
+    assert main([]) == 1
+    assert lookup.read_bytes() == accepted
+    assert GENRE_SNAPSHOT.read_bytes() == snapshot
+
+
 def test_classification_before_expansion_and_cache_reuse(
     history_dir: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

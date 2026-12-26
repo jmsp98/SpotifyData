@@ -121,3 +121,33 @@ def test_new_dump_does_not_replace_an_accepted_genre(history_dir: Path) -> None:
     assert [row["genres"] for row in updated["decisions"] if row["genres"]] == [
         ["Electronic"]
     ]
+
+
+def test_first_refresh_can_seed_accepted_private_decisions(history_dir: Path) -> None:
+    """The cutover preserves a validated decision even when releases disagree."""
+    _dump("artists")
+    _dump("releases")
+    seed = Path("accepted.json")
+    seed.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "decisions": [
+                    {
+                        "artist": "Artist B",
+                        "track": "Dance - Mixer Remix",
+                        "album": "Shared",
+                        "genres": ["Jazz"],
+                        "source": "track",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        refresh_genres.main(["--yes", "--minimum-free-gib", "0", "--seed", str(seed)])
+        == 0
+    )
+    rows = json.loads(GENRE_SNAPSHOT.read_bytes())["decisions"]
+    assert [row["genres"] for row in rows if row["genres"]] == [["Jazz"]]
