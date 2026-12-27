@@ -155,7 +155,7 @@ def _profile_payload(
     :param genre: Optional genre the selection must also carry, for styles
     :return: Profile dictionary with hourly rows
     """
-    selected = _selection_mask(scoped, labels, selection, genre)
+    selected = selection_mask(scoped, labels, selection, genre)
     _, label_minutes, all_minutes = _profile(scoped, selected, days)
     unlabelled = _hour_minutes(
         allocate_hourly_utc(scoped.loc[~_label_mask(scoped, labels, ALL_CLASSIFIED)]),
@@ -204,7 +204,7 @@ def _evolution(
     for year in sorted({int(value) for value in valid["_end"].dt.year.dropna()}):
         records = valid.loc[valid["_end"].dt.year.eq(year)]
         classified = _label_mask(records, label_type, ALL_CLASSIFIED)
-        selected = _selection_mask(records, label_type, label, genre)
+        selected = selection_mask(records, label_type, label, genre)
 
         durations = _minutes_series(records)
         all_minutes = float(durations.sum())
@@ -337,7 +337,7 @@ def _hour_days(
     :return: Rows per date with listening in that hour, oldest first
     """
     all_bins = allocate_hourly_utc(scoped)
-    selected = _selection_mask(scoped, labels, selection, genre)
+    selected = selection_mask(scoped, labels, selection, genre)
     selected_bins = allocate_hourly_utc(scoped.loc[selected])
 
     def hour_by_date(bins: pd.DataFrame) -> pd.Series:
@@ -451,7 +451,7 @@ def taste(data: dict, params: Mapping[str, str]) -> dict:
     notice = None
     if hour is not None:
         hour_row = profile["hours"][hour]
-        selected_records = scoped.loc[_selection_mask(scoped, label_type, label, genre)]
+        selected_records = scoped.loc[selection_mask(scoped, label_type, label, genre)]
         tracks = _hour_contributors(selected_records, hour, days)
         track_total = sum(song["minutes"] for song in tracks)
         hour_detail = {
@@ -528,7 +528,7 @@ def _label_mask(records: pd.DataFrame, label_type: str, label: str) -> pd.Series
     return pd.Series(values, index=records.index, dtype=bool)
 
 
-def _selection_mask(
+def selection_mask(
     records: pd.DataFrame, label_type: str, label: str, genre: str | None = None
 ) -> pd.Series:
     """Mark records in the selection, optionally intersected with a genre.
@@ -625,7 +625,7 @@ def _browse(
         if context is None
         else records.loc[_label_mask(records, "genres", context)]
     )
-    selected = records.loc[_selection_mask(records, label_type, label, genre)]
+    selected = records.loc[selection_mask(records, label_type, label, genre)]
     songs: list[dict] = []
     if not selected.empty:
         songs = _song_totals(

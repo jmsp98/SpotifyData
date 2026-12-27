@@ -431,6 +431,22 @@ def _format_dates(values: pd.Series, pattern: str) -> pd.Series:
     return pd.to_datetime(values).dt.strftime(pattern)
 
 
+def _longest_gap_days(timestamps: pd.Series) -> int | None:
+    """Return the longest run of whole days between consecutive observed dates.
+
+    Uses every observation, including skips, across the whole loaded history.
+    Several observations on one UTC day count as one date.
+
+    :param timestamps: Timezone-naive UTC datetimes
+    :return: Days between the two furthest-apart consecutive dates, or None when
+        fewer than two distinct dates are observed
+    """
+    days = pd.Series(timestamps.dt.normalize().unique()).sort_values()
+    if len(days) < 2:
+        return None
+    return int(days.diff().dt.days.max())
+
+
 def _included_plays(period: pd.DataFrame) -> pd.DataFrame:
     """Return included credit groups with plays, milliseconds and UTC day and month.
 
@@ -900,7 +916,10 @@ class Library:
         """Return listening totals, peaks, months and related rows for one entity.
 
         Totals, peaks, months and related rows use the optional year. firstHeard
-        uses the whole loaded history, including skips. Song profiles have no
+        uses the whole loaded history, including skips. lastHeard is the latest
+        observed date over the same history, and longestGapDays is the longest run
+        of days between observed dates; both describe observations only, not
+        lifetime listening. Song profiles have no
         tracks or albums keys; album profiles have tracks; artist profiles have
         tracks and albums. Track roles list the credits the artist held on it.
         Album profiles also carry releaseEra, the Discogs master year summary,
@@ -925,6 +944,8 @@ class Library:
             "kind": request.kind,
             "artist": request.artist,
             "firstHeard": rows["timestamp"].min().strftime(_DATE_FORMAT),
+            "lastHeard": rows["timestamp"].max().strftime(_DATE_FORMAT),
+            "longestGapDays": _longest_gap_days(rows["timestamp"]),
             **fields,
         }
         if request.kind == "song":

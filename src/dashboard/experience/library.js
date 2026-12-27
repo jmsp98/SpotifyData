@@ -96,7 +96,8 @@
         };
         const title = r.track || r.album || r.artist;
         const stats = [
-            ['Minutes', format(r.minutes)], ['Plays', format(r.plays)], ['First heard', date(r.firstHeard)],
+            ['Minutes', format(r.minutes)], ['Plays', format(r.plays)], ['First observed', date(r.firstHeard)], ['Last observed', date(r.lastHeard)],
+            ['Longest gap between observed dates', r.longestGapDays == null ? 'Not enough dates' : `${format(r.longestGapDays)} days`],
             ['Peak listening hour (UTC)', r.peakHour == null ? 'No plays' : `${String(r.peakHour).padStart(2, '0')}:00`],
             ['Most-played day (UTC)', r.peakDay ? `${date(r.peakDay)} · ${format(r.peakDayPlays)} plays` : 'No plays'],
             ...(r.kind === 'album' ? [['Discogs master year', releaseEra(r.releaseEra)]] : []),
@@ -110,7 +111,7 @@
                 <h1 tabindex="-1">${title}</h1>${r.kind === 'artist' ? '' : html.raw(html`<p class="muted">${r.artist}</p>`)}
                 ${originLabel ? html.raw(html`<p>From ${originLabel} in History. <button type="button" data-profile-scope="${year ? '' : origin.year}">${year ? 'Show all loaded history' : `Only this year (${origin.year})`}</button></p>`) : ''}
                 <dl class="stats">${html.raw(stats.map(([name, value]) => html`<div><dt>${name}</dt><dd>${value}</dd></div>`).join(''))}</dl>
-                <p class="muted">Counts use qualifying plays. First heard includes earlier observed skips across all loaded history.</p>
+                <p class="muted">Counts use qualifying plays. First and last observed dates include skips across all loaded history and describe observations only, not lifetime listening.</p>
             </header>
             ${html.raw(list('Top tracks', r.tracks, 'tracks'))}
             ${html.raw(list('Top albums', r.albums, 'albums'))}
