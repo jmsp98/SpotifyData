@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 from src.pipeline.constants import MIN_PLAY_MS, MAX_PLAY_MS
 from src.pipeline.column_map import COLUMN_MAP, EXCLUDED_RAW_COLUMNS
+from src.pipeline.genre_snapshot import GenreDecisions
 from src.pipeline.text_utils import (
     normalise_remix_delimiters,
     extract_featured_artist,
@@ -64,10 +65,13 @@ class DataPreprocessor:
         self._overlong_records = None
         self._normalisation_changes = None
 
-    def process(self, df: pd.DataFrame) -> "DataPreprocessor":
+    def process(
+        self, df: pd.DataFrame, genre_decisions: GenreDecisions | None = None
+    ) -> "DataPreprocessor":
         """Process raw DataFrame through all transformation steps.
 
         :param df: Raw DataFrame from JSON records
+        :param genre_decisions: Optional broad genres keyed by original listening context
         :return: Self for method chaining
         """
         df = self._normalise_columns(df)
@@ -80,6 +84,20 @@ class DataPreprocessor:
             .reset_index(drop=True)
         )
         df = df.loc[~overlong].copy()
+        if genre_decisions:
+            albums = df.get("albumName", pd.Series(None, index=df.index, dtype=object))
+            df["_genre_decision"] = [
+                genre_decisions.get(
+                    (
+                        artist,
+                        track,
+                        album if isinstance(album, str) and album.strip() else None,
+                    )
+                )
+                for artist, track, album in zip(
+                    df["artistName"], df["trackName"], albums, strict=True
+                )
+            ]
         df = self._normalise_track_names(df)
         df = self._add_featured_artist(df)
         df = self._add_remix_artist(df)

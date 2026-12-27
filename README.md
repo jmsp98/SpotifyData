@@ -81,6 +81,12 @@ to see its history or view its all-time song profile in Lookup. When its exporte
 track identifier is unambiguous, you can also open it on Spotify. Opening that
 link leaves the local dashboard.
 
+## Optional Genre Refresh
+
+`launch.command` picks up new listening history and opens with your last saved genres. When there's new music to classify, improved matching rules, or a new Discogs dump, choose whether to refresh first or open now. Press Enter to open now, or double-click **`refresh-genres.command`** later.
+
+For release-based genres, put the matching compressed **releases** and **artists** dumps in `data/discogs/`. A catalogue rebuild takes longer and asks before starting. A **masters** dump can also supply album genres and styles on its own. A failed or skipped refresh keeps your saved genres. The dashboard displays the results; it does not offer controls that change genre processing.
+
 ## Optional Artist Artwork
 
 Open **Optional artist artwork** in the dashboard to review the privacy notice

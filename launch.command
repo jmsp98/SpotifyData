@@ -26,6 +26,10 @@ if ! ls "$DATA_DIR"/Streaming_History_Audio_*.json >/dev/null 2>&1; then
     pause_and_exit 1
 fi
 
+if [ "$#" -eq 0 ] && [ -t 0 ]; then
+    ./refresh-genres.command --on-launch || echo "Opening with the last saved genres."
+fi
+
 echo "Starting the dashboard. Your browser will open shortly."
 echo "Keep this window open while you use it. Close it to stop the dashboard."
 echo

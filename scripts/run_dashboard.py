@@ -104,20 +104,25 @@ def _run_pipeline(enrichment: DiscogsEnrichment, source_hash: str) -> dict:
     """
     logger.info("Running data pipeline …")
     pipeline = RunPipeline(
-        album_enricher=enrichment.enrich, expected_source_hash=source_hash
+        album_enricher=enrichment.enrich,
+        expected_source_hash=source_hash,
+        genre_decisions=getattr(enrichment, "genre_decisions", None),
     )
     pipeline.run()
     return pipeline.get_all_data()
 
 
-def _load_or_run_pipeline(reprocess: bool) -> dict:
+def _load_or_run_pipeline(reprocess: bool, *, saved_discogs_only: bool = False) -> dict:
     """Load cached data or run the pipeline, respecting *reprocess*.
 
     :param reprocess: If True, ignore any existing cache and re-run
+    :param saved_discogs_only: Use saved tags without scanning the masters dump
     :return: Dictionary of pipeline outputs
     """
     source_hash = compute_raw_data_hash()
     enrichment = DiscogsEnrichment(source_hash)
+    if saved_discogs_only:
+        enrichment.needs_refresh = False
     if (
         not reprocess
         and not enrichment.needs_refresh
@@ -187,9 +192,9 @@ def main() -> None:
     """Entry point: process data, build dashboard, and start server."""
     args = parse_args()
 
-    # 1. Data
+    # Discogs rebuilds are handled by the separate refresh command.
     try:
-        data = _load_or_run_pipeline(reprocess=args.reprocess)
+        data = _load_or_run_pipeline(reprocess=args.reprocess, saved_discogs_only=True)
     except (FileNotFoundError, SourceChangedError) as error:
         logger.error("%s", error)
         sys.exit(1)
