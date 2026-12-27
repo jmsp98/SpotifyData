@@ -30,7 +30,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from src.pipeline.discogs_catalogue_search import artist_key, title_key
+from src.pipeline.discogs_catalogue_search import artist_key, song_key, title_key
 
 CHECK_INTERVAL = 5000
 """Number of records between calls to the disk-space and progress callbacks."""
@@ -95,6 +95,7 @@ _SCHEMA = (
         release_id INTEGER NOT NULL,
         title TEXT,
         title_key TEXT,
+        song_key TEXT,
         position TEXT,
         duration TEXT
     )""",
@@ -115,6 +116,7 @@ _SCHEMA = (
 
 _INDEXES = (
     "CREATE INDEX idx_tracks_title_key ON tracks(title_key)",
+    "CREATE INDEX idx_tracks_song_key ON tracks(song_key)",
     "CREATE INDEX idx_credits_track_id ON credits(track_id)",
     "CREATE INDEX idx_credits_release_id ON credits(release_id)",
     "CREATE INDEX idx_artist_aliases_artist_id ON artist_aliases(artist_id)",
@@ -427,12 +429,13 @@ class _CatalogueWriter:
             title = _text(track, "title")
             position = _text(track, "position")
             cursor = self._db.execute(
-                "INSERT INTO tracks (release_id, title, title_key, position, "
-                "duration) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO tracks (release_id, title, title_key, song_key, position, "
+                "duration) VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     release_id,
                     title,
                     title_key(title) if title else None,
+                    song_key(title) if title else None,
                     position,
                     _text(track, "duration"),
                 ),
@@ -846,7 +849,7 @@ def _track_matches(
     if not scope.artist_keys and not primary_keys:
         return False
     title = _text(track, "title")
-    if not title or title_key(title) not in scope.title_keys:
+    if not title or not ({title_key(title), song_key(title)} & scope.title_keys):
         return False
     return bool(primary_keys & scope.artist_keys) or any(
         _credit_keys(artist) & scope.artist_keys for artist in credits

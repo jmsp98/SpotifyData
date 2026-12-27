@@ -12,11 +12,15 @@ from collections.abc import Iterator
 import pytest
 
 from src.pipeline.discogs_catalogue_search import (
+    _CREDIT_SELECT,
     artist_disambiguator,
     artist_key,
     search_tracks,
+    song_key,
+    song_title,
     title_key,
 )
+from src.pipeline.discogs_genre_fallback import song_family_genres
 
 _SCHEMA = """
 CREATE TABLE releases (
@@ -39,7 +43,7 @@ CREATE TABLE tracks (
     position TEXT,
     duration TEXT
 );
-CREATE INDEX tracks_title_key ON tracks(title_key);
+CREATE INDEX idx_tracks_title_key ON tracks(title_key);
 CREATE TABLE credits (
     release_id INTEGER NOT NULL REFERENCES releases(id),
     track_id INTEGER REFERENCES tracks(id),
@@ -51,14 +55,106 @@ CREATE TABLE credits (
     role TEXT,
     kind TEXT NOT NULL CHECK (kind IN ('primary', 'extra'))
 );
-CREATE INDEX credits_track_id ON credits(track_id);
-CREATE INDEX credits_release_id ON credits(release_id);
+CREATE INDEX idx_credits_track_id ON credits(track_id);
+CREATE INDEX idx_credits_release_id ON credits(release_id);
 CREATE TABLE artist_aliases (
     artist_id INTEGER NOT NULL,
     alias_id INTEGER NOT NULL,
     name TEXT NOT NULL
 );
 """
+
+
+def test_release_credit_lookup_uses_matching_release_ids() -> None:
+    """The release branch must seek by release ID, not walk all NULL track IDs."""
+    with sqlite3.connect(":memory:") as db:
+        db.executescript(_SCHEMA)
+        plan = db.execute(
+            "EXPLAIN QUERY PLAN " + _CREDIT_SELECT, ("mensuro", "mensuro")
+        ).fetchall()
+
+    assert any("idx_credits_release_id (release_id=?)" in row[3] for row in plan)
+
+
+def test_song_family_search_finds_sibling_mix_without_changing_exact_search(
+    catalogue: sqlite3.Connection,
+) -> None:
+    """The original and sibling mix share a search key, not a recording key."""
+    catalogue.execute("ALTER TABLE tracks ADD COLUMN song_key TEXT")
+    catalogue.execute("CREATE INDEX idx_tracks_song_key ON tracks(song_key)")
+    catalogue.execute("UPDATE tracks SET song_key = 'glasshour' WHERE id IN (401, 402)")
+    assert not search_tracks(catalogue, "Glass Hour - Radio Edit", "Sol Ardent")
+    assert {
+        c["track_id"]
+        for c in search_tracks(
+            catalogue, "Glass Hour - Radio Edit", "Sol Ardent", song_family=True
+        )
+    } == {401, 402}
+
+
+def test_family_evidence_does_not_cross_performers(
+    catalogue: sqlite3.Connection,
+) -> None:
+    """An explicit cover performer overrides the original artist's release credit."""
+    catalogue.execute("ALTER TABLE tracks ADD COLUMN song_key TEXT")
+    catalogue.execute("CREATE INDEX idx_tracks_song_key ON tracks(song_key)")
+    catalogue.execute("UPDATE tracks SET song_key = 'glasshour' WHERE id IN (401, 402)")
+    catalogue.execute(
+        "UPDATE credits SET artist_id = 99, name = 'Cover Band', name_key = 'coverband' "
+        "WHERE track_id = 401 AND kind = 'primary'"
+    )
+    catalogue.execute(
+        "INSERT INTO credits VALUES (4, 402, 99, 'Cover Band', 'coverband', NULL, NULL, NULL, 'primary')"
+    )
+    result, _ = song_family_genres(
+        catalogue, "Sol Ardent", "Glass Hour - Radio Edit", {"Glass Hour EP"}, {15}
+    )
+    assert result == {}
+
+
+def test_exact_named_remix_uses_explicit_remixer_credit(
+    catalogue: sqlite3.Connection,
+) -> None:
+    """A remixer credit verifies that mix, not the remixer as original performer."""
+    catalogue.execute(
+        "INSERT INTO credits VALUES (4, 402, 99, 'Producer', 'producer', NULL, NULL, 'Remix', 'extra')"
+    )
+    result, _ = song_family_genres(
+        catalogue, "Producer", "Glass Hour (Producer Mix)", {"Glass Hour EP"}, {99}
+    )
+    assert result == {"Glass Hour EP": ("remix_credit", ["Electronic"])}
+    sibling, _ = song_family_genres(
+        catalogue, "Producer", "Glass Hour (Radio Edit)", {"Glass Hour EP"}, {99}
+    )
+    assert sibling == {}
+
+
+def test_alternate_title_requires_the_same_single_master(
+    catalogue: sqlite3.Connection,
+) -> None:
+    """An album title suggests a spelling, but the lead slots and master verify it."""
+    single = json.dumps([{"descriptions": ["Single"]}])
+    catalogue.execute(
+        "UPDATE releases SET master_id = 80, formats = ? WHERE id = 4", (single,)
+    )
+    catalogue.execute("UPDATE tracks SET position = 'A1' WHERE id = 401")
+    catalogue.execute(
+        "INSERT INTO releases VALUES (5,80,'Evening Lights',NULL,NULL,?,'[]','[\"Rock\"]','[]',NULL)",
+        (single,),
+    )
+    catalogue.execute(
+        "INSERT INTO tracks VALUES (601,5,'Evening Lights','eveninglights','A1',NULL)"
+    )
+    catalogue.execute(
+        "INSERT INTO credits VALUES (5,601,15,'Sol Ardent (2)','solardent',NULL,NULL,NULL,'primary')"
+    )
+    args = (catalogue, "Sol Ardent", "Glass Hour", {"Evening Lights"}, {15})
+    matches, _ = song_family_genres(*args)
+    assert matches == {"Evening Lights": ("title_variant_estimate", ["Rock"])}
+    catalogue.execute("UPDATE releases SET master_id = 81 WHERE id = 5")
+    matches, _ = song_family_genres(*args)
+    assert matches == {"Evening Lights": ("track", ["Electronic"])}
+
 
 _RELEASES = [
     (
@@ -122,6 +218,20 @@ _TRACKS = [
     (501, 1, "Shared Light", "B2", "3:15"),
     (701, 4, "Mensuro", "3", "2:20"),
 ]
+
+
+def test_fuzzy_title_does_not_cross_numbered_parts(
+    catalogue: sqlite3.Connection,
+) -> None:
+    """The same performer and album do not make two numbered parts the same song."""
+    catalogue.execute(
+        "UPDATE tracks SET title = 'Chapter 2', title_key = 'chapter2' WHERE id = 401"
+    )
+    matches, _ = song_family_genres(
+        catalogue, "Sol Ardent", "Chapter 1", {"Glass Hour EP"}, {15}
+    )
+    assert not matches
+
 
 # (release_id, track_id, artist_id, name, variation, role, kind)
 _CREDITS = [
@@ -340,3 +450,91 @@ def test_search_is_read_only(catalogue: sqlite3.Connection) -> None:
     before = catalogue.total_changes
     search_tracks(catalogue, "Mensuro", "Sol Ardent")
     assert catalogue.total_changes == before
+
+
+def _add_track(
+    db: sqlite3.Connection,
+    track_id: int,
+    release_id: int,
+    title: str,
+    artist_id: int,
+    name: str,
+) -> None:
+    """Insert one synthetic track with a single primary track-level credit.
+
+    :param db: Catalogue connection from the fixture.
+    :param track_id: New track id.
+    :param release_id: Existing release id the track belongs to.
+    :param title: Track title as stored.
+    :param artist_id: Primary artist id.
+    :param name: Primary artist name as stored.
+    """
+    db.execute(
+        "INSERT INTO tracks VALUES (?,?,?,?,?,?)",
+        (track_id, release_id, title, title_key(title), "B9", None),
+    )
+    db.execute(
+        "INSERT INTO credits VALUES (?,?,?,?,?,?,?,?,?)",
+        (
+            release_id,
+            track_id,
+            artist_id,
+            name,
+            artist_key(name),
+            None,
+            None,
+            None,
+            "primary",
+        ),
+    )
+
+
+def test_numbered_part_survives_trailing_live_qualifier() -> None:
+    """A live qualifier after a numbered part must not erase the part number."""
+    assert song_title("Chapter - Part 1 - Live") == "Chapter - Part 1"
+    assert song_key("Chapter - Part 1 - Live") == song_key("Chapter - Part 1")
+    assert song_key("Chapter - Part 1 - Live") != song_key("Chapter - Part 2")
+
+
+def test_live_part_one_does_not_match_part_two(catalogue: sqlite3.Connection) -> None:
+    """A live Part 1 is not evidence for Part 2, even with the same artist and album."""
+    _add_track(catalogue, 901, 4, "Chapter - Part 1 - Live", 15, "Sol Ardent (2)")
+    catalogue.execute("ALTER TABLE tracks ADD COLUMN song_key TEXT")
+    catalogue.execute("CREATE INDEX idx_tracks_song_key ON tracks(song_key)")
+    catalogue.execute("UPDATE tracks SET song_key = 'chapterpart1' WHERE id = 901")
+    matches, _ = song_family_genres(
+        catalogue, "Sol Ardent", "Chapter - Part 2", {"Glass Hour EP"}, {15}
+    )
+    assert matches == {}
+
+
+def test_fuzzy_title_does_not_match_distinct_plural(
+    catalogue: sqlite3.Connection,
+) -> None:
+    """Night Drives is a different song from Night Drive, not a spelling variant."""
+    _add_track(catalogue, 902, 4, "Night Drives", 15, "Sol Ardent (2)")
+    matches, _ = song_family_genres(
+        catalogue, "Sol Ardent", "Night Drive", {"Glass Hour EP"}, {15}
+    )
+    assert matches == {}
+
+
+def test_verified_live_variant_still_matches_its_base_song(
+    catalogue: sqlite3.Connection,
+) -> None:
+    """Dropping a trailing live qualifier keeps a verified variant of the same song."""
+    _add_track(catalogue, 903, 4, "Night Drive (Live)", 15, "Sol Ardent (2)")
+    matches, _ = song_family_genres(
+        catalogue, "Sol Ardent", "Night Drive", {"Glass Hour EP"}, {15}
+    )
+    assert matches == {"Glass Hour EP": ("related_version_estimate", ["Electronic"])}
+
+
+def test_conflicting_namesake_does_not_supply_genres(
+    catalogue: sqlite3.Connection,
+) -> None:
+    """A different artist with a disambiguated name does not verify this artist's song."""
+    matches, _ = song_family_genres(
+        catalogue, "Sol Ardent", "Glass Hour", {"Glass Hour EP"}, {10}
+    )
+    assert matches == {}

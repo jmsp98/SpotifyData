@@ -62,6 +62,10 @@ uv run --no-sync python -m scripts.evaluate_discogs_catalogue \
 
 The evaluator uses original export artist and song strings, so its distinct-song count can differ from the dashboard's normalised catalogue. It measures the change from adding supported broad genres to existing tags, not replacement accuracy. All editions and compilation appearances are candidates, not independent votes. Only a direct alias link counts as identity evidence in the evaluation, even though the catalogue retains the whole explicit alias network.
 
+Add `--song-families --progress` to recompute matching over the full history and then fill only empty album contexts. The song-family index (available after rebuilding the catalogue) finds sibling mixes without treating them as exact recording matches. Related versions, title variants, explicit remix credits and artist estimates are reported separately. These are broad genre decisions; they do not transfer styles or change the dashboard cache.
+
+Use `--decisions-out` with a new path under ignored `data/` to save private per-context decisions, or `--compare-decisions` to compare a fresh run with frozen decisions and report added, lost and changed contexts. For an add-only pass against already accepted classifications, run `python -m scripts.refine_discogs_genres` with `--baseline`, `--expected` (the baseline's summary JSON), `--catalogue` and a new `--decisions-out` path. The refiner checks that every previously classified context is unchanged. A selective snapshot can miss tracks or releases; treat these as catalogue gaps rather than loosening recording identity or inferring genres from unrelated covers.
+
 ## Bounded Build Measurements
 
 Three 3,000-release windows starting at positions 0, 500,000 and 2,000,000 produced SQLite files of 4.27 MB, 7.00 MB and 6.70 MB respectively, with 17,318 to 24,780 tracks per window. Each isolated build took under one second after extraction. These windows are not representative of the whole dump and exclude masters, artists and full-build temporary storage. A complete build on the internal drive was not attempted.
