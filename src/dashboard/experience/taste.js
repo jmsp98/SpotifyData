@@ -389,6 +389,117 @@
     };
   }
 
+  // Tagged coverage on the landing. Collapsed and fetched on first open only.
+  // The body is replaced on its own; the rest of the view is never re-rendered.
+  const REASON_LABELS = {
+    tagged: "Tagged",
+    "missing-identity": "Missing album or credit details",
+    "no-match": "No match in the local Discogs masters lookup",
+    "no-tags": "Matched, but no tags of this kind",
+    unavailable: "Unavailable: lookup data was not available",
+  };
+  const count = (value) => Number(value || 0).toLocaleString("en-GB", { maximumFractionDigits: 0 });
+
+  // One tagged bar per kind (genres, styles). Both are 0 to 100% of the year's total minutes.
+  function coverageKindMarkup(title, data, year) {
+    const total = data.totals.minutes;
+    if (!(total > 0)) return `<section class="taste-coverage-kind"><h4>${esc(title)}</h4><p class="muted">No listening ${year == null ? "in the loaded history" : `in ${esc(year)}`}.</p></section>`;
+    const taggedShare = data.tagged.minutes / total;
+    const reasons = Object.keys(REASON_LABELS)
+      .map((key) => {
+        const row = (data.reasons || []).find((reason) => reason.key === key);
+        if (!row || !(row.minutes > 0)) return "";
+        return `<li><span>${esc(REASON_LABELS[key])}</span> <span class="taste-coverage-figure">${minutes(row.minutes)}, ${share(row.minutes / total)}</span></li>`;
+      })
+      .join("");
+    return `<section class="taste-coverage-kind" aria-labelledby="taste-coverage-${esc(title.toLowerCase())}">
+        <h4 id="taste-coverage-${esc(title.toLowerCase())}">${esc(title)}</h4>
+        <div class="taste-coverage-scale" role="img" aria-label="${esc(title)}: ${share(taggedShare)} of listening tagged, on a 0 to 100% scale">
+          <span class="taste-coverage-tagged" style="--length: ${barLength(taggedShare, 1)}"></span>
+        </div>
+         <p><strong>${share(taggedShare)}</strong> of time tagged: ${minutes(data.tagged.minutes)} of ${minutes(total)}.</p>
+         <p>${count(data.tagged.plays)} of ${count(data.totals.plays)} plays, ${count(data.tagged.songs)} of ${count(data.totals.songs)} songs tagged.</p>
+        ${reasons ? `<ul class="taste-coverage-reasons">${reasons}</ul>` : ""}
+      </section>`;
+  }
+
+  // Broad artist genre estimates: a separate, toggled panel. Never added to the tagged figures.
+  function estimateMarkup(genres, year, profiles) {
+    const estimates = genres.estimates || [];
+    const estimated = genres.estimatedMinutes || 0;
+    if (!estimates.length && !(estimated > 0)) return "";
+    const total = genres.totals.minutes;
+    const rows = estimates
+      .map((row) => {
+        const songs = genres.estimatedSongs.filter((song) => song.label === row.label);
+        return `<li><details><summary>${esc(row.label)}: ${minutes(row.minutes)}, ${count(row.plays)} plays</summary>
+            ${songs.length ? profiles(songs, `taste-estimated-${row.label}`, year) : '<p class="muted">No songs in the short sample for this genre.</p>'}</details></li>`;
+      })
+      .join("");
+    return `<div class="taste-coverage-estimates">
+        <label class="taste-estimate-toggle"><input type="checkbox" data-coverage-estimates aria-controls="taste-coverage-estimate-panel"> Show broad artist genre estimates</label>
+        <div id="taste-coverage-estimate-panel" class="taste-estimate-panel" data-coverage-estimate-panel hidden>
+          <h4>Broad artist estimates (not Discogs)</h4>
+           <p class="muted taste-legend">An estimate uses the same broad genre found on at least two unambiguous albums with the same artist credit. Estimates do not count as Discogs tags. Styles are never estimated.</p>
+          <p>${minutes(estimated)} estimated${total > 0 ? `, ${share(estimated / total)} of ${esc(year)} listening` : ""}.</p>
+           ${rows ? `<ul class="taste-coverage-reasons">${rows}</ul>` : ""}
+        </div>
+      </div>`;
+  }
+
+  function coverageBody(data, year, profiles) {
+    const genres = data.genres;
+    const ambiguous = genres.ambiguousMinutes > 0
+      ? `<p class="muted">${minutes(genres.ambiguousMinutes)} had multiple possible master matches. That time still counts as tagged if it has tags.</p>`
+      : "";
+    const gapList = (field, label) => data[field].gaps.length
+      ? `<details><summary>Largest gaps in ${label} tags</summary><p class="muted">Ranked by untagged listening time. Select an album to open its profile.</p>${profiles(data[field].gaps, `taste-coverage-${field}-gaps`, year)}</details>` : "";
+    return `<p class="muted taste-legend">Computed locally for ${year ?? "all loaded history"}. Time includes short listens. Plays count from 30 seconds; songs are grouped by title and artist credit.</p>
+      ${coverageKindMarkup("Genres", genres, year)}
+      ${coverageKindMarkup("Styles", data.styles, year)}
+      ${ambiguous}
+      ${estimateMarkup(genres, year, profiles)}
+      ${gapList("genres", "genre")}${gapList("styles", "style")}`;
+  }
+
+  // Wires the collapsed panel. Loads once per open; the estimates toggle only shows or hides a panel.
+  function bindCoverage(scope, api, year, profiles) {
+    const details = scope.querySelector(".taste-coverage-details");
+    if (!details) return;
+    const body = details.querySelector("[data-coverage-body]");
+    let loaded = false;
+    let inFlight = false;
+    async function load() {
+      if (inFlight) return;
+      inFlight = true;
+      body.setAttribute("aria-busy", "true");
+      body.innerHTML = `<p class="muted" role="status">Loading coverage…</p>`;
+      try {
+        const data = await api("coverage", { year });
+        body.innerHTML = coverageBody(data, year, profiles);
+        loaded = true;
+      } catch (error) {
+        const message = error && error.message ? error.message : "Coverage could not be loaded.";
+        body.innerHTML = `<p class="muted" role="alert">${esc(message)}</p><button type="button" data-coverage-retry>Try again</button>`;
+      } finally {
+        inFlight = false;
+        body.setAttribute("aria-busy", "false");
+      }
+    }
+    details.addEventListener("toggle", () => {
+      if (details.open && !loaded) load();
+    });
+    body.addEventListener("click", (event) => {
+      if (event.target.closest && event.target.closest("[data-coverage-retry]")) load();
+    });
+    body.addEventListener("change", (event) => {
+      const box = event.target;
+      if (!box || box.getAttribute("data-coverage-estimates") === null) return;
+      const panel = body.querySelector("[data-coverage-estimate-panel]");
+      if (panel) panel.hidden = !box.checked;
+    });
+  }
+
   window.ListeningViews.taste = async function taste({ api, state, node, html, profiles, change }) {
     node.setAttribute("aria-busy", "true");
     let result;
@@ -419,6 +530,12 @@
       ${detail}
       ${selection.genre ? `${evolutionMarkup(view, year)}${timeMarkup(view, year, rowProfiles)}${songsSection(view, year, rowProfiles)}` : ""}
       ${!selection.genre && browse.genres.length ? `<p class="muted">${share(browse.classifiedMinutes / browse.allMinutes)} of this year's listening has genre tags. Tags may overlap.</p>` : ""}
+      ${!selection.genre ? `<section class="panel taste-panel taste-coverage-panel" aria-labelledby="taste-coverage-title">
+        <details class="taste-coverage-details">
+          <summary><h3 id="taste-coverage-title" class="eyebrow">How much of my music is tagged?</h3></summary>
+          <div class="taste-coverage-body" data-coverage-body><p class="muted">Open to see what the tags cover and what is missing.</p></div>
+        </details>
+      </section>` : ""}
     </section>`;
     node.setAttribute("aria-busy", "false");
 
@@ -426,5 +543,6 @@
     node.onchange = handlers.onchange;
     node.onclick = handlers.onclick;
     node.oninput = handlers.oninput;
+    if (!selection.genre) bindCoverage(node, api, year, rowProfiles);
   };
 })();

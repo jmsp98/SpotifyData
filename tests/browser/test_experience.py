@@ -28,10 +28,10 @@ ROCK_ALBUM = "Steady Lights"
 def experience_preview(tmp_path):
     """Serve generated listening and local labels through the preview app."""
 
-    def record(timestamp, song, artist, album="Test Album"):
+    def record(timestamp, song, artist, album="Test Album", ms_played=120_000):
         return {
             "ts": timestamp,
-            "ms_played": 120_000,
+            "ms_played": ms_played,
             "conn_country": "GB",
             "master_metadata_track_name": song,
             "master_metadata_album_artist_name": artist,
@@ -45,6 +45,49 @@ def experience_preview(tmp_path):
         record("2024-07-01T10:00:00Z", "Signal", "Guest Artist"),
         record("2023-08-03T18:32:00Z", "Night Song", "Host Artist"),
         record("2023-08-04T18:32:00Z", "Signal", "Guest Artist"),
+        # 2022 coverage journey: 7 minutes in total, 50% genre-tagged, fewer style tags.
+        # Kept under 8 minutes so 2024 stays the busiest year.
+        record(
+            "2022-02-05T10:00:00Z",
+            "Harbour Glow",
+            "Harbour Lights",
+            "Tidal Notes",
+            75_000,
+        ),
+        record(
+            "2022-02-06T10:00:00Z",
+            "Cedar Bridge",
+            "Cedar Choir",
+            "Upper Stories",
+            60_000,
+        ),
+        record(
+            "2022-02-07T10:00:00Z",
+            "Mirror Glass",
+            "Mirror Duo",
+            "Double Exposure",
+            30_000,
+        ),
+        record(
+            "2022-02-08T10:00:00Z",
+            "Red Lines Opening",
+            "Rock Pair",
+            "Red Lines",
+            22_500,
+        ),
+        record(
+            "2022-02-09T10:00:00Z", "Second Light", "Rock Pair", "Second Light", 22_500
+        ),
+        record(
+            "2022-02-10T10:00:00Z", "Loose Thread", "Solo Parcel", "Loose Ends", 60_000
+        ),
+        record(
+            "2022-02-11T10:00:00Z", "Blank Page", "Quiet Acre", "Empty Shelf", 75_000
+        ),
+        record("2022-02-12T10:00:00Z", "Skip Cue", "Quiet Acre", "Empty Shelf", 15_000),
+        record(
+            "2022-02-13T10:00:00Z", "Side Road", "Rock Pair", "B-Side Sessions", 60_000
+        ),
     ]
     (tmp_path / "Streaming_History_Audio_test.json").write_text(json.dumps(records))
     pipeline = RunPipeline(tmp_path)
@@ -54,21 +97,49 @@ def experience_preview(tmp_path):
         "Moonlight": (["Electronic"], []),
         ROCK_SONG: (["Rock"], [*(f"Example style {n}" for n in range(8)), "Pop Rock"]),
     }
+    # Exact titles: (genres, styles, matched, ambiguous).
+    coverage_tags = {
+        # Tagged genre and style.
+        "Harbour Glow": (["Electronic"], ["Ambient"], True, False),
+        # Tagged genre only, no style.
+        "Cedar Bridge": (["Jazz"], [], True, False),
+        # Ambiguous master match, still counted as tagged.
+        "Mirror Glass": (["Electronic"], ["Techno"], True, True),
+        # Two unambiguous Rock albums for the same exact credit "Rock Pair".
+        "Red Lines Opening": (["Rock"], ["Indie Rock"], True, False),
+        "Second Light": (["Rock"], ["Indie Rock"], True, False),
+        # No match in the local Discogs masters lookup.
+        "Loose Thread": ([], [], False, False),
+        # Matched, but no tags.
+        "Blank Page": ([], [], True, False),
+        "Skip Cue": ([], [], True, False),
+        # Untagged, by the same credit as the Rock albums: an estimate candidate.
+        "Side Road": ([], [], False, False),
+    }
+
+    def tags(name: str) -> tuple[list[str], list[str], bool, bool]:
+        if name in coverage_tags:
+            return coverage_tags[name]
+        genres, styles = next(
+            (
+                (genres, styles)
+                for title, (genres, styles) in labels.items()
+                if title in name
+            ),
+            ([], []),
+        )
+        return genres, styles, name == ROCK_SONG, False
+
     for key in ("records", "expanded_records"):
         names = data[key]["trackName"]
-        data[key]["genres"] = [
-            next((genres for title, (genres, _) in labels.items() if title in name), [])
-            for name in names
-        ]
-        data[key]["styles"] = [
-            next((styles for title, (_, styles) in labels.items() if title in name), [])
-            for name in names
-        ]
+        resolved = [tags(name) for name in names]
+        data[key]["genres"] = [row[0] for row in resolved]
+        data[key]["styles"] = [row[1] for row in resolved]
         data[key]["discogsMasterYear"] = [
             1994 if name == ROCK_SONG else None for name in names
         ]
-        data[key]["matched"] = names.eq(ROCK_SONG)
-        data[key]["ambiguous"] = False
+        data[key]["matched"] = [row[2] for row in resolved]
+        data[key]["ambiguous"] = [row[3] for row in resolved]
     server = make_server("127.0.0.1", 0, lambda environ, start: app(environ, start))
 
     def classic(authorities):
@@ -241,6 +312,69 @@ def test_genre_style_journey(page, browser_route_log):
     expect(
         page.get_by_text("None of your listening in 2023 has local Discogs genre tags.")
     ).to_be_visible()
+
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not [entry for entry in browser_route_log if entry[2] == "blocked"]
+
+
+@pytest.mark.parametrize("page", VIEWPORTS, indirect=True, ids=VIEWPORT_IDS)
+def test_tagged_coverage_journey(page, browser_route_log):
+    """2022 coverage: 50% genre tags, lower style tags, estimate toggle, Back to the panel."""
+    from playwright.sync_api import expect
+
+    page.set_default_timeout(5000)
+    page.get_by_role("link", name="Taste", exact=True).click()
+    expect(page.get_by_role("heading", name="Your top genres in 2024")).to_be_visible()
+    page.get_by_label("Year", exact=True).select_option("2022")
+    expect(page.get_by_role("heading", name="Your top genres in 2022")).to_be_visible()
+
+    page.get_by_text("How much of my music is tagged?", exact=True).click()
+    expect(
+        page.get_by_text(re.compile(r"50% of time tagged: 3\.5 min of 7 min\."))
+    ).to_be_visible()
+    expect(
+        page.get_by_text(re.compile(r"35\.7% of time tagged: 2\.5 min of 7 min\."))
+    ).to_be_visible()
+    genres = page.get_by_role("region", name="Genres", exact=True)
+    expect(
+        genres.get_by_text(
+            re.compile(r"No match in the local Discogs masters lookup\s+2 min, 28\.6%")
+        )
+    ).to_be_visible()
+    expect(
+        page.get_by_text(
+            "0.5 min had multiple possible master matches. That time still counts as tagged if it has tags."
+        )
+    ).to_be_visible()
+    gaps = page.get_by_text("Largest gaps in genre tags", exact=True)
+    gaps.click()
+    expect(
+        gaps.locator("..").get_by_text("Ranked by untagged listening time.")
+    ).to_be_visible()
+
+    estimate_heading = page.get_by_role(
+        "heading", name="Broad artist estimates (not Discogs)"
+    )
+    toggle = page.get_by_label("Show broad artist genre estimates")
+    expect(toggle).not_to_be_checked()
+    expect(estimate_heading).to_be_hidden()
+    toggle.check()
+    expect(estimate_heading).to_be_visible()
+
+    rock = page.get_by_text("Rock: 1 min, 1 play", exact=False)
+    expect(rock).to_be_visible()
+    rock.click()
+    song = page.get_by_role("button", name=re.compile(r"^Side Road")).first
+    expect(song).to_be_visible()
+    song.click()
+    expect(page.get_by_role("heading", name="Side Road", exact=True)).to_be_focused()
+    page.get_by_role("button", name="Back to where you were").click()
+
+    # The estimate panel and its song are restored, with focus back on the song.
+    expect(toggle).to_be_checked()
+    expect(estimate_heading).to_be_visible()
+    expect(rock).to_be_visible()
+    expect(song).to_be_focused()
 
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not [entry for entry in browser_route_log if entry[2] == "blocked"]

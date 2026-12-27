@@ -8,6 +8,7 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 from werkzeug.exceptions import Forbidden
 from werkzeug.middleware.dispatcher import DispatcherMiddleware
 
+from src.dashboard.experience_coverage import coverage
 from src.dashboard.experience_history import history
 from src.dashboard.experience_library import Library
 from src.dashboard.experience_taste import taste
@@ -88,7 +89,7 @@ def create_experience(
 
     @app.get("/api/<name>")
     def summary(name: str):
-        if name not in {"history", "taste", "library", "profile"}:
+        if name not in {"history", "taste", "coverage", "library", "profile"}:
             abort(404)
         params = request.args
         try:
@@ -96,6 +97,8 @@ def create_experience(
                 result = history(data, params)
             elif name == "taste":
                 result = taste(data, params)
+            elif name == "coverage":
+                result = coverage(data, params)
             else:
                 result = (library.search if name == "library" else library.profile)(
                     params
