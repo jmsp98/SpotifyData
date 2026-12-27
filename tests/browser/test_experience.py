@@ -380,6 +380,80 @@ def test_tagged_coverage_journey(page, browser_route_log):
     assert not [entry for entry in browser_route_log if entry[2] == "blocked"]
 
 
+@pytest.mark.parametrize("page", VIEWPORTS, indirect=True, ids=VIEWPORT_IDS)
+def test_taste_pop_rock_history_filter_journey(page, browser_route_log):
+    """Taste style -> 2024 History filtered by Pop Rock -> song profile -> Back to Taste."""
+    from playwright.sync_api import expect
+
+    page.set_default_timeout(5000)
+    page.get_by_role("link", name="Taste", exact=True).click()
+    expect(page.get_by_role("heading", name="Your top genres in 2024")).to_be_visible()
+    page.get_by_role("button", name=re.compile(r"^Rock")).first.click()
+    expect(
+        page.get_by_role("heading", name="Styles found in your Rock listening")
+    ).to_be_visible()
+    page.get_by_role("searchbox", name="Search styles").fill("pop rock")
+    page.get_by_role("button", name=re.compile(r"^Pop Rock")).click()
+    expect(
+        page.get_by_role("heading", name="Pop Rock in your Rock listening")
+    ).to_be_visible()
+
+    explore = page.get_by_role("button", name="Explore 2024 in History", exact=True)
+    expect(page.get_by_role("button", name="Explore 2023 in History")).to_have_count(0)
+    explore.press("Enter")
+
+    # History opens for 2024 with the Pop Rock filter visible and clearable.
+    scope = page.get_by_text("Filtered by Pop Rock (Rock)", exact=True)
+    expect(scope).to_be_visible()
+    expect(page.get_by_label("Year", exact=True)).to_have_value("2024")
+    page.get_by_label("Month", exact=True).select_option("7")
+    expect(page.get_by_text("No qualifying plays in July 2024.")).to_be_visible()
+    page.get_by_label("Month", exact=True).select_option("5")
+    expect(page.get_by_role("heading", name="Top songs in May 2024")).to_be_visible()
+
+    song = page.get_by_role("button", name=re.compile(rf"^{ROCK_SONG}")).first
+    song.focus()
+    song.press("Enter")
+    expect(page.get_by_role("heading", name=ROCK_SONG, exact=True)).to_be_focused()
+    expect(page.get_by_text("song profile · All loaded history")).to_be_visible()
+
+    page.get_by_role("button", name="Back to where you were").click()
+    expect(scope).to_be_visible()
+    expect(page.get_by_label("Month", exact=True)).to_have_value("5")
+    expect(song).to_be_focused()
+
+    page.get_by_role("button", name="Back to Taste").click()
+    expect(
+        page.get_by_role("heading", name="Pop Rock in your Rock listening")
+    ).to_be_visible()
+    expect(explore).to_be_focused()
+
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not [entry for entry in browser_route_log if entry[2] == "blocked"]
+
+
+@pytest.mark.parametrize("page", [VIEWPORTS[0]], indirect=True, ids=VIEWPORT_IDS[:1])
+def test_pop_rock_history_filter_clears(page):
+    """Clear filter removes the Pop Rock constraint and shows the whole 2024 History again."""
+    from playwright.sync_api import expect
+
+    page.set_default_timeout(5000)
+    page.get_by_role("link", name="Taste", exact=True).click()
+    page.get_by_role("button", name=re.compile(r"^Rock")).first.click()
+    page.get_by_role("searchbox", name="Search styles").fill("pop rock")
+    page.get_by_role("button", name=re.compile(r"^Pop Rock")).click()
+    page.get_by_role("button", name="Explore 2024 in History", exact=True).click()
+    scope = page.get_by_text("Filtered by Pop Rock (Rock)", exact=True)
+    expect(scope).to_be_visible()
+
+    page.get_by_label("Month", exact=True).select_option("7")
+    expect(page.get_by_text("No qualifying plays in July 2024.")).to_be_visible()
+    page.get_by_role("button", name="Clear filter", exact=True).click()
+    expect(scope).to_have_count(0)
+    expect(page.get_by_label("Year", exact=True)).to_have_value("2024")
+    expect(page.get_by_role("button", name=re.compile(r"^Signal"))).to_be_visible()
+
+
 @pytest.mark.parametrize("page", [VIEWPORTS[0]], indirect=True, ids=VIEWPORT_IDS[:1])
 def test_album_profile_shows_release_era(page):
     from playwright.sync_api import expect

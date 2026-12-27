@@ -42,6 +42,9 @@
         const years = result.years.map(
             (year) => html`<option value="${String(year)}" ${!allTime && year === result.year ? 'selected' : ''}>${String(year)}</option>`,
         );
+        if (result.year && !result.years.includes(result.year)) {
+            years.push(html`<option value="${result.year}" data-scoped-only selected>${result.year}</option>`);
+        }
         return joined(html, [all, ...years]);
     };
 
@@ -169,7 +172,7 @@
     const controls = (html, result) => {
         const allTime = Boolean(result.allTime);
         const monthControl = allTime ? '' : html.raw(html`<label>Month
-            <select name="month" aria-label="Month" data-field="month" data-focus="history-month">${monthOptions(html, result.month)}</select>
+            <select name="month" aria-label="Month" data-field="month" data-focus="history-month">${!result.month ? html.raw('<option value="" disabled selected>Choose a month</option>') : ''}${monthOptions(html, result.month)}</select>
         </label>`);
         return html`<div class="history-controls">
             <label>Year
@@ -180,13 +183,26 @@
         </div>`;
     };
 
-    const emptyView = (html) => html`<section class="panel">
+    const filterBanner = (html, state) => {
+        if (!state.label) return '';
+        const parent = state.genre ? html` <span class="history-filter-parent">(${String(state.genre)})</span>` : '';
+        return html`<div class="history-filter">
+            <p role="status">Filtered by ${String(state.label)}${html.raw(parent)}</p>
+            <button type="button" class="peak-summary history-return" data-history-return>Back to Taste</button>
+            <button type="button" class="peak-summary history-clear" data-history-clear>Clear filter</button>
+        </div>`;
+    };
+
+    const emptyView = (html, result, state) => html`<section class="panel history-view">
         <p class="eyebrow">History</p>
-        <p class="muted">No qualifying listening has been imported yet.</p>
+        ${html.raw(filterBanner(html, state))}
+        ${html.raw(controls(html, result))}
+        <p class="muted">No qualifying listening has been imported yet${state.label ? ' for this filter' : ''}.</p>
     </section>`;
 
-    const allTimeView = (html, result) => html`<section class="panel history-view history-all-time-view">
+    const allTimeView = (html, result, state) => html`<section class="panel history-view history-all-time-view">
         <p class="eyebrow">History</p>
+        ${html.raw(filterBanner(html, state))}
         ${html.raw(controls(html, result))}
         ${html.raw(busiestSummary(html, result))}
         <div class="chart month-bars annual-bars" style="--years:${result.annual.length}" role="group" aria-label="Listening by year, all time">
@@ -195,10 +211,11 @@
         ${html.raw(chartNote(html, result))}
     </section>`;
 
-    const yearView = (html, profiles, result) => {
+    const yearView = (html, profiles, result, state) => {
         const hasMonth = Boolean(result.month);
         return html`<section class="panel history-view">
             <p class="eyebrow">History</p>
+            ${html.raw(filterBanner(html, state))}
             ${html.raw(controls(html, result))}
             ${html.raw(peakSummary(html, result))}
             <div class="chart month-bars" role="group" aria-label="Monthly listening in ${String(result.year)}">
@@ -211,9 +228,9 @@
         </section>`;
     };
 
-    const render = (html, profiles, result) => {
-        if (!result.years.length) return emptyView(html);
-        return result.allTime ? allTimeView(html, result) : yearView(html, profiles, result);
+    const render = (html, profiles, result, state) => {
+        if (!result.years.length && !result.year) return emptyView(html, result, state);
+        return result.allTime ? allTimeView(html, result, state) : yearView(html, profiles, result, state);
     };
 
     const attachYearClicks = (node, change) => {
@@ -233,8 +250,13 @@
         try {
             const year = state.year || ALL_TIME;
             const params = year === ALL_TIME ? {year} : {year, month: state.month};
+            if (state.label) {
+                params.labelType = state.labelType;
+                params.label = state.label;
+                params.genre = state.genre;
+            }
             const result = await api('history', params);
-            node.innerHTML = render(html, profiles, result);
+            node.innerHTML = render(html, profiles, result, state);
             attachYearClicks(node, change);
         } catch (error) {
             node.innerHTML = html`<section class="panel"><p class="muted" role="alert">${error.message || 'History could not be loaded.'}</p></section>`;

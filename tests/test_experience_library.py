@@ -4,6 +4,8 @@ Histories are generated and run through the real preprocessor and aggregator, so
 the expanded credit rows match production. No real listening history is used.
 """
 
+from datetime import date
+
 import pandas as pd
 import pytest
 
@@ -806,3 +808,46 @@ def test_evidence_has_no_raw_identifiers_or_revisions():
         "styles",
         "masterYear",
     }
+
+
+def test_song_profile_reports_observed_dates_including_a_final_short_listen():
+    """Year-scoped song profile keeps first and monthly scope, but last observed spans all history."""
+    library = _library(
+        [
+            _play("2019-05-01T10:00:00Z", 60_000, "Band", "Song"),
+            _play("2021-06-01T10:00:00Z", 60_000, "Band", "Song"),
+            _play("2022-06-01T10:00:00Z", 60_000, "Band", "Other"),
+            _play("2024-03-10T10:00:00Z", 5_000, "Band", "Song"),
+        ]
+    )
+
+    profile = library.profile(
+        {"kind": "song", "artist": "Band", "track": "Song", "year": "2021"}
+    )
+
+    assert profile["minutes"] == 1.0
+    assert profile["plays"] == 1
+    assert profile["firstHeard"] == "2019-05-01"
+    assert profile["lastHeard"] == "2024-03-10"
+    assert profile["months"] == [{"month": "2021-06", "minutes": 1.0, "plays": 1}]
+    expected_gap = max(
+        (date(2021, 6, 1) - date(2019, 5, 1)).days,
+        (date(2024, 3, 10) - date(2021, 6, 1)).days,
+    )
+    assert profile["longestGapDays"] == expected_gap
+
+
+def test_longest_gap_is_none_when_fewer_than_two_dates_are_observed():
+    """Several observations on one UTC day count as a single observed date."""
+    library = _library(
+        [
+            _play("2020-01-01T08:00:00Z", 60_000, "Solo", "Once"),
+            _play("2020-01-01T20:00:00Z", 5_000, "Solo", "Once"),
+        ]
+    )
+
+    profile = library.profile({"kind": "artist", "artist": "Solo"})
+
+    assert profile["firstHeard"] == "2020-01-01"
+    assert profile["lastHeard"] == "2020-01-01"
+    assert profile["longestGapDays"] is None

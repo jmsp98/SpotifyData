@@ -4,6 +4,11 @@ breakdown, and that month's top songs and artists.
 Totals use unexpanded pipeline records. A qualifying play is a record whose reported
 duration is from MIN_PLAY_MS to MAX_PLAY_MS inclusive. Dates use the UTC record end
 timestamp, so weekdays and calendar days are UTC too.
+
+An optional label scope (``labelType``, ``label`` and ``genre``) narrows totals to
+qualifying plays whose unexpanded record carries the label, using the same label rules
+as the Taste view. Standard year choices stay unfiltered; a Taste hand-off can
+also open a year with only short listens for the label.
 """
 
 import calendar
@@ -13,23 +18,28 @@ from collections.abc import Mapping
 import numpy as np
 import pandas as pd
 
+from src.dashboard.experience_taste import LABEL_TYPES, selection_mask
+from src.dashboard.genre_clock import ALL_CLASSIFIED, label_options
 from src.pipeline.constants import MAX_PLAY_MS, MIN_PLAY_MS
 
 TOP_LIMIT = 10
 ALL_TIME = "all"
+DEFAULT_LABEL_TYPE = "genres"
 MS_PER_MINUTE = 60_000
 MS_PER_SECOND = 1_000
 _YEAR_PATTERN = re.compile(r"\d{4}")
 _MONTH_PATTERN = re.compile(r"\d{1,2}")
-_PLAY_COLUMNS = [
-    "ms",
-    "artistName",
-    "trackName",
-    "year",
-    "month",
-    "day",
-    "weekday",
-]
+_DATED_COLUMNS = {
+    "ms": "int64",
+    "artistName": "object",
+    "trackName": "object",
+    "year": "int64",
+    "month": "int64",
+    "day": "int64",
+    "weekday": "int64",
+    "qualifies": "bool",
+    "inScope": "bool",
+}
 
 
 def history(data: dict, params: Mapping[str, str]) -> dict:
@@ -43,37 +53,49 @@ def history(data: dict, params: Mapping[str, str]) -> dict:
     listening. Songs, artists, weekdays and days are scoped to the selected month only.
     Weekdays and days are empty when no month is selected.
 
+    An optional label scope applies when ``label`` or ``genre`` is given. ``labelType``
+    is ``genres`` (default) or ``styles``, ``label`` defaults to all classified listening,
+    and ``genre`` (a parent genre) is only accepted with ``styles``. The scope narrows
+    every total, but ``years`` still lists the unfiltered observed years. A year with no
+    scoped qualifying plays returns an empty view when it is observed or has scoped dated
+    records.
+
     :param data: Pipeline outputs; ``records`` is the unexpanded records frame
-    :param params: Optional ``year`` (four digits, or ``all``) and ``month`` (1 to 12) as text
+    :param params: Optional ``year`` (four digits, or ``all``), ``month`` (1 to 12),
+        ``labelType``, ``label`` and ``genre`` as text
     :return: Dictionary with years, year, month, selectedMonth (``YYYY-MM`` or None),
-        allTime, peakMonth, months, annual, busiestYear, rules, weekdays, days, songs and artists
-    :raises ValueError: If a parameter is malformed, out of range, or names an unobserved year
+        allTime, peakMonth, months, annual, busiestYear, rules, weekdays, days, songs,
+        artists and scope (the label scope, or None when unfiltered)
+    :raises ValueError: If a parameter is malformed, out of range, names an unobserved year,
+        or names a label or genre absent from the included records
     """
     year_text = _clean_text(params.get("year"))
     month_text = _clean_text(params.get("month"))
+    records = data.get("records")
+    scope_mask, scope = _label_scope(records, params)
     if year_text is not None and year_text.lower() == ALL_TIME:
-        return _all_time(data.get("records"))
+        return _all_time(records, scope_mask, scope)
     requested_year = _parse_int(year_text, _YEAR_PATTERN, "year")
     requested_month = _parse_int(month_text, _MONTH_PATTERN, "month")
     if requested_month is not None and not 1 <= requested_month <= 12:
         raise ValueError("month must be between 1 and 12")
 
-    plays = _qualifying_plays(data.get("records"))
-    years = sorted({int(value) for value in plays["year"].unique()})
-    if not years:
-        if requested_year is not None:
-            raise ValueError(f"no listening recorded for year {requested_year}")
-        return _empty_response()
+    dated = _dated_records(records, scope_mask)
+    plays = dated.loc[dated["qualifies"]]
+    years = _sorted_years(plays)
     if requested_year is None:
+        if not years:
+            return _empty_response(scope)
         requested_year = years[-1]
-    elif requested_year not in years:
+    elif requested_year not in _selectable_years(years, dated, scope):
         raise ValueError(f"no listening recorded for year {requested_year}")
 
-    year_plays = plays.loc[plays["year"] == requested_year]
+    scoped = plays.loc[plays["inScope"]]
+    year_plays = scoped.loc[scoped["year"] == requested_year]
     months = _month_totals(year_plays)
     peak = _peak_month(months)
     month = requested_month if requested_month is not None else peak
-    scope = (
+    scope_plays = (
         year_plays.loc[year_plays["month"] == month] if month else year_plays.iloc[0:0]
     )
     return {
@@ -87,25 +109,34 @@ def history(data: dict, params: Mapping[str, str]) -> dict:
         "annual": [],
         "busiestYear": None,
         "rules": _rules(),
-        "weekdays": _weekday_totals(scope) if month else [],
-        "days": _day_totals(scope, requested_year, month) if month else [],
-        "songs": _top_songs(scope),
-        "artists": _top_artists(scope),
+        "weekdays": _weekday_totals(scope_plays) if month else [],
+        "days": _day_totals(scope_plays, requested_year, month) if month else [],
+        "songs": _top_songs(scope_plays),
+        "artists": _top_artists(scope_plays),
+        "scope": scope,
     }
 
 
-def _all_time(records: pd.DataFrame | None) -> dict:
+def _all_time(
+    records: pd.DataFrame | None,
+    scope_mask: pd.Series | None,
+    scope: dict | None,
+) -> dict:
     """Build the all-time response: annual series over the observed span and busiest year.
 
     :param records: Unexpanded pipeline records, or None when absent
+    :param scope_mask: Label mask aligned with records, or None when unfiltered
+    :param scope: Label scope to echo in the response, or None when unfiltered
     :return: Response with ``allTime`` true, ``annual`` entries for every year from the
         first to the last observed year, and ``busiestYear``
     """
-    plays = _qualifying_plays(records)
-    observed = sorted({int(value) for value in plays["year"].unique()})
+    dated = _dated_records(records, scope_mask)
+    plays = dated.loc[dated["qualifies"]]
+    observed = _sorted_years(plays)
     if not observed:
-        return _empty_response()
-    annual = _annual_totals(plays, range(observed[0], observed[-1] + 1))
+        return _empty_response(scope)
+    scoped = plays.loc[plays["inScope"]]
+    annual = _annual_totals(scoped, range(observed[0], observed[-1] + 1))
     busiest = _busiest_year(annual)
     for entry in annual:
         entry["busiest"] = entry["year"] == busiest
@@ -124,6 +155,7 @@ def _all_time(records: pd.DataFrame | None) -> dict:
         "days": [],
         "songs": [],
         "artists": [],
+        "scope": scope,
     }
 
 
@@ -200,15 +232,57 @@ def _parse_int(text: str | None, pattern: re.Pattern[str], name: str) -> int | N
     return int(text)
 
 
-def _qualifying_plays(records: pd.DataFrame | None) -> pd.DataFrame:
-    """Keep records with a valid UTC end timestamp and a duration from MIN_PLAY_MS to MAX_PLAY_MS.
+def _label_scope(
+    records: pd.DataFrame | None, params: Mapping[str, str]
+) -> tuple[pd.Series | None, dict | None]:
+    """Build the optional label scope using the Taste label rules.
+
+    The scope is inactive unless ``label`` or ``genre`` is given. A ``genre`` parent is
+    only accepted with ``labelType`` styles, and it narrows the same unexpanded records.
 
     :param records: Unexpanded pipeline records, or None when absent
-    :return: Frame with ``ms``, ``artistName``, ``trackName``, ``year``, ``month``, ``day``
-        and ``weekday`` columns; weekday is 0 for Monday
+    :param params: Query parameters
+    :return: Mask aligned with records and the echoed scope, or (None, None) when unfiltered
+    :raises ValueError: If labelType is unknown, genre is misused, or a label or genre is
+        absent from the included records
+    """
+    label_type = _clean_text(params.get("labelType")) or DEFAULT_LABEL_TYPE
+    if label_type not in LABEL_TYPES:
+        raise ValueError(f"labelType must be one of: {', '.join(LABEL_TYPES)}")
+    label = _clean_text(params.get("label"))
+    genre = _clean_text(params.get("genre"))
+    if label is None and genre is None:
+        return None, None
+    if genre is not None and label_type != "styles":
+        raise ValueError("genre can only be used with labelType styles")
+    frame = records if records is not None else pd.DataFrame()
+    selected_label = label or ALL_CLASSIFIED
+    if selected_label != ALL_CLASSIFIED and selected_label not in label_options(
+        frame, label_type
+    ):
+        raise ValueError("label is not present in the included records")
+    if genre is not None and genre not in label_options(frame, "genres"):
+        raise ValueError("genre is not present in the included records")
+    mask = selection_mask(frame, label_type, selected_label, genre)
+    scope = {"labelType": label_type, "label": label, "genre": genre}
+    return mask, scope
+
+
+def _dated_records(
+    records: pd.DataFrame | None, scope_mask: pd.Series | None
+) -> pd.DataFrame:
+    """Keep records with a valid UTC end timestamp and flag qualifying and in-scope plays.
+
+    Scoped short listens are kept to recognise years offered by Taste. Qualifying
+    means a duration from MIN_PLAY_MS to MAX_PLAY_MS inclusive.
+
+    :param records: Unexpanded pipeline records, or None when absent
+    :param scope_mask: Label mask aligned with records, or None when unfiltered
+    :return: Frame with ``ms``, ``artistName``, ``trackName``, ``year``, ``month``, ``day``,
+        ``weekday`` (0 for Monday), ``qualifies`` and ``inScope`` columns
     """
     if records is None or records.empty:
-        return pd.DataFrame(columns=_PLAY_COLUMNS)
+        return _empty_dated()
     timestamps = pd.to_datetime(
         (
             records["timestamp"]
@@ -223,25 +297,67 @@ def _qualifying_plays(records: pd.DataFrame | None) -> pd.DataFrame:
     finite = pd.Series(
         np.isfinite(durations.to_numpy(dtype=float)), index=records.index
     )
-    mask = (
-        timestamps.notna()
-        & durations.ge(MIN_PLAY_MS)
-        & durations.le(MAX_PLAY_MS)
-        & finite
+    dated = timestamps.notna()
+    qualifies = dated & durations.ge(MIN_PLAY_MS) & durations.le(MAX_PLAY_MS) & finite
+    in_scope = (
+        pd.Series(True, index=records.index) if scope_mask is None else scope_mask
     )
-    kept = records.loc[mask]
-    ends = timestamps.loc[mask]
+    keep = qualifies
+    if scope_mask is not None:
+        keep = keep | (
+            dated & finite & in_scope & durations.gt(0) & durations.lt(MIN_PLAY_MS)
+        )
+    kept = records.loc[keep]
+    ends = timestamps.loc[keep]
+    ms = durations.loc[keep]
     return pd.DataFrame(
         {
-            "ms": durations.loc[mask].astype("int64").to_numpy(),
+            "ms": ms.astype("int64").to_numpy(),
             "artistName": _text_column(kept, "artistName"),
             "trackName": _text_column(kept, "trackName"),
             "year": ends.dt.year.astype("int64").to_numpy(),
             "month": ends.dt.month.astype("int64").to_numpy(),
             "day": ends.dt.day.astype("int64").to_numpy(),
             "weekday": ends.dt.day_of_week.astype("int64").to_numpy(),
+            "qualifies": qualifies.loc[keep].to_numpy(dtype=bool),
+            "inScope": in_scope.loc[keep].to_numpy(dtype=bool),
         }
     )
+
+
+def _empty_dated() -> pd.DataFrame:
+    """Return an empty dated-records frame with the expected column types.
+
+    :return: Zero-row frame with the columns from ``_DATED_COLUMNS``
+    """
+    return pd.DataFrame(
+        {column: pd.Series(dtype=dtype) for column, dtype in _DATED_COLUMNS.items()}
+    )
+
+
+def _sorted_years(plays: pd.DataFrame) -> list[int]:
+    """List the distinct years present in a frame, oldest first.
+
+    :param plays: Frame with a ``year`` column
+    :return: Sorted list of years
+    """
+    return sorted({int(value) for value in plays["year"].unique()})
+
+
+def _selectable_years(
+    years: list[int], dated: pd.DataFrame, scope: dict | None
+) -> set[int]:
+    """Years a request may name: observed years, plus scoped dated years under a filter.
+
+    :param years: Unfiltered observed years
+    :param dated: Dated records with ``year`` and ``inScope`` columns
+    :param scope: Label scope, or None when unfiltered
+    :return: Set of years accepted for an explicit ``year`` parameter
+    """
+    selectable = set(years)
+    if scope is not None:
+        selectable |= {int(value) for value in dated.loc[dated["inScope"], "year"]}
+    return selectable
 
 
 def _text_column(records: pd.DataFrame, column: str) -> list[str]:
@@ -411,9 +527,10 @@ def _minutes(ms: int) -> float:
     return round(ms / MS_PER_MINUTE, 2)
 
 
-def _empty_response() -> dict:
+def _empty_response(scope: dict | None = None) -> dict:
     """Return the response shape used when no qualifying listening exists.
 
+    :param scope: Label scope to echo, or None when unfiltered
     :return: Response with no years, no selected month and empty lists
     """
     months = [{"month": month, "minutes": 0.0, "plays": 0} for month in range(1, 13)]
@@ -432,4 +549,5 @@ def _empty_response() -> dict:
         "days": [],
         "songs": [],
         "artists": [],
+        "scope": scope,
     }

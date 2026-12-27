@@ -18,6 +18,8 @@
     let active;
     let generation = 0;
     let controller;
+    let tasteReturn;
+    let returnFocus;
 
     function profiles(rows, group = 'list', year, origin) {
         if (!rows.length) return html.raw('<p class="muted">Nothing to show for this selection.</p>');
@@ -52,7 +54,7 @@
         render(key, false, caret);
     }
 
-    async function render(key, moveToHeading = false, caret) {
+    async function render(key, moveToHeading = false, caret, returnScroll) {
         const previousFocus = document.activeElement;
         const view = active;
         const stamp = ++generation;
@@ -83,7 +85,10 @@
         root.querySelector('.intro + div')?.remove();
         root.append(node);
         root.setAttribute('aria-busy', 'false');
-        if (!root.hidden && restoreFocus) {
+        if (!root.hidden && returnScroll != null) {
+            focusIn(root, key);
+            window.scrollTo(0, returnScroll);
+        } else if (!root.hidden && restoreFocus) {
             if (!focusIn(root, key) && view === 'taste') {
                 root.querySelector('#taste-title')?.focus();
             }
@@ -97,6 +102,10 @@
         const hash = location.hash.slice(1);
         const view = Object.hasOwn(states, hash) ? hash : 'history';
         if (view === active && !stack.length) return;
+        if (active === 'history' && view !== 'history' && tasteReturn) {
+            states.history = tasteReturn.history;
+            tasteReturn = undefined;
+        }
         stack.length = 0;
         profile.hidden = true;
         profile.replaceChildren();
@@ -106,7 +115,9 @@
             if (link.dataset.view === active) link.setAttribute('aria-current', 'page');
             else link.removeAttribute('aria-current');
         });
-        render(null, true);
+        const destination = view === 'taste' ? returnFocus : undefined;
+        returnFocus = undefined;
+        render(destination?.key, true, undefined, destination?.scroll);
     }
 
     async function openProfile(button) {
@@ -160,6 +171,22 @@
             if (entry && !entry.view.hasAttribute('aria-busy')) renderProfile(entry, button.dataset.profileScope, true);
         } else if (button.dataset.profile) {
             openProfile(button);
+        } else if (button.hasAttribute('data-history-scope') && active === 'taste') {
+            tasteReturn = {key: button.dataset.focus, scroll: window.scrollY, history: {...states.history}};
+            const {year, labelType, label, genre} = button.dataset;
+            states.history = {year, month: null, labelType, label, genre};
+            location.hash = 'history';
+        } else if (button.hasAttribute('data-history-return') && active === 'history' && tasteReturn) {
+            states.history = tasteReturn.history;
+            returnFocus = tasteReturn;
+            tasteReturn = undefined;
+            location.hash = 'taste';
+        } else if (button.hasAttribute('data-history-clear') && active === 'history') {
+            tasteReturn = undefined;
+            button.focus();
+            // A Taste year may contain only short listens, outside normal History.
+            const scopedOnly = root.querySelector('[data-scoped-only]:checked');
+            change({labelType: null, label: null, genre: null, year: scopedOnly ? 'all' : states.history.year}, 'history-year');
         } else if (button.dataset.month && active === 'history') {
             change({year: button.dataset.year, month: button.dataset.month}, button.dataset.focus);
         }

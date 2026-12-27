@@ -232,10 +232,11 @@
 
   function evolutionMarkup(result, year) {
     const rows = result.evolution;
-    const labelName = result.selection.style || result.selection.genre;
     const labelType = result.selection.labelType === "styles" ? "styles" : "genres";
+    const labelName = result.selection.label;
     const annual = annualRows(rows);
     const maxMinutes = Math.max(0, ...annual.map((row) => row.labelMinutes));
+    const scopeGenre = result.selection.genre || "";
     const items = annual
       .map((row) => {
         const minutesCell = row.empty
@@ -244,11 +245,16 @@
         const shareCell = row.share === null
           ? `<span class="muted">No listening</span>`
           : `${bar(row.share, 1)}<span class="taste-cell-value">${share(row.share)}</span>`;
+        // Only rows with positive label minutes get an explore control. Share is unaffected.
+        const explore = !row.empty && row.labelMinutes > 0
+          ? `<button type="button" class="peak-summary taste-explore" data-history-scope data-year="${esc(row.year)}" data-label-type="${esc(labelType)}" data-label="${esc(labelName)}" data-genre="${labelType === "styles" ? esc(scopeGenre) : ""}" data-focus="taste-history-${esc(row.year)}">Explore ${esc(row.year)} in History</button>`
+          : "";
         return `<li class="taste-year${row.empty ? " is-empty" : ""}${row.year === year ? " is-current" : ""}">
           <span class="taste-year-name">${row.year}</span>
           <span class="taste-cell"><span class="taste-cell-label">Listening time</span>${minutesCell}</span>
           <span class="taste-cell"><span class="taste-cell-label">Share of all listening</span>${shareCell}</span>
           <span class="taste-cell taste-cell-coverage"><span class="taste-cell-label">Tagged coverage</span>${coverageMarkup(row)}</span>
+          ${explore}
         </li>`;
       })
       .join("");
