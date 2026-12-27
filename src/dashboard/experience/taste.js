@@ -83,9 +83,17 @@
     return (rows || []).find((row) => row.label === label) || null;
   }
 
+  // Bar width as a percentage of the largest value in the list. Zero has no bar.
+  const barLength = (value, max) =>
+    max > 0 && value > 0 ? `${Math.min(100, (value / max) * 100).toFixed(1)}%` : "0%";
+  const bar = (value, max) =>
+    `<span class="taste-bar" aria-hidden="true"><span class="taste-bar-fill" style="--length: ${barLength(value, max)}"></span></span>`;
+
   // Ranked label list. Only the first few rows show until a search is typed.
+  // Each row is a button with a horizontal bar; exact figures are visible text.
   function rankMarkup(rows, field, focusPrefix, selected, caption) {
     if (!rows.length) return `<p class="muted">Nothing labelled in this selection.</p>`;
+    const maxShare = Math.max(0, ...rows.map((row) => row.share ?? 0));
     const items = rows
       .map((row, index) => {
         const isSelected = row.label === selected;
@@ -97,6 +105,7 @@
               <span><span class="taste-figure-label">Minutes</span> ${minutes(row.minutes)}</span>
               <span><span class="taste-figure-label">Share of all listening</span> ${share(row.share)}</span>
             </span>
+            ${bar(row.share, maxShare)}
           </button>
         </li>`;
       })
@@ -109,6 +118,7 @@
         </label>
         <p id="taste-search-status" class="muted" role="status">Showing ${shown} of ${total}.</p>
       </div>
+      <p class="muted taste-scale">Bars compare the ${esc(caption)} in this list.</p>
       <ol class="taste-rank" role="list">${items}</ol>`;
   }
 
@@ -175,21 +185,82 @@
     </section>`;
   }
 
+
+  // Every year from the first to the last with listening. A year with no listening stays
+  // as an empty row, so a gap reads as "No listening", never as a zero bar.
+  function annualRows(rows) {
+    if (!rows.length) return [];
+    const byYear = new Map(rows.map((row) => [row.year, row]));
+    const years = rows.map((row) => row.year);
+    const out = [];
+    for (let year = Math.min(...years); year <= Math.max(...years); year += 1) {
+      const row = byYear.get(year);
+      if (row && row.allMinutes > 0) {
+        out.push({ ...row, empty: false, tagged: Math.max(0, row.allMinutes - row.unlabelledMinutes) });
+      } else {
+        out.push({ year, labelMinutes: 0, allMinutes: 0, unlabelledMinutes: 0, tagged: 0, share: null, empty: true });
+      }
+    }
+    return out;
+  }
+
+  // Tagged coverage: tagged and untagged listening split one whole year, so the two never overlap.
+  function coverageMarkup(row) {
+    if (row.empty) return `<span class="muted">No listening</span>`;
+    if (row.tagged <= 0) return `<span class="taste-coverage-text">No tagged listening</span>`;
+    const taggedShare = row.tagged / row.allMinutes;
+    return `<span class="taste-coverage" aria-hidden="true"><span class="taste-coverage-tagged" style="--length: ${barLength(taggedShare, 1)}"></span></span>
+      <span class="taste-coverage-text">${share(taggedShare)} tagged, ${share(1 - taggedShare)} untagged</span>`;
+  }
+
+  // Finding for the selected year against the last earlier year with listening.
+  function evolutionFinding(rows, year, labelName, tagType) {
+    const current = rows.find((row) => row.year === year);
+    if (!current || !(current.allMinutes > 0)) return `<p>No listening in ${year} to compare.</p>`;
+    if (current.unlabelledMinutes >= current.allMinutes) return `<p>No ${tagType} tags are available for this comparison in ${year}.</p>`;
+    if (!(current.labelMinutes > 0)) return `<p>No listening tagged ${esc(labelName)} in ${year}.</p>`;
+    const previous = rows.filter((row) => row.year < year && row.allMinutes > row.unlabelledMinutes && row.share !== null).at(-1);
+    if (!previous || current.share === null) return "";
+    const direction = (difference) => (difference > 0 ? "rose" : difference < 0 ? "fell" : "stayed the same");
+    const displayShare = (value) => Math.round(value * 1000);
+    const displayMinutes = (value) => Math.round(value * 10);
+    return `<p>Compared with ${previous.year}, listening time ${direction(displayMinutes(current.labelMinutes) - displayMinutes(previous.labelMinutes))} and its share ${direction(displayShare(current.share) - displayShare(previous.share))}.</p>`;
+  }
+
   function evolutionMarkup(result, year) {
     const rows = result.evolution;
-    const current = rows.find(row => row.year === year);
-    const previous = rows.filter(row => row.year < year && row.share !== null).at(-1);
-    let finding = "";
-    if (current?.share != null && previous) {
-      const direction = (difference) => difference > 0 ? "rose" : difference < 0 ? "fell" : "stayed the same";
-      const displayShare = value => Math.round(value * 1000);
-      const displayMinutes = value => Math.round(value * 10);
-      finding = `<p>Compared with ${previous.year}, listening time ${direction(displayMinutes(current.labelMinutes) - displayMinutes(previous.labelMinutes))} and its share ${direction(displayShare(current.share) - displayShare(previous.share))}.</p>`;
-    }
-    const cells = rows.map(row => `<tr><th scope="row">${row.year}</th><td>${minutes(row.labelMinutes)}</td><td>${share(row.share)}</td></tr>`).join("");
+    const labelName = result.selection.style || result.selection.genre;
+    const labelType = result.selection.labelType === "styles" ? "styles" : "genres";
+    const annual = annualRows(rows);
+    const maxMinutes = Math.max(0, ...annual.map((row) => row.labelMinutes));
+    const items = annual
+      .map((row) => {
+        const minutesCell = row.empty
+          ? `<span class="muted">No listening</span>`
+          : `${bar(row.labelMinutes, maxMinutes)}<span class="taste-cell-value">${minutes(row.labelMinutes)}</span>`;
+        const shareCell = row.share === null
+          ? `<span class="muted">No listening</span>`
+          : `${bar(row.share, 1)}<span class="taste-cell-value">${share(row.share)}</span>`;
+        return `<li class="taste-year${row.empty ? " is-empty" : ""}${row.year === year ? " is-current" : ""}">
+          <span class="taste-year-name">${row.year}</span>
+          <span class="taste-cell"><span class="taste-cell-label">Listening time</span>${minutesCell}</span>
+          <span class="taste-cell"><span class="taste-cell-label">Share of all listening</span>${shareCell}</span>
+          <span class="taste-cell taste-cell-coverage"><span class="taste-cell-label">Tagged coverage</span>${coverageMarkup(row)}</span>
+        </li>`;
+      })
+      .join("");
+    const exactRows = annual
+      .map((row) => `<tr><th scope="row">${row.year}</th><td>${row.empty ? "No listening" : minutes(row.labelMinutes)}</td><td>${row.share === null ? "No listening" : share(row.share)}</td><td>${row.empty ? "No listening" : minutes(row.tagged)}</td><td>${row.empty ? "No listening" : minutes(row.allMinutes - row.tagged)}</td></tr>`)
+      .join("");
     return `<section class="panel taste-panel" aria-labelledby="taste-evolution-title">
-      <h3 id="taste-evolution-title" class="eyebrow">How it changed</h3>${finding}
-      <table class="taste-evolution"><thead><tr><th scope="col">Year</th><th scope="col">Listening time</th><th scope="col">Share of all listening</th></tr></thead><tbody>${cells}</tbody></table>
+      <h3 id="taste-evolution-title" class="eyebrow">How it changed</h3>
+      <div class="taste-finding-small">${evolutionFinding(rows, year, labelName, labelType.slice(0, -1))}</div>
+      <p class="muted taste-legend">Tagged means the listening has at least one ${labelType.replace(/s$/, "")} tag. Shares include untagged time in the total. Share and coverage bars run from 0 to 100%.</p>
+      <ol class="taste-annual" aria-label="Listening by year">${items}</ol>
+      <details class="taste-exact">
+        <summary>Exact values by year</summary>
+        <table class="taste-evolution"><thead><tr><th scope="col">Year</th><th scope="col">Listening time</th><th scope="col">Share of all listening</th><th scope="col">Tagged listening</th><th scope="col">Untagged listening</th></tr></thead><tbody>${exactRows}</tbody></table>
+      </details>
     </section>`;
   }
 
@@ -210,9 +281,16 @@
     const cells = hours
       .map((row, hour) => {
         const pressed = hour === selectedHour;
-        const label = `${pad(hour)}:00 UTC. ${minutes(row.labelMinutes)}, ${share(row.share)} of listening in that hour.`;
-        return `<button type="button" class="taste-hour${pressed ? " is-selected" : ""}" data-field="tasteHour" data-value="${hour}" data-focus="taste-hour-${hour}" aria-pressed="${pressed}" aria-label="${esc(label)}">${pad(hour)}</button>`;
+        const label = row.share === null
+          ? `${pad(hour)}:00 UTC. No listening in that hour.`
+          : `${pad(hour)}:00 UTC. ${minutes(row.labelMinutes)}, ${share(row.share)} of listening in that hour.`;
+        return `<li><button type="button" class="taste-hour${pressed ? " is-selected" : ""}" data-field="tasteHour" data-value="${hour}" data-focus="taste-hour-${hour}" aria-pressed="${pressed}" aria-label="${esc(label)}">
+          <span class="taste-hour-meter${row.share === null ? " is-empty" : ""}" aria-hidden="true"><i style="--length:${barLength(row.share, 1)}"></i></span><span class="taste-hour-name" aria-hidden="true">${pad(hour)}</span>
+        </button></li>`;
       })
+      .join("");
+    const exactHours = hours
+      .map((row, hour) => `<tr><th scope="row">${pad(hour)}:00</th><td>${row.share === null ? "No listening" : minutes(row.labelMinutes)}</td><td>${row.share === null ? "No listening" : share(row.share)}</td></tr>`)
       .join("");
     let hourDetail = `<p class="muted">Pick an hour to see its songs.</p>`;
     if (result.hour) {
@@ -221,18 +299,23 @@
           <h4>${pad(result.hour.hour)}:00 UTC in ${esc(year)}</h4>
           <p class="muted">${minutes(result.hour.labelMinutes)} of ${minutes(result.hour.allMinutes)} listening (${share(result.hour.share)}).</p>
           ${songs.length
-            ? `<div class="taste-profiles">${profiles(songs, "taste-hour", year)}</div>`
+            ? `<details class="taste-disclosure" open><summary>Songs in this hour</summary><div class="taste-profiles">${profiles(songs, "taste-hour", year)}</div></details>`
             : `<p class="muted">No songs contributed listening in this hour.</p>`}
         </div>`;
     }
     return `<section class="panel taste-panel" aria-labelledby="taste-time-title">
       <h3 id="taste-time-title" class="eyebrow">When do I listen to it? (UTC)</h3>
+      <p class="muted">Each bar shows the selected label's share of all listening in that hour, on a 0 to 100% scale. A dotted baseline means no listening.</p>
       <div class="taste-controls">
         <label class="taste-control"><span>Days</span>
           <select aria-label="Days" data-field="tasteDays" data-focus="taste-days">${dayOptions}</select>
         </label>
       </div>
-      <div class="taste-hours" role="group" aria-label="Hours of the day">${cells}</div>
+      <div class="taste-hours" role="group" aria-label="Hours of the day"><ol class="taste-hour-list">${cells}</ol></div>
+      <details class="taste-exact">
+        <summary>Exact values by hour</summary>
+        <table class="taste-hour-table"><thead><tr><th scope="col">Hour (UTC)</th><th scope="col">Listening time</th><th scope="col">Share of that hour</th></tr></thead><tbody>${exactHours}</tbody></table>
+      </details>
       ${hourDetail}
     </section>`;
   }
@@ -243,8 +326,10 @@
       ? profiles(songs, "taste-songs", year)
       : `<p class="muted">No songs for this selection.</p>`;
     return `<section class="panel taste-panel" aria-labelledby="taste-songs-title">
-      <h3 id="taste-songs-title" class="eyebrow">Songs behind this listening</h3>
-      <div class="taste-profiles">${body}</div>
+      <details class="taste-disclosure">
+        <summary><h3 id="taste-songs-title" class="eyebrow">Songs behind this listening</h3></summary>
+        <div class="taste-profiles">${body}</div>
+      </details>
     </section>`;
   }
 
@@ -323,7 +408,7 @@
     const view = Object.assign({}, result, { selection });
     const detail = selection.genre ? stylesSection(view) : genresSection(view);
     // The host returns trusted raw markup; the html tag unwraps it into a string.
-    const rowProfiles = (rows, group, y) => html`${profiles(rows, group, y)}`;
+    const rowProfiles = (rows, group, y) => html`${profiles(rows, group, y, {genre: selection.genre, style: selection.style})}`;
 
     node.innerHTML = `<section class="panel taste-view" aria-labelledby="taste-title">
       <p class="eyebrow">Taste</p>
@@ -332,7 +417,7 @@
       ${years.length ? `<div class="taste-controls">${yearMarkup(years, year)}</div>` : ""}
       ${trailMarkup(view)}
       ${detail}
-      ${selection.genre ? `${songsSection(view, year, rowProfiles)}${evolutionMarkup(view, year)}${timeMarkup(view, year, rowProfiles)}` : ""}
+      ${selection.genre ? `${evolutionMarkup(view, year)}${timeMarkup(view, year, rowProfiles)}${songsSection(view, year, rowProfiles)}` : ""}
       ${!selection.genre && browse.genres.length ? `<p class="muted">${share(browse.classifiedMinutes / browse.allMinutes)} of this year's listening has genre tags. Tags may overlap.</p>` : ""}
     </section>`;
     node.setAttribute("aria-busy", "false");

@@ -273,6 +273,24 @@ def test_evolution_counts_each_record_once_by_utc_end_year(data: dict) -> None:
     assert rows[2024]["share"] == pytest.approx(3.0 / 49.0)
 
 
+def test_evolution_distinguishes_more_minutes_from_a_growing_share() -> None:
+    records = pd.DataFrame(
+        {
+            "timestamp": ["2023-06-01T10:00:00Z"] * 2 + ["2024-06-01T10:00:00Z"] * 2,
+            "msPlayed": [1_200_000, 1_200_000, 3_600_000, 3_600_000],
+            "artistName": ["A", "B", "A", "B"],
+            "trackName": ["One", "Two", "One", "Two"],
+            "genres": [["Rock", "Pop"], [], ["Rock", "Pop"], []],
+        }
+    )
+
+    rows = taste({"records": records}, {"label": "Rock"})["evolution"]
+
+    assert [row["labelMinutes"] for row in rows] == [20, 60]
+    assert [row["share"] for row in rows] == [0.5, 0.5]
+    assert [row["unlabelledMinutes"] for row in rows] == [20, 60]
+
+
 def test_evolution_ignores_hour_days_and_month_filters(data: dict) -> None:
     plain = taste(data, {"label": "Indie", "labelType": "genres"})
     filtered = taste(

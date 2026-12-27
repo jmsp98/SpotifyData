@@ -542,3 +542,267 @@ def test_release_era_is_only_on_album_profiles():
     assert "releaseEra" not in library.profile(
         {"kind": "song", "artist": "Band", "track": "One"}
     )
+
+
+def _library_with_enrichment(
+    rows: list[dict], enrichment: dict[tuple, dict]
+) -> Library:
+    """Attach synthetic Discogs enrichment columns per (artist, album) pair.
+
+    Columns mirror discogs_enrichment output (matched, ambiguous, genres, styles,
+    discogsMasterYear). Pairs absent from enrichment get unavailable flags.
+
+    :param rows: Raw records
+    :param enrichment: (original artist, album) to enrichment values
+    :return: Library whose expanded credits carry the enrichment columns
+    """
+    prepared = DataPreprocessor().process(pd.DataFrame(rows))
+    frame = Aggregator(prepared.all_plays, prepared.valid_plays).compute_all()
+    frame = frame.expanded_records_df.copy()
+    pairs = list(zip(frame["originalArtistName"], frame["albumName"]))
+    defaults = {"matched": None, "ambiguous": None, "genres": [], "styles": []}
+    values = [enrichment.get(pair, {}) for pair in pairs]
+    frame["matched"] = [item.get("matched", defaults["matched"]) for item in values]
+    frame["ambiguous"] = [
+        item.get("ambiguous", defaults["ambiguous"]) for item in values
+    ]
+    frame["genres"] = [item.get("genres", defaults["genres"]) for item in values]
+    frame["styles"] = [item.get("styles", defaults["styles"]) for item in values]
+    frame["discogsMasterYear"] = pd.array(
+        [item.get("year") for item in values], dtype="Int64"
+    )
+    return Library({"expanded_records": frame})
+
+
+def test_song_evidence_lists_every_album_carrying_the_track_separately():
+    """A track on two albums gives two rows with their own classifications."""
+    library = _library_with_enrichment(
+        [
+            _play("2024-03-01T10:00:00Z", 120_000, "Band", "Shared", album="Zed"),
+            _play("2024-03-02T10:00:00Z", 120_000, "Band", "Shared", album="Alpha"),
+        ],
+        {
+            ("Band", "Zed"): {
+                "matched": True,
+                "ambiguous": False,
+                "genres": ["Rock"],
+                "styles": ["Indie"],
+                "year": 1990,
+            },
+            ("Band", "Alpha"): {
+                "matched": True,
+                "ambiguous": False,
+                "genres": [],
+                "styles": [],
+                "year": 2001,
+            },
+        },
+    )
+
+    evidence = library.profile({"kind": "song", "artist": "Band", "track": "Shared"})[
+        "evidence"
+    ]
+
+    assert evidence == {
+        "albums": [
+            {
+                "album": "Alpha",
+                "artist": "Band",
+                "status": "no-tags",
+                "genres": [],
+                "styles": [],
+                "masterYear": 2001,
+            },
+            {
+                "album": "Zed",
+                "artist": "Band",
+                "status": "tagged",
+                "genres": ["Rock"],
+                "styles": ["Indie"],
+                "masterYear": 1990,
+            },
+        ],
+        "omittedAlbums": 0,
+    }
+
+
+def test_same_title_by_another_artist_is_not_evidence_for_this_artist():
+    """Songs and albums match the exact original artist, never the title alone."""
+    library = _library_with_enrichment(
+        [
+            _play("2024-03-01T10:00:00Z", 120_000, "Band", "Shared", album="Record"),
+            _play("2024-03-02T10:00:00Z", 120_000, "Other", "Shared", album="Record"),
+        ],
+        {
+            ("Band", "Record"): {
+                "matched": True,
+                "ambiguous": False,
+                "genres": ["Rock"],
+                "year": 1994,
+            },
+            ("Other", "Record"): {"matched": False, "ambiguous": False, "year": 2011},
+        },
+    )
+
+    song = library.profile({"kind": "song", "artist": "Band", "track": "Shared"})
+    album = library.profile({"kind": "album", "artist": "Band", "album": "Record"})
+
+    assert [row["artist"] for row in song["evidence"]["albums"]] == ["Band"]
+    assert song["evidence"]["albums"][0]["status"] == "tagged"
+    assert album["evidence"]["albums"] == [
+        {
+            "album": "Record",
+            "artist": "Band",
+            "status": "tagged",
+            "genres": ["Rock"],
+            "styles": [],
+            "masterYear": 1994,
+        }
+    ]
+
+
+def test_featured_credit_does_not_add_the_featured_artists_albums():
+    """A featured guest's album never appears in the lead artist's song evidence."""
+    library = _library_with_enrichment(
+        [
+            _play(
+                "2024-03-01T10:00:00Z",
+                120_000,
+                "Lead",
+                "Tune (feat. Guest)",
+                album="LeadAlbum",
+            ),
+            _play("2024-03-02T10:00:00Z", 120_000, "Guest", "Solo", album="GuestAlbum"),
+        ],
+        {("Lead", "LeadAlbum"): {"matched": False, "year": None}},
+    )
+
+    guest = library.profile({"kind": "artist", "artist": "Guest"})
+    song = library.profile(
+        {"kind": "song", "artist": "Lead", "track": "Tune (feat. Guest)"}
+    )
+
+    assert "evidence" not in guest
+    assert [row["album"] for row in song["evidence"]["albums"]] == ["LeadAlbum"]
+    assert song["evidence"]["albums"][0]["status"] == "no-match"
+
+
+def test_ambiguous_albums_are_reported_even_when_they_have_tags():
+    """Several matching masters give ambiguous, keeping the union of labels."""
+    library = _library_with_enrichment(
+        [_play("2024-03-01T10:00:00Z", 120_000, "Band", "One", album="Record")],
+        {
+            ("Band", "Record"): {
+                "matched": True,
+                "ambiguous": True,
+                "genres": ["Jazz", "Rock"],
+                "styles": ["Fusion"],
+                "year": None,
+            }
+        },
+    )
+
+    album = library.profile({"kind": "album", "artist": "Band", "album": "Record"})
+
+    assert album["evidence"] == {
+        "albums": [
+            {
+                "album": "Record",
+                "artist": "Band",
+                "status": "ambiguous",
+                "genres": ["Jazz", "Rock"],
+                "styles": ["Fusion"],
+                "masterYear": None,
+            }
+        ],
+        "omittedAlbums": 0,
+    }
+
+
+def test_unknown_enrichment_is_reported_as_unavailable_not_as_no_match():
+    """Without enrichment flags the status is unavailable, never a guessed match."""
+    library = _library(
+        [_play("2024-03-01T10:00:00Z", 120_000, "Band", "One", album="Record")]
+    )
+
+    album = library.profile({"kind": "album", "artist": "Band", "album": "Record"})
+
+    assert album["evidence"]["albums"][0]["status"] == "unavailable"
+    assert album["evidence"]["albums"][0]["masterYear"] is None
+
+
+def test_evidence_includes_short_listening_in_the_active_year():
+    """Taste counts short listening, so its possible album evidence does too."""
+    library = _library_with_enrichment(
+        [
+            _play("2020-03-01T10:00:00Z", 120_000, "Band", "One", album="Old"),
+            _play("2024-03-01T10:00:00Z", 120_000, "Band", "One", album="New"),
+            _play("2024-03-02T10:00:00Z", 5_000, "Band", "One", album="Skipped"),
+        ],
+        {
+            ("Band", "Old"): {"matched": True, "ambiguous": False, "genres": ["A"]},
+            ("Band", "New"): {"matched": True, "ambiguous": False, "genres": ["B"]},
+        },
+    )
+
+    profile = library.profile(
+        {"kind": "song", "artist": "Band", "track": "One", "year": "2024"}
+    )
+
+    assert [row["album"] for row in profile["evidence"]["albums"]] == ["New", "Skipped"]
+    assert profile["evidence"]["omittedAlbums"] == 0
+
+
+def test_evidence_rows_are_bounded_with_an_overflow_count_in_stable_order():
+    """Twelve albums keep the first ten in stable order and count two omitted."""
+    rows = [
+        _play(
+            f"2024-03-{day:02d}T10:00:00Z",
+            120_000,
+            "Band",
+            "Song",
+            album=f"Album {day:02d}",
+        )
+        for day in range(1, 13)
+    ]
+    library = _library_with_enrichment(rows, {})
+
+    evidence = library.profile({"kind": "song", "artist": "Band", "track": "Song"})[
+        "evidence"
+    ]
+
+    assert len(evidence["albums"]) == MAX_ROWS == 10
+    assert evidence["omittedAlbums"] == 2
+    assert [row["album"] for row in evidence["albums"]][:2] == [
+        "Album 01",
+        "Album 02",
+    ]
+
+
+def test_evidence_has_no_raw_identifiers_or_revisions():
+    """Output carries only the documented fields, never raw enrichment metadata."""
+    library = _library_with_enrichment(
+        [_play("2024-03-01T10:00:00Z", 120_000, "Band", "One", album="Record")],
+        {
+            ("Band", "Record"): {
+                "matched": True,
+                "ambiguous": False,
+                "genres": ["Rock"],
+                "year": 1994,
+            }
+        },
+    )
+
+    evidence = library.profile({"kind": "album", "artist": "Band", "album": "Record"})[
+        "evidence"
+    ]
+
+    assert set(evidence) == {"albums", "omittedAlbums"}
+    assert set(evidence["albums"][0]) == {
+        "album",
+        "artist",
+        "status",
+        "genres",
+        "styles",
+        "masterYear",
+    }

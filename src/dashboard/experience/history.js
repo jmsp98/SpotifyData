@@ -1,8 +1,9 @@
-/* History experience: monthly listening chart, peak month, selected-month weekday summary and UTC day calendar,
- * and one month's song and artist drilldown.
+/* History experience: all-time annual chart with clickable year bars, then for one year a monthly listening chart,
+ * peak month, selected-month weekday summary and UTC day calendar, and one month's song and artist drilldown.
  *
- * Registers window.ListeningViews.history. The parent supplies html, profiles and change,
- * handles delegated events, and reads data-field, data-year, data-month and data-focus.
+ * Registers window.ListeningViews.history. The parent supplies html, profiles and change, and reads data-field,
+ * data-focus, data-history-year and data-history-all. Clicks on year bars and the All time action are handled
+ * here through a delegated node listener and call change({year, month: null}, focus).
  * html`` escapes every interpolated value; wrap trusted markup only with html.raw().
  */
 (() => {
@@ -12,6 +13,8 @@
     ];
     const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     const DEFAULT_RULES = {minPlaySeconds: 30, maxPlayMinutes: 60};
+    const ALL_TIME = 'all';
+    const YEAR_FOCUS = 'history-year';
 
     const monthName = (month) => MONTHS[month - 1] || '';
     const shortName = (month) => monthName(month).slice(0, 3);
@@ -25,12 +28,22 @@
         const index = (new Date(Date.UTC(year, month - 1, day)).getUTCDay() + 6) % 7;
         return weekdayName(index);
     };
+    const selectedMonthKey = (result) => {
+        if (result.selectedMonth) return result.selectedMonth;
+        if (!result.month) return undefined;
+        return `${String(result.year)}-${String(result.month).padStart(2, '0')}`;
+    };
 
     const joined = (html, items) => html.raw(items.join(''));
 
-    const yearOptions = (html, years, selected) => joined(html, years.map(
-        (year) => html`<option value="${String(year)}" ${year === selected ? 'selected' : ''}>${String(year)}</option>`,
-    ));
+    const yearOptions = (html, result) => {
+        const allTime = Boolean(result.allTime);
+        const all = html`<option value="${ALL_TIME}" ${allTime ? 'selected' : ''}>All time</option>`;
+        const years = result.years.map(
+            (year) => html`<option value="${String(year)}" ${!allTime && year === result.year ? 'selected' : ''}>${String(year)}</option>`,
+        );
+        return joined(html, [all, ...years]);
+    };
 
     const monthOptions = (html, selected) => joined(html, MONTHS.map(
         (name, index) => html`<option value="${String(index + 1)}" ${index + 1 === selected ? 'selected' : ''}>${name}</option>`,
@@ -53,11 +66,38 @@
         return joined(html, bars);
     };
 
+    const annualBars = (html, result) => {
+        const max = Math.max(0, ...result.annual.map((entry) => entry.minutes));
+        const bars = result.annual.map((entry) => {
+            const year = String(entry.year);
+            const label = `${year}: ${minutesText(entry.minutes)}, ${playsText(entry.plays)}${entry.busiest ? ', busiest year' : ''}`;
+            return html`<button type="button" class="month-bar year-bar${entry.busiest ? ' is-peak' : ''}"
+                    data-history-year="${year}" data-focus="year:${year}"
+                    ${html.raw(entry.plays ? '' : 'disabled')} aria-label="${label}">
+                <span class="bar" aria-hidden="true" style="height: ${String(heightPercent(entry.minutes, max))}%"></span>
+                <span class="label month-bar-label" aria-hidden="true">${year}</span>
+            </button>`;
+        });
+        return joined(html, bars);
+    };
+
     const chartNote = (html, result) => {
         const rules = result.rules || DEFAULT_RULES;
         const minPlay = `${String(rules.minPlaySeconds)} seconds`;
         const maxPlay = `${String(rules.maxPlayMinutes)} minutes`;
-        return html`<p class="muted chart-note">Each bar counts only qualifying plays of at least ${minPlay} and at most ${maxPlay}, by the UTC month each play ended. Longer plays are excluded.</p>`;
+        const basis = result.allTime ? 'the UTC year each play ended' : 'the UTC month each play ended';
+        return html`<p class="muted chart-note">Each bar counts only qualifying plays of at least ${minPlay} and at most ${maxPlay}, by ${basis}. Longer plays are excluded.</p>`;
+    };
+
+    const busiestSummary = (html, result) => {
+        if (!result.busiestYear) {
+            return html`<p class="muted">No qualifying plays were recorded in any year.</p>`;
+        }
+        const entry = result.annual.find((item) => item.year === result.busiestYear);
+        const label = String(result.busiestYear);
+        return html`<p class="muted busiest-note"><button type="button" class="peak-summary year-peak-summary"
+                data-history-year="${label}" data-focus="busiest:${label}"
+                aria-label="Show ${label}">Busiest year: ${label}, ${minutesText(entry ? entry.minutes : 0)}.</button></p>`;
     };
 
     const peakSummary = (html, result) => {
@@ -104,6 +144,7 @@
 
     const drilldown = (html, profiles, result) => {
         const month = result.month ? `${monthName(result.month)} ${result.year}` : 'this year';
+        const origin = {year: result.year, month: selectedMonthKey(result)};
         if (!result.month) {
             return html`<p class="muted">Choose a month to see its top songs and artists.</p>`;
         }
@@ -113,31 +154,48 @@
         return html`<div class="drilldown">
             <section class="panel" aria-labelledby="history-songs-title">
                 <h3 id="history-songs-title">Top songs in ${month}</h3>
-                ${profiles(result.songs, 'history-songs', result.year)}
+                ${profiles(result.songs, 'history-songs', '', origin)}
             </section>
             <section class="panel" aria-labelledby="history-artists-title">
                 <h3 id="history-artists-title">Top artists in ${month}</h3>
-                ${profiles(result.artists, 'history-artists', result.year)}
+                ${profiles(result.artists, 'history-artists', '', origin)}
             </section>
         </div>`;
     };
 
-    const controls = (html, result) => html`<div class="history-controls">
-        <label>Year
-            <select name="year" aria-label="Year" data-field="year" data-focus="history-year">${yearOptions(html, result.years, result.year)}</select>
-        </label>
-        <label>Month
+    const allTimeAction = (html) => html.raw(html`<button type="button" class="peak-summary history-all-time"
+            data-history-all data-focus="all-time">All time</button>`);
+
+    const controls = (html, result) => {
+        const allTime = Boolean(result.allTime);
+        const monthControl = allTime ? '' : html.raw(html`<label>Month
             <select name="month" aria-label="Month" data-field="month" data-focus="history-month">${monthOptions(html, result.month)}</select>
-        </label>
-    </div>`;
+        </label>`);
+        return html`<div class="history-controls">
+            <label>Year
+                <select name="year" aria-label="Year" data-field="year" data-focus="${YEAR_FOCUS}">${yearOptions(html, result)}</select>
+            </label>
+            ${monthControl}
+            ${allTime ? '' : allTimeAction(html)}
+        </div>`;
+    };
 
     const emptyView = (html) => html`<section class="panel">
         <p class="eyebrow">History</p>
         <p class="muted">No qualifying listening has been imported yet.</p>
     </section>`;
 
-    const render = (html, profiles, result) => {
-        if (!result.years.length) return emptyView(html);
+    const allTimeView = (html, result) => html`<section class="panel history-view history-all-time-view">
+        <p class="eyebrow">History</p>
+        ${html.raw(controls(html, result))}
+        ${html.raw(busiestSummary(html, result))}
+        <div class="chart month-bars annual-bars" style="--years:${result.annual.length}" role="group" aria-label="Listening by year, all time">
+            ${annualBars(html, result)}
+        </div>
+        ${html.raw(chartNote(html, result))}
+    </section>`;
+
+    const yearView = (html, profiles, result) => {
         const hasMonth = Boolean(result.month);
         return html`<section class="panel history-view">
             <p class="eyebrow">History</p>
@@ -153,11 +211,31 @@
         </section>`;
     };
 
+    const render = (html, profiles, result) => {
+        if (!result.years.length) return emptyView(html);
+        return result.allTime ? allTimeView(html, result) : yearView(html, profiles, result);
+    };
+
+    const attachYearClicks = (node, change) => {
+        node.onclick = (event) => {
+            if (!(event.target instanceof Element)) return;
+            const target = event.target.closest('[data-history-year],[data-history-all]');
+            if (!target || !node.contains(target) || typeof change !== 'function') return;
+            const year = target.hasAttribute('data-history-all')
+                ? ALL_TIME
+                : target.getAttribute('data-history-year');
+            change({year: String(year), month: null}, YEAR_FOCUS);
+        };
+    };
+
     window.ListeningViews = window.ListeningViews || {};
-    window.ListeningViews.history = async ({api, state, node, html, profiles}) => {
+    window.ListeningViews.history = async ({api, state, node, html, profiles, change}) => {
         try {
-            const result = await api('history', {year: state.year, month: state.month});
+            const year = state.year || ALL_TIME;
+            const params = year === ALL_TIME ? {year} : {year, month: state.month};
+            const result = await api('history', params);
             node.innerHTML = render(html, profiles, result);
+            attachYearClicks(node, change);
         } catch (error) {
             node.innerHTML = html`<section class="panel"><p class="muted" role="alert">${error.message || 'History could not be loaded.'}</p></section>`;
         }

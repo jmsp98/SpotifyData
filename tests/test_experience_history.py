@@ -268,3 +268,82 @@ def test_month_breakdown_is_empty_when_no_listening_exists() -> None:
     assert result["weekdays"] == []
     assert result["days"] == []
     assert result["rules"] == {"minPlaySeconds": 30, "maxPlayMinutes": 60}
+
+
+def test_all_time_returns_annual_series_with_empty_years_and_busiest() -> None:
+    records = _records()
+    # 2023 has one 10-minute play; 2024 has 55 minutes. Add a 2026 play so 2025 is an empty year.
+    extra = pd.DataFrame(
+        {
+            "timestamp": pd.to_datetime(["2026-01-05 10:00:00+00:00"], utc=True),
+            "msPlayed": [60_000],
+            "artistName": ["Artist Z"],
+            "trackName": ["Later"],
+        }
+    )
+    result = _history({"year": "all"}, pd.concat([records, extra], ignore_index=True))
+    assert result["allTime"] is True
+    assert result["years"] == [2023, 2024, 2026]
+    assert result["year"] is None
+    assert result["month"] is None
+    assert result["selectedMonth"] is None
+    assert result["months"] == []
+    assert result["busiestYear"] == 2024
+    annual = {entry["year"]: entry for entry in result["annual"]}
+    assert [entry["year"] for entry in result["annual"]] == [2023, 2024, 2025, 2026]
+    assert annual[2023] == {"year": 2023, "minutes": 10.0, "plays": 1, "busiest": False}
+    assert annual[2024]["minutes"] == 59.0
+    assert annual[2024]["plays"] == 13
+    assert annual[2024]["busiest"] is True
+    assert annual[2025] == {"year": 2025, "minutes": 0.0, "plays": 0, "busiest": False}
+    assert sum(entry["busiest"] for entry in result["annual"]) == 1
+
+
+def test_all_time_is_case_insensitive_and_ignores_month() -> None:
+    result = _history({"year": " ALL ", "month": "7"})
+    assert result["allTime"] is True
+    assert result["month"] is None
+    assert result["songs"] == []
+
+
+def test_all_time_busiest_tie_resolves_to_earliest_year() -> None:
+    records = pd.DataFrame(
+        {
+            "timestamp": pd.to_datetime(
+                ["2022-06-01 10:00:00+00:00", "2024-06-01 10:00:00+00:00"], utc=True
+            ),
+            "msPlayed": [60_000, 60_000],
+            "artistName": ["A", "B"],
+            "trackName": ["X", "Y"],
+        }
+    )
+    result = _history({"year": "all"}, records)
+    assert [entry["year"] for entry in result["annual"]] == [2022, 2023, 2024]
+    assert result["busiestYear"] == 2022
+    assert result["annual"][1]["plays"] == 0
+
+
+def test_all_time_without_listening_returns_empty_shape() -> None:
+    result = _history({"year": "all"}, _records().iloc[0:0])
+    assert result["years"] == []
+    assert result["allTime"] is False
+    assert result["annual"] == []
+    assert result["busiestYear"] is None
+
+
+def test_blank_year_keeps_latest_year_behaviour_and_reports_selected_month() -> None:
+    result = _history({})
+    assert result["allTime"] is False
+    assert result["year"] == 2024
+    assert result["selectedMonth"] == "2024-07"
+    assert result["annual"] == []
+    assert result["busiestYear"] is None
+
+
+def test_selected_month_is_none_when_no_month_is_chosen() -> None:
+    records = _records().iloc[0:1]
+    result = _history({"year": "2023"}, records)
+    assert result["month"] == 12
+    assert result["selectedMonth"] == "2023-12"
+    empty = _history({"year": "2023", "month": "1"}, records)
+    assert empty["selectedMonth"] == "2023-01"

@@ -72,6 +72,11 @@ summary { align-content: center; color: var(--ink); }
 .month-bar .bar { width: 65%; min-height: 1px; background: var(--cyan); border-radius: 3px 3px 0 0; }
 .month-bar.is-peak .bar { background: var(--amber); }
 .month-bar-label { font-size: .75rem; }
+.annual-bars { grid-template-columns: repeat(var(--years), minmax(3.35rem, 1fr)); }
+.origin-marker { display: block; color: var(--amber); }
+.evidence-album { border-top: 1px solid var(--rule); padding-top: .75rem; }
+.evidence-album dd { margin: 0 0 .45rem; overflow-wrap: anywhere; }
+.evidence-album dt { color: var(--muted); }
 .drilldown, .history-breakdown { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: .8rem; margin-top: 1rem; }
 .day-calendar { display: grid; grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr)); gap: .3rem; }
 .day-calendar li { border: 1px solid var(--rule); padding: .3rem; font-size: .75rem; }
@@ -86,13 +91,41 @@ summary { align-content: center; color: var(--ink); }
 .taste-search input { display: block; width: 100%; margin-top: .2rem; }
 .taste-search p { margin: .35rem 0 0; font-size: .8rem; }
 .taste-rank { margin: 0; padding: 0; list-style: none; display: grid; gap: .45rem; }
-.taste-rank-item { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .3rem 1rem; text-align: left; }
+.taste-rank-item { width: 100%; height: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .35rem 1rem; text-align: left; padding: .55rem .7rem; }
 .taste-rank-item.is-selected { border-color: var(--cyan); background: #19333e; }
 .taste-rank-name { font-weight: 650; min-width: 0; overflow-wrap: anywhere; }
-.taste-rank-figures { display: flex; flex-wrap: wrap; gap: .2rem 1rem; font-size: .85rem; color: var(--muted); }
+.taste-rank-figures { display: flex; flex-wrap: wrap; justify-content: end; gap: .2rem 1rem; font-size: .85rem; color: var(--muted); }
+.taste-bar { grid-column: 1 / -1; display: block; height: .55rem; border-radius: 4px; background: #242c39; overflow: hidden; }
+.taste-bar-fill { display: block; height: 100%; width: var(--length, 0%); background: var(--cyan); border-radius: 4px; }
+.taste-rank-item.is-selected .taste-bar-fill { background: var(--amber); }
+.taste-scale { margin: 0 0 .5rem; font-size: .8rem; }
+.taste-finding-small p { margin: 0 0 .7rem; }
+.taste-annual { list-style: none; margin: .6rem 0 0; padding: 0; }
+.taste-annual li { display: grid; grid-template-columns: 4.2rem minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.25fr); gap: .5rem .8rem; align-items: center; padding: .55rem 0; border-top: 1px solid var(--rule); font-size: .85rem; }
+.taste-annual li.is-current { background: #19333e; padding-inline: .4rem; border-radius: 6px; }
+.taste-annual li.is-empty { color: var(--muted); }
+.taste-year-name { font-weight: 700; }
+.taste-cell { display: grid; gap: .2rem; min-width: 0; }
+.taste-cell-label { color: var(--muted); font-size: .75rem; }
+.taste-cell-value { font-size: .85rem; }
+.taste-annual .taste-bar { grid-column: auto; height: .5rem; }
+.taste-coverage { display: block; height: .5rem; border-radius: 4px; background: #3d4758; overflow: hidden; margin-bottom: .2rem; }
+.taste-coverage-tagged { display: block; height: 100%; width: var(--length, 0%); background: var(--cyan); }
+.taste-coverage-text { font-size: .8rem; color: var(--muted); }
+.taste-legend { margin-bottom: .4rem; }
+.taste-exact { margin-top: .8rem; }
+.taste-exact summary, .taste-disclosure summary { color: var(--cyan); font-weight: 650; padding: .4rem 0; cursor: pointer; }
+.taste-disclosure summary h3 { display: inline; margin: 0; }
+.taste-exact table { font-size: .82rem; }
 .taste-figure-label { color: var(--muted); }
-.taste-hours { display: grid; grid-template-columns: repeat(auto-fill, minmax(3.2rem, 1fr)); gap: .35rem; margin: .8rem 0; }
-.taste-hour { min-height: 44px; font-size: .85rem; }
+.taste-hours { margin: .8rem 0; }
+.taste-hour-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(24, minmax(1.75rem, 1fr)); gap: .2rem; }
+.taste-hours { overflow-x: auto; padding: .3rem; }
+.taste-hour { width: 100%; display: grid; grid-template-rows: 5rem auto; gap: .4rem; padding: .2rem; font-size: .75rem; }
+.taste-hour-meter { display: flex; align-items: end; justify-content: center; border-bottom: 1px solid var(--muted); }
+.taste-hour-meter.is-empty { border-bottom-style: dotted; }
+.taste-hour-meter i { width: 70%; height: var(--length); background: var(--cyan); }
+.taste-hour.is-selected .taste-hour-meter i { background: var(--amber); }
 .taste-hour.is-selected { border-color: var(--cyan); background: #19333e; }
 .taste-hour-detail h4 { margin: .6rem 0 .3rem; }
 .taste-profiles { overflow-wrap: anywhere; }
@@ -104,5 +137,9 @@ th, td { padding: .32rem; border-bottom: 1px solid var(--rule); text-align: left
 @media (max-width: 550px) {
   .profile-link { align-items: start; flex-direction: column; }
   .row-value { text-align: left; }
-  .taste-rank-figures { flex-direction: column; gap: .1rem; }
+  .taste-rank-item { grid-template-columns: minmax(0, 1fr); }
+  .taste-rank-figures { justify-content: start; flex-direction: column; gap: .1rem; }
+  .taste-annual li { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
+  .taste-annual .taste-year-name { font-size: 1rem; }
+  .taste-hour-list { grid-template-columns: repeat(12, minmax(1.55rem, 1fr)); }
 }
